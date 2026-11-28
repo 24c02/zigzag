@@ -16,13 +16,16 @@ mod imp {
     use muda::accelerator::{Accelerator, CMD_OR_CTRL, Code, Modifiers};
     use muda::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
     use std::collections::HashMap;
-    use std::sync::{Mutex, mpsc};
+    use std::sync::{Mutex, Once, mpsc};
     use zigzag::i18n::tr;
 
     enum Handle {
         Plain(MenuItem),
         Check(CheckMenuItem),
     }
+
+    /// Where menu clicks go: the current menu's channel, and the window to wake.
+    static SINK: Mutex<Option<(mpsc::Sender<MenuId>, egui::Context)>> = Mutex::new(None);
 
     pub struct NativeMenu {
         _menu: Menu,
@@ -167,13 +170,22 @@ mod imp {
 
         pub fn new(ctx: egui::Context, studio: &Studio) -> muda::Result<NativeMenu> {
             let (tx, rx) = mpsc::channel();
-            let tx = Mutex::new(tx);
-            MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
-                if let Ok(tx) = tx.lock() {
-                    let _ = tx.send(e.id().clone());
-                }
-                ctx.request_repaint();
-            }));
+            // muda keeps the first handler it's given for good (later ones
+            // are dropped without a word), so it's set once and passes each
+            // click to whichever menu is current: the one made again in a
+            // new language too.
+            *SINK.lock().unwrap_or_else(|e| e.into_inner()) = Some((tx, ctx));
+            static HANDLER: Once = Once::new();
+            HANDLER.call_once(|| {
+                MenuEvent::set_event_handler(Some(|e: MenuEvent| {
+                    if let Ok(sink) = SINK.lock()
+                        && let Some((tx, ctx)) = sink.as_ref()
+                    {
+                        let _ = tx.send(e.id().clone());
+                        ctx.request_repaint();
+                    }
+                }));
+            });
             let mut me = NativeMenu {
                 _menu: Menu::new(),
                 items: Vec::new(),
