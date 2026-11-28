@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.14 — 2026-11-28
+
+- macOS: menu commands and keyboard shortcuts keep working after changing
+  the interface language in Settings › General › Language.
+
+[Full release notes](packaging/releases/0.1.14.md)
+· [Downloads](https://github.com/simpsoka/zigzag/releases/tag/v0.1.14)
+
 ## 0.1.13 — 2026-11-28
 
 - Send to Machine: Brother and Baby Lock machines with Wireless LAN
