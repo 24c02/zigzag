@@ -84,6 +84,16 @@ pub fn brother_number(c: [u8; 3]) -> Option<&'static str> {
         .map(|(_, n)| *n)
 }
 
+/// The nearest Madeira Polyneon thread: its catalog number.
+pub fn nearest_madeira(c: [u8; 3]) -> &'static str {
+    let d = |r: u8, g: u8, b: u8| perceptual_distance(c, [r, g, b]);
+    crate::formats::madeira_data::MADEIRA_POLYNEON
+        .iter()
+        .min_by(|x, y| d(x.0, x.1, x.2).total_cmp(&d(y.0, y.1, y.2)))
+        .expect("a chart")
+        .3
+}
+
 /// The nearest thread in each chart, by the studio's perceptual distance:
 /// Brother's (the PEC palette's name, with its Brother number) and
 /// Janome's (name, code). ((name, number), (name, code))

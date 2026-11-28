@@ -40,6 +40,61 @@ pub fn write_exp_with(d: &Design, opt: &ExportOptions) -> Vec<u8> {
     f
 }
 
+/// BERNINA's thread colors file (`.INF`), which goes beside an `.EXP`
+/// on a BERNINA machine's USB stick: EXP has no colors of its own. The
+/// layout is pyembroidery's (`InfWriter`): a header of big-endian
+/// `1, 8`, the length of what follows and the number of threads, then
+/// for each a record of its length, index, RGB, needle (index + 1), and
+/// a description and a chart name, each ending in a zero byte.
+pub fn write_inf(d: &Design) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(&(d.blocks.len() as u32).to_be_bytes());
+    for (k, b) in d.blocks.iter().enumerate() {
+        let name = format!("Color {}", k + 1);
+        let chart = "Unknown";
+        let len = 11 + name.len() + chart.len();
+        body.extend_from_slice(&(len as u16).to_be_bytes());
+        body.extend_from_slice(&(k as u16).to_be_bytes());
+        body.extend_from_slice(&b.color);
+        body.extend_from_slice(&(k as u16 + 1).to_be_bytes());
+        body.extend_from_slice(name.as_bytes());
+        body.push(0);
+        body.extend_from_slice(chart.as_bytes());
+        body.push(0);
+    }
+    let mut f = Vec::with_capacity(body.len() + 12);
+    f.extend_from_slice(&1u32.to_be_bytes());
+    f.extend_from_slice(&8u32.to_be_bytes());
+    f.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    f.extend_from_slice(&body);
+    f
+}
+
+/// Whether an `.inf` is one [`write_inf`] wrote: every thread named
+/// "Color N" in the "Unknown" chart, which says nothing another design's
+/// file from ZigZag wouldn't. (Anything else has names someone gave it.)
+pub fn is_own_inf(f: &[u8]) -> bool {
+    let be32 = |i: usize| f.get(i..i + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+    if (be32(0), be32(4)) != (Some(1), Some(8)) {
+        return false;
+    }
+    let Some(count) = be32(12) else { return false };
+    let mut at = 16;
+    for k in 0..count as usize {
+        let Some(len) = f.get(at..at + 2).map(|b| u16::from_be_bytes([b[0], b[1]]) as usize) else {
+            return false;
+        };
+        let Some(names) = f.get(at + 9..at + len) else {
+            return false;
+        };
+        if names != format!("Color {}\0Unknown\0", k + 1).as_bytes() {
+            return false;
+        }
+        at += len;
+    }
+    at == f.len()
+}
+
 /// Nearest Janome thread for each color block, never giving two consecutive
 /// different colors the same thread (so the machine still stops between them).
 fn jef_palette(threads: &[[u8; 3]]) -> Vec<i32> {
@@ -297,5 +352,48 @@ mod tests {
         // Header, one palette entry and its type, then only the end marker.
         assert_eq!(offset, 0x74 + colors * 8);
         assert_eq!(&f[offset..], &[0x80, 0x10]);
+    }
+
+    /// Read back as pyembroidery's `InfReader` reads it.
+    #[test]
+    fn the_inf_has_each_threads_color_in_order() {
+        let d = Design {
+            blocks: vec![
+                crate::design::Block {
+                    color: [10, 20, 30],
+                    runs: Vec::new(),
+                },
+                crate::design::Block {
+                    color: [200, 100, 0],
+                    runs: Vec::new(),
+                },
+            ],
+            ..Default::default()
+        };
+        let f = write_inf(&d);
+        let be32 = |i: usize| u32::from_be_bytes(f[i..i + 4].try_into().unwrap());
+        assert_eq!((be32(0), be32(4)), (1, 8));
+        assert_eq!(be32(8) as usize, f.len() - 12, "the length of what follows");
+        assert_eq!(be32(12), 2);
+        let mut at = 16;
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            let len = u16::from_be_bytes([f[at], f[at + 1]]) as usize;
+            let rec = &f[at + 2..at + len];
+            seen.push(([rec[2], rec[3], rec[4]], u16::from_be_bytes([rec[5], rec[6]])));
+            let names: Vec<&[u8]> = rec[7..].split(|&b| b == 0).collect();
+            assert_eq!(names[1], b"Unknown");
+            at += len;
+        }
+        assert_eq!(at, f.len());
+        assert_eq!(seen, vec![([10, 20, 30], 1), ([200, 100, 0], 2)]);
+        // ZigZag's own is told from one with names someone gave it.
+        assert!(is_own_inf(&f));
+        let named = String::from_utf8_lossy(&f).replace("Color 1", "Isacord").into_bytes();
+        assert!(!is_own_inf(&named));
+        assert!(!is_own_inf(b"[autorun]"));
+        // Written beside an EXP, and nothing else's.
+        assert_eq!(crate::formats::companions(&d, "EXP")[0].0, "inf");
+        assert!(crate::formats::companions(&d, "pes").is_empty());
     }
 }

@@ -13,6 +13,8 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use zigzag::{i18n::tr, tr};
+
 /// How many logs are kept (the oldest go first).
 const KEEP: usize = 10;
 /// Names the newest log of a crash nobody has been told about yet.
@@ -218,9 +220,9 @@ impl crate::app::Studio {
             Some(d) => {
                 let _ = std::fs::create_dir_all(&d);
                 crate::sew::open_url(&d.to_string_lossy());
-                self.status = format!("Crash logs are kept in {}.", d.display());
+                self.status = tr!("Crash logs are kept in {folder}.", folder = d.display());
             }
-            None => self.status = "There's no settings folder to keep crash logs in.".into(),
+            None => self.status = tr("There's no settings folder to keep crash logs in.").into(),
         }
     }
 
@@ -237,16 +239,16 @@ impl crate::app::Studio {
             egui::Id::unique("crash"),
             dialog::Place::Center,
             |ui| {
-                dialog::heading(ui, "ZigZag stopped unexpectedly last time");
+                dialog::heading(ui, tr("ZigZag stopped unexpectedly last time"));
                 dialog::body(
                     ui,
-                    "It kept a short log of what went wrong. Reporting it helps get the problem fixed: a GitHub issue opens with the gist of the log already in it, and the log file is shown so you can attach it. Nothing is sent unless you post it.",
+                    tr("It kept a short log of what went wrong. Reporting it helps get the problem fixed: a GitHub issue opens with the gist of the log already in it, and the log file is shown so you can attach it. Nothing is sent unless you post it."),
                 );
                 dialog::buttons(ui, |ui| {
-                    report = dialog::primary(ui, "Report on GitHub…", true).clicked();
-                    later = dialog::secondary(ui, "Not Now").clicked()
+                    report = dialog::primary(ui, tr("Report on GitHub…"), true).clicked();
+                    later = dialog::secondary(ui, tr("Not Now")).clicked()
                         || ui.input(|i| i.key_pressed(egui::Key::Escape));
-                    show = dialog::apart(ui, |ui| dialog::secondary(ui, "Show Log").clicked());
+                    show = dialog::apart(ui, |ui| dialog::secondary(ui, tr("Show Log")).clicked());
                 });
             },
         );

@@ -12,6 +12,7 @@ use eframe::egui::{self, Color32, Key, Pos2, Rect, Stroke, Vec2};
 use zigzag::bezier::{self, AnchorRef, BezPath, LiveCorners};
 use zigzag::geom::P;
 use zigzag::svg::Geometry;
+use zigzag::{i18n::tr, tr, trn};
 
 #[derive(Default)]
 pub struct PathEdit {
@@ -445,7 +446,7 @@ impl Studio {
         }
         match self.structural(|d| d.set_path(i, &path)) {
             Ok(()) => self.status = what.into(),
-            Err(e) => self.status = format!("Couldn't edit the path: {e:#}"),
+            Err(e) => self.status = tr!("Couldn't edit the path: {error}", error = format!("{e:#}")),
         }
     }
 
@@ -743,10 +744,10 @@ impl Studio {
         }
         if d.path != d.base_path {
             let what = match d.grab {
-                Grab::Anchors => "Moved points.",
-                Grab::Handle { .. } | Grab::Segment { .. } => "Reshaped the curve.",
-                Grab::Corner => "Rounded the corners.",
-                Grab::Pull { .. } => "Made a smooth point.",
+                Grab::Anchors => tr("Moved points."),
+                Grab::Handle { .. } | Grab::Segment { .. } => tr("Reshaped the curve."),
+                Grab::Corner => tr("Rounded the corners."),
+                Grab::Pull { .. } => tr("Made a smooth point."),
             };
             self.commit_path(d.path, what);
         }
@@ -764,13 +765,13 @@ impl Studio {
         match self.structural(|d| d.set_live_corners(i, &live)) {
             Ok(()) => {
                 self.status = if sharp {
-                    "Made the corners sharp.".into()
+                    tr("Made the corners sharp.").into()
                 } else {
-                    "Rounded the corners.".into()
+                    tr("Rounded the corners.").into()
                 }
             }
             Err(e) => {
-                self.status = format!("Couldn't round the corners: {e:#}");
+                self.status = tr!("Couldn't round the corners: {error}", error = format!("{e:#}"));
                 return;
             }
         }
@@ -868,9 +869,9 @@ impl Studio {
             self.path_edit.picks_at = self.doc.rev();
             let picked = &self.path_edit.selected;
             self.status = match picked.len() {
-                0 => "Drag a corner's circle to round every corner.".into(),
-                1 => "Drag to round just this corner. Shift-click picks more; click it again for all of them.".into(),
-                n => format!("Drag to round these {n} corners."),
+                0 => tr("Drag a corner's circle to round every corner.").into(),
+                1 => tr("Drag to round just this corner. Shift-click picks more; click it again for all of them.").into(),
+                n => trn!("Drag to round this {n} corner.", "Drag to round these {n} corners.", n = n),
             };
             return true;
         }
@@ -1148,9 +1149,9 @@ impl Studio {
                     if a.has_handles() {
                         a.h_in = a.p;
                         a.h_out = a.p;
-                        self.commit_path(path, "Made a corner point.");
+                        self.commit_path(path, tr("Made a corner point."));
                     } else {
-                        self.status = "Already a corner: drag from it to pull out handles.".into();
+                        self.status = tr("Already a corner: drag from it to pull out handles.").into();
                     }
                 }
                 Hit::Handle((s, k), out) => {
@@ -1162,7 +1163,7 @@ impl Studio {
                     } else {
                         a.h_in = a.p;
                     }
-                    self.commit_path(path, "Took the handle in.");
+                    self.commit_path(path, tr("Took the handle in."));
                 }
                 Hit::Object(i) => {
                     self.set_selection(&[i]);
@@ -1228,11 +1229,11 @@ impl Studio {
         }
         let Some(mut path) = path else {
             self.status = if self.sel_index().is_some() {
-                "This object has no points to edit.".into()
+                tr("This object has no points to edit.").into()
             } else if add {
-                "Click a path's outline to add a point.".into()
+                tr("Click a path's outline to add a point.").into()
             } else {
-                "Click a path's point to delete it.".into()
+                tr("Click a path's point to delete it.").into()
             };
             return;
         };
@@ -1240,16 +1241,16 @@ impl Studio {
             if let Some((s, a, t)) = bezier::hit_segment(&path, q, tol) {
                 let r = bezier::split(&mut path, s, a, t);
                 self.path_edit.selected = vec![r];
-                self.commit_path(path, "Added a point.");
+                self.commit_path(path, tr("Added a point."));
             } else {
-                self.status = "Click on the outline to add a point there.".into();
+                self.status = tr("Click on the outline to add a point there.").into();
             }
         } else if let Some(a) = bezier::hit_anchor(&path, q, tol) {
             bezier::delete(&mut path, &[a]);
             self.path_edit.selected.clear();
-            self.commit_path(path, "Deleted a point.");
+            self.commit_path(path, tr("Deleted a point."));
         } else {
-            self.status = "Click on a point to delete it.".into();
+            self.status = tr("Click on a point to delete it.").into();
         }
     }
 
@@ -1314,7 +1315,7 @@ impl Studio {
                 } else {
                     a.h_in = a.p;
                 }
-                self.commit_path(path, "Took the handle in.");
+                self.commit_path(path, tr("Took the handle in."));
             }
             return;
         }
@@ -1454,7 +1455,7 @@ impl Studio {
             crate::view_tools::label(
                 painter,
                 pos + Vec2::new(14.0, 14.0),
-                format!("Radius {}", crate::units::fmt(r)),
+                tr!("Radius {radius}", radius = crate::units::fmt(r)),
             );
         }
     }
@@ -1499,7 +1500,7 @@ impl Studio {
             let n = self.path_edit.selected.len();
             bezier::delete(&mut path, &self.path_edit.selected);
             self.path_edit.selected.clear();
-            self.commit_path(path, &format!("Deleted {n} point(s)."));
+            self.commit_path(path, &trn!("Deleted {n} point.", "Deleted {n} points.", n = n));
             return true;
         }
         if nudge.len() > 0.0 {
@@ -1509,7 +1510,7 @@ impl Studio {
                 a.h_in = a.h_in + nudge;
                 a.h_out = a.h_out + nudge;
             }
-            self.commit_path(path, "Nudged points.");
+            self.commit_path(path, tr("Nudged points."));
             return true;
         }
         false
@@ -1531,18 +1532,18 @@ impl Studio {
                 } else {
                     bezier::auto_smooth(&mut path[s], k);
                 }
-                self.commit_path(path, "Converted the point.");
+                self.commit_path(path, tr("Converted the point."));
             } else {
                 bezier::delete(&mut path, &[(s, k)]);
                 self.path_edit.selected.clear();
-                self.commit_path(path, "Deleted a point.");
+                self.commit_path(path, tr("Deleted a point."));
             }
             return true;
         }
         if !alt && let Some((s, a, t)) = bezier::hit_segment(&path, q, tol) {
             let r = bezier::split(&mut path, s, a, t);
             self.path_edit.selected = vec![r];
-            self.commit_path(path, "Added a point.");
+            self.commit_path(path, tr("Added a point."));
             return true;
         }
         false

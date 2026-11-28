@@ -16,6 +16,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use zigzag::{i18n::{tr, trc}, tr, trn};
 
 /// The platform the studio runs on, for install steps and wording.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,11 +36,11 @@ impl Os {
         Os::Linux
     };
 
-    /// Where to run a command: the Mac's Terminal app, or any terminal.
+    /// Where to run a command: in the Mac's Terminal app, or in any terminal.
     fn terminal(self) -> &'static str {
         match self {
-            Os::Mac => "Terminal",
-            Os::Windows | Os::Linux => "a terminal",
+            Os::Mac => tr("in Terminal"),
+            Os::Windows | Os::Linux => tr("in a terminal"),
         }
     }
 }
@@ -69,7 +70,23 @@ impl AgentKind {
         self.install_steps_on(Os::CURRENT)
     }
 
-    /// How to install its command-line tool on `os`.
+    /// The words of every agent's install steps, on every platform (for
+    /// the translations: they're shown with `tr`).
+    #[allow(dead_code)]
+    pub(crate) fn install_texts() -> Vec<&'static str> {
+        let mut out = Vec::new();
+        for os in [Os::Mac, Os::Windows, Os::Linux] {
+            for kind in AgentKind::ALL {
+                let (ways, sign_in) = kind.install_steps_on(os);
+                out.extend(ways.iter().map(|w| w.0));
+                out.push(sign_in);
+            }
+        }
+        out
+    }
+
+    /// How to install its command-line tool on `os`. (The words are
+    /// shown translated: `tr(how)`, `tr(sign_in)`.)
     fn install_steps_on(self, os: Os) -> (&'static [(&'static str, &'static str)], &'static str) {
         match (os, self) {
             (Os::Mac, AgentKind::Codex) => (
@@ -159,16 +176,17 @@ impl AgentKind {
     /// Said in the transcript when a prompt is sent but its tool is missing.
     fn not_installed_message(self, os: Os) -> String {
         let (ways, sign_in) = self.install_steps_on(os);
-        format!(
-            "{} isn't installed (no `{}` command found). Click Install {} below, or install it in {} with `{}`{}. {sign_in} Then try again.",
-            self.name(),
-            self.program(),
-            self.name(),
-            os.terminal(),
-            ways[0].1,
-            ways.get(1)
-                .map(|w| format!(" (or `{}`)", w.1))
+        tr!(
+            "{agent} isn't installed (no `{program}` command found). Click Install {agent} below, or install it {place} with `{command}`{or}. {sign_in} Then try again.",
+            agent = self.name(),
+            program = self.program(),
+            place = os.terminal(),
+            command = ways[0].1,
+            or = ways
+                .get(1)
+                .map(|w| format!(" {}", tr!("(or `{command}`)", command = w.1)))
                 .unwrap_or_default(),
+            sign_in = tr(sign_in),
         )
     }
 
@@ -323,8 +341,9 @@ fn session_gone(message: &str) -> bool {
     about && missing
 }
 
-/// Ideas for a new design, for an empty chat to start from.
-const NEW_IDEAS: &[&str] = &[
+/// Ideas for a new design, for an empty chat to start from. (Shown, and
+/// put in the prompt, translated: `tr(idea)`.)
+pub(crate) const NEW_IDEAS: &[&str] = &[
     "A round camp badge with a pine tree",
     "A cat curled up asleep, for a pocket",
     "A wildflower bouquet tied with a ribbon",
@@ -348,7 +367,7 @@ const NEW_IDEAS: &[&str] = &[
 ];
 
 /// Ideas for a change to the design that's open.
-const CHANGE_IDEAS: &[&str] = &[
+pub(crate) const CHANGE_IDEAS: &[&str] = &[
     "Make the lettering satin",
     "Simplify this for a 4x4 hoop",
     "Cut down the thread changes",
@@ -595,8 +614,9 @@ const CODEX_EFFORTS: [&str; 3] = ["low", "medium", "high"];
 /// Antigravity's efforts (`agy --effort`).
 const AGY_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
-/// Claude Code's model aliases: each the latest of its family.
-const CLAUDE_MODELS: [(&str, &str, &str); 4] = [
+/// Claude Code's model aliases: each the latest of its family. (What
+/// each is, shown translated: `tr(about)`.)
+pub(crate) const CLAUDE_MODELS: [(&str, &str, &str); 4] = [
     ("fable", "Fable", "The latest Fable model"),
     ("opus", "Opus", "The latest Opus model"),
     ("sonnet", "Sonnet", "The latest Sonnet model"),
@@ -772,13 +792,13 @@ fn choices_card(ui: &mut egui::Ui, e: &mut Entry, busy: bool) -> bool {
                 ui.add_space(space::S);
                 match applied {
                     Some(done) if done.is_empty() => {
-                        quiet(ui, "Offered earlier.");
+                        quiet(ui, tr("Offered earlier."));
                     }
                     Some(done) if done.first() == Some(&choices[1].label) => {
-                        quiet(ui, "Kept it as it is.");
+                        quiet(ui, tr("Kept it as it is."));
                     }
                     Some(done) => {
-                        quiet(ui, format!("Done: {}.", done.join(", ")));
+                        quiet(ui, tr!("Done: {changes}.", changes = done.join(", ")));
                     }
                     None => {
                         ui.horizontal(|ui| {
@@ -794,14 +814,14 @@ fn choices_card(ui: &mut egui::Ui, e: &mut Entry, busy: bool) -> bool {
                                         .corner_radius(8)
                                         .min_size(Vec2::new(0.0, 30.0)),
                                     );
-                                    b.on_disabled_hover_text("Once the agent is done").clicked()
+                                    b.on_disabled_hover_text(tr("Once the agent is done")).clicked()
                                 };
                             let yes = choices[0].label.clone();
                             if button(ui, &yes, p.text, p.dock) {
                                 choices[0].picked = true;
                                 apply = true;
                             }
-                            if button(ui, "Not now", p.dock, p.text) {
+                            if button(ui, tr("Not now"), p.dock, p.text) {
                                 choices[1].picked = true;
                                 apply = true;
                             }
@@ -920,7 +940,7 @@ fn choices_card(ui: &mut egui::Ui, e: &mut Entry, busy: bool) -> bool {
                 }
                 // A click is the choice: made at once.
                 if open && busy {
-                    row.on_hover_text("Once the agent is done");
+                    row.on_hover_text(tr("Once the agent is done"));
                 } else if open
                     && row
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1199,8 +1219,9 @@ impl AgentState {
             && !self.efforts(ctx).contains(&e)
         {
             self.effort[self.kind.index()] = None;
-            said = Some(format!(
-                "This model doesn't take effort {e}: back to its default."
+            said = Some(tr!(
+                "This model doesn't take effort {effort}: back to its default.",
+                effort = e
             ));
         }
         self.save();
@@ -1222,7 +1243,7 @@ impl AgentState {
                 .map(|&(id, name, about)| ModelInfo {
                     id: id.into(),
                     name: name.into(),
-                    about: about.into(),
+                    about: tr(about).into(),
                     efforts: CLAUDE_EFFORTS.map(str::to_string).to_vec(),
                 })
                 .collect(),
@@ -1457,21 +1478,21 @@ impl AgentState {
     pub fn status(&self) -> &'static str {
         match self.log.last() {
             Some(Entry::Tool(name, _, None)) => activity(name),
-            _ => "Thinking",
+            _ => tr("Thinking"),
         }
     }
 
     pub fn stop(&mut self) {
         self.unqueue();
         if self.deferred.take().is_some() {
-            self.log.push(Entry::Error("Stopped.".into()));
+            self.log.push(Entry::Error(tr("Stopped.").into()));
         }
         if let Some(r) = self.run.take() {
             if let Ok(mut c) = r.child.lock() {
                 end_run(&mut c);
             }
             self.settle(false);
-            self.log.push(Entry::Error("Stopped.".into()));
+            self.log.push(Entry::Error(tr("Stopped.").into()));
         }
         self.stopped = true;
     }
@@ -1485,7 +1506,7 @@ impl AgentState {
                 end_run(&mut c);
             }
             self.settle(false);
-            self.log.push(Entry::Info("Stopped to send your message now.".into()));
+            self.log.push(Entry::Info(tr("Stopped to send your message now.").into()));
         }
     }
 
@@ -1814,9 +1835,10 @@ impl AgentState {
             );
         }
         let Some(addr) = mcp else {
-            self.log.push(Entry::Error(format!(
-                "The agent works through the studio's MCP server, which {}.",
-                self.mcp_off.as_deref().unwrap_or("isn't running")
+            // (`mcp_off` finishes the sentence: "which couldn't start…".)
+            self.log.push(Entry::Error(tr!(
+                "The agent works through the studio's MCP server, which {why}.",
+                why = self.mcp_off.as_deref().unwrap_or(tr("isn't running"))
             )));
             return;
         };
@@ -1909,7 +1931,7 @@ impl AgentState {
                 if cfg!(windows) && arg.len() > 30_000 {
                     self.sending_images.clear();
                     self.log.push(Entry::Error(
-                        "That prompt is too long to give Antigravity on Windows. Shorten it, or use another agent.".into(),
+                        tr("That prompt is too long to give Antigravity on Windows. Shorten it, or use another agent.").into(),
                     ));
                     return;
                 }
@@ -1931,9 +1953,10 @@ impl AgentState {
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
-                self.log.push(Entry::Error(format!(
-                    "Couldn't start {}: {e}",
-                    self.kind.name()
+                self.log.push(Entry::Error(tr!(
+                    "Couldn't start {agent}: {error}",
+                    agent = self.kind.name(),
+                    error = e
                 )));
                 return;
             }
@@ -2081,7 +2104,11 @@ impl AgentState {
                     Entry::Done(String::new())
                 } else {
                     Entry::Error(if tail.is_empty() {
-                        format!("{} stopped (exit code {code:?}).", kind.name())
+                        tr!(
+                            "{agent} stopped (exit code {code}).",
+                            agent = kind.name(),
+                            code = format!("{code:?}")
+                        )
                     } else {
                         tail
                     })
@@ -2105,9 +2132,9 @@ impl AgentState {
             if resumed && code != Some(0) && did_nothing && gone {
                 self.session = None;
                 self.session_kind = None;
-                self.log.push(Entry::Info(format!(
-                    "{} can't pick up the earlier session (it's no longer there). Send your message again to go on in a new one; it won't remember what was said before.",
-                    kind.name()
+                self.log.push(Entry::Info(tr!(
+                    "{agent} can't pick up the earlier session (it's no longer there). Send your message again to go on in a new one; it won't remember what was said before.",
+                    agent = kind.name()
                 )));
             }
         }
@@ -2204,13 +2231,13 @@ fn claude_event(v: &Value, session: &mut Option<String>) -> Vec<(Option<String>,
         Some("result") => {
             if v["is_error"].as_bool().unwrap_or(false) || v["subtype"] != "success" {
                 let msg = v["result"].as_str().map(str::to_string).unwrap_or_else(|| {
-                    format!("Stopped: {}", v["subtype"].as_str().unwrap_or("error"))
+                    tr!("Stopped: {why}", why = v["subtype"].as_str().unwrap_or("error"))
                 });
                 out.push((None, Entry::Error(msg)));
             } else {
                 let turns = v["num_turns"].as_u64().unwrap_or(0);
                 let secs = v["duration_ms"].as_f64().unwrap_or(0.0) / 1000.0;
-                out.push((None, Entry::Done(format!("{turns} turns · {secs:.0} s"))));
+                out.push((None, Entry::Done(done_summary(turns, secs))));
             }
         }
         _ => {}
@@ -2233,7 +2260,7 @@ fn codex_tool_error(server: &str, tool: &str, message: &str) -> String {
             .unwrap_or("");
         let first: String = first.chars().take(200).collect();
         return if first.is_empty() {
-            format!("{server} {tool} failed.")
+            tr!("{server} {tool} failed.", server = server, tool = tool)
         } else {
             format!("{server} {tool}: {first}")
         };
@@ -2250,10 +2277,10 @@ fn codex_tool_error(server: &str, tool: &str, message: &str) -> String {
         // Approval needed, and nobody to ask: Codex's exec refuses the call
         // ("user cancelled…" or "…requires approval, but approval policy is
         // never", by version).
-        return "Codex cancelled the edit: it wanted approval for ZigZag's tools, which it can't ask for when run from here. Updating Codex (`npm i -g @openai/codex`) should fix it.".into();
+        return tr("Codex cancelled the edit: it wanted approval for ZigZag's tools, which it can't ask for when run from here. Updating Codex (`npm i -g @openai/codex`) should fix it.").into();
     }
     if message.is_empty() {
-        format!("{tool} failed.")
+        tr!("{tool} failed.", tool = tool)
     } else {
         format!("{tool}: {message}")
     }
@@ -2263,7 +2290,7 @@ fn codex_tool_error(server: &str, tool: &str, message: &str) -> String {
 fn codex_failure(message: &str) -> String {
     if message.contains("active writer") {
         // (Its chat is held by a run of it that's still going.)
-        return "Codex is still finishing an earlier run of this chat, so it can't carry on yet. Wait a moment and send again, or start a new chat with /new.".into();
+        return tr("Codex is still finishing an earlier run of this chat, so it can't carry on yet. Wait a moment and send again, or start a new chat with /new.").into();
     }
     message.to_string()
 }
@@ -2353,7 +2380,7 @@ fn codex_event(v: &Value, session: &mut Option<String>) -> Vec<(Option<String>, 
         Some("turn.failed") => out.push((
             None,
             Entry::Error(codex_failure(
-                v["error"]["message"].as_str().unwrap_or("The turn failed."),
+                v["error"]["message"].as_str().unwrap_or(tr("The turn failed.")),
             )),
         )),
         Some("error") => {
@@ -2480,6 +2507,16 @@ fn agy_succeeded(v: &Value) -> bool {
     r["status"].as_str() == Some("SUCCESS")
 }
 
+/// How a turn went, for its Done line: "6 turns · 8 s".
+fn done_summary(turns: u64, secs: f64) -> String {
+    trn!(
+        "{n} turn · {secs} s",
+        "{n} turns · {secs} s",
+        n = turns,
+        secs = format!("{secs:.0}")
+    )
+}
+
 /// Antigravity's stream-json events (`init`, `step_update`, `result`, each
 /// with its details under its own name).
 fn agy_event(
@@ -2552,7 +2589,7 @@ fn agy_event(
                             out.push((
                                 None,
                                 Entry::Error(if m.is_empty() {
-                                    format!("{name} failed.")
+                                    tr!("{tool} failed.", tool = name)
                                 } else {
                                     format!("{name}: {m}")
                                 }),
@@ -2574,7 +2611,7 @@ fn agy_event(
             if agy_succeeded(v) {
                 let turns = u["num_turns"].as_u64().unwrap_or(0);
                 let secs = u["duration_seconds"].as_f64().unwrap_or(0.0);
-                out.push((None, Entry::Done(format!("{turns} turns · {secs:.0} s"))));
+                out.push((None, Entry::Done(done_summary(turns, secs))));
             } else {
                 let msg = u["error"]
                     .as_str()
@@ -2582,9 +2619,9 @@ fn agy_event(
                     .filter(|m| !m.is_empty())
                     .map(agy_failure)
                     .unwrap_or_else(|| {
-                        format!(
-                            "Stopped: {}",
-                            u["status"].as_str().unwrap_or("error").to_ascii_lowercase()
+                        tr!(
+                            "Stopped: {why}",
+                            why = u["status"].as_str().unwrap_or("error").to_ascii_lowercase()
                         )
                     });
                 out.push((None, Entry::Error(msg)));
@@ -2621,7 +2658,7 @@ fn agy_prompt(text: &str, images: &[PathBuf]) -> String {
 /// What to say when an Antigravity turn failed with `message`.
 fn agy_failure(message: &str) -> String {
     if message.contains("authentication") {
-        return "Antigravity isn't signed in. Sign in to it with your Google account, then send again.".into();
+        return tr("Antigravity isn't signed in. Sign in to it with your Google account, then send again.").into();
     }
     message.to_string()
 }
@@ -2740,44 +2777,44 @@ fn boxed(shapes: &[zigzag::svg::Shape], uids: &[usize]) -> Vec<usize> {
 /// What a tool call is doing, in a word or two.
 pub fn activity(tool: &str) -> &'static str {
     match tool {
-        "add_svg" => "Drawing",
-        "add_text" | "edit_text" | "list_fonts" => "Lettering",
-        "set_object" | "group_colors" => "Restyling",
-        "transform_objects" | "move_object" | "align_objects" => "Placing",
-        "combine_shapes" => "Combining shapes",
-        "rename_object" => "Naming",
-        "group_objects" | "ungroup_objects" => "Grouping",
-        "simplify" | "clean_up" => "Tidying",
-        "open_file" | "new_document" | "switch_document" | "list_documents" => "Opening",
-        "list_machines" | "machine_status" => "Checking the machine",
-        "send_to_skitch" => "Sending to the machine",
-        "redo" => "Redoing",
-        "duplicate_objects" => "Duplicating",
-        "delete_object" => "Removing",
-        "round_corners" => "Rounding corners",
-        "break_into_columns" | "create_outlines" => "Breaking into parts",
-        "get_path" => "Reading",
-        "edit_path" => "Reshaping",
-        "add_outline" => "Outlining",
-        "simplify_design" => "Simplifying",
-        "trace_image" => "Tracing",
-        "place_file" => "Placing",
-        "render_preview" => "Looking",
-        "check_design" | "measure_stitching" | "get_cuts" => "Checking",
-        "offer_choices" => "Offering choices",
-        "review_design" => "Reviewing",
-        "get_design" | "get_svg" => "Reading",
-        "select" => "Selecting",
-        "set_document" => "Setting up",
-        "batch" => "Making changes",
-        "undo" => "Undoing",
-        "get_annotations" => "Reading notes",
-        "resolve_note" => "Resolving a note",
-        "start_variants" => "Setting up versions",
-        "save_variant" => "Keeping a version",
-        "show_comparison" => "Comparing",
-        "save" | "export" => "Saving",
-        _ => "Working",
+        "add_svg" => tr("Drawing"),
+        "add_text" | "edit_text" | "list_fonts" => trc("agent activity", "Lettering"),
+        "set_object" | "group_colors" => tr("Restyling"),
+        "transform_objects" | "move_object" | "align_objects" => tr("Placing"),
+        "combine_shapes" => tr("Combining shapes"),
+        "rename_object" => tr("Naming"),
+        "group_objects" | "ungroup_objects" => tr("Grouping"),
+        "simplify" | "clean_up" => tr("Tidying"),
+        "open_file" | "new_document" | "switch_document" | "list_documents" => tr("Opening"),
+        "list_machines" | "machine_status" => tr("Checking the machine"),
+        "send_to_skitch" | "send_to_machine" => tr("Sending to the machine"),
+        "redo" => tr("Redoing"),
+        "duplicate_objects" => tr("Duplicating"),
+        "delete_object" => tr("Removing"),
+        "round_corners" => tr("Rounding corners"),
+        "break_into_columns" | "create_outlines" => tr("Breaking into parts"),
+        "get_path" => tr("Reading"),
+        "edit_path" => tr("Reshaping"),
+        "add_outline" => tr("Outlining"),
+        "simplify_design" => tr("Simplifying"),
+        "trace_image" => tr("Tracing"),
+        "place_file" => tr("Placing"),
+        "render_preview" => tr("Looking"),
+        "check_design" | "measure_stitching" | "get_cuts" => tr("Checking"),
+        "offer_choices" => tr("Offering choices"),
+        "review_design" => tr("Reviewing"),
+        "get_design" | "get_svg" => tr("Reading"),
+        "select" => tr("Selecting"),
+        "set_document" => tr("Setting up"),
+        "batch" => tr("Making changes"),
+        "undo" => tr("Undoing"),
+        "get_annotations" => tr("Reading notes"),
+        "resolve_note" => tr("Resolving a note"),
+        "start_variants" => tr("Setting up versions"),
+        "save_variant" => tr("Keeping a version"),
+        "show_comparison" => tr("Comparing"),
+        "save" | "export" => tr("Saving"),
+        _ => tr("Working"),
     }
 }
 
@@ -2838,7 +2875,8 @@ impl Studio {
         {
             self.agent.check_again();
         }
-        if std::mem::take(&mut self.agent.stopped) && self.review.queued == Some(self.session.rec) {
+        let stopped = std::mem::take(&mut self.agent.stopped);
+        if stopped && self.review.queued == Some(self.session.rec) {
             self.review.queued = None;
         }
         if self.take_attached() {
@@ -2874,8 +2912,10 @@ impl Studio {
             if ended && !self.agent_showing() {
                 self.agent.unread = true;
             }
-            // A turn that failed may have failed for want of signing in: ask again.
-            if ended && matches!(self.agent.log.last(), Some(Entry::Error(m)) if m != "Stopped.") {
+            // A turn that failed may have failed for want of signing in: ask
+            // again (not one that was stopped: told by the flag, not by its
+            // words, which are in the language it was stopped in).
+            if ended && !stopped && matches!(self.agent.log.last(), Some(Entry::Error(_))) {
                 let kind = self.agent.kind;
                 self.agent.setup.recheck(kind);
             }
@@ -3380,9 +3420,9 @@ impl Studio {
                     child.add_space(32.0);
                     child.add(
                         egui::Label::new(
-                            egui::RichText::new(format!(
-                                "Ask {} for a design, or a change to this one. It works on the canvas as you watch.",
-                                a.kind.name()
+                            egui::RichText::new(tr!(
+                                "Ask {agent} for a design, or a change to this one. It works on the canvas as you watch.",
+                                agent = a.kind.name()
                             ))
                             .size(PANEL_PT)
                             .color(p.secondary),
@@ -3396,6 +3436,8 @@ impl Studio {
                     child.spacing_mut().button_padding = Vec2::new(12.0, 6.0);
                     let seed = *a.ideas_seed.get_or_insert_with(fresh_seed);
                     for idea in ideas(seed, has_design).into_iter().filter(|_| show_ideas) {
+                        // (In the person's language: it's theirs to send.)
+                        let idea = tr(idea);
                         if child
                             .add(egui::Button::new(egui::RichText::new(idea).size(PANEL_PT)).corner_radius(10))
                             .clicked()
@@ -3412,13 +3454,13 @@ impl Studio {
                         if child
                             .add(
                                 egui::Button::new(
-                                    egui::RichText::new(format!("Earlier chat · {} · “{title}”", m.ago()))
+                                    egui::RichText::new(tr!("Earlier chat · {ago} · “{title}”", ago = m.ago(), title = title))
                                         .size(PANEL_PT)
                                         .color(p.secondary),
                                 )
                                 .frame(false),
                             )
-                            .on_hover_text("Open it, to read it or carry on")
+                            .on_hover_text(tr("Open it, to read it or carry on"))
                             .clicked()
                         {
                             open_earlier = Some(m.id.clone());
@@ -3452,16 +3494,17 @@ impl Studio {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        egui::RichText::new(format!(
-                                            "{folded} earlier turn{}",
-                                            if folded == 1 { "" } else { "s" }
+                                        egui::RichText::new(trn!(
+                                            "{n} earlier turn",
+                                            "{n} earlier turns",
+                                            n = folded
                                         ))
                                         .size(PANEL_PT)
                                         .color(p.secondary),
                                     )
                                     .frame(false),
                                 )
-                                .on_hover_text("Show the whole chat")
+                                .on_hover_text(tr("Show the whole chat"))
                                 .clicked()
                             {
                                 a.show_earlier = true;
@@ -3551,7 +3594,7 @@ impl Studio {
                                 let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
                                 spinner(ui.painter(), r.center(), 4.5, p.accent, time);
                                 let secs = a.started.map_or(0, |t| t.elapsed().as_secs());
-                                quiet(ui, format!("{}… {secs} s", a.status()));
+                                quiet(ui, tr!("{status}… {secs} s", status = a.status(), secs = secs));
                             });
                         }
                     });
@@ -3613,7 +3656,7 @@ impl Studio {
         };
         for img in pasted {
             if !self.attach_pasted(&img) {
-                self.status = "Couldn't attach that image.".into();
+                self.status = tr("Couldn't attach that image.").into();
             }
         }
         let mut field_rect = None;
@@ -3673,7 +3716,7 @@ impl Studio {
                             );
                             let xr = ui.interact(x, ui.make_persistent_id(("attach-x", k)), Sense::click());
                             xr.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::Role::Button, true, "Remove Image")
+                                egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Remove Image"))
                             });
                             ui.painter().circle_filled(
                                 x.center(),
@@ -3681,7 +3724,7 @@ impl Studio {
                                 if xr.hovered() { p.text } else { p.secondary },
                             );
                             icons::paint(ui.painter(), x.shrink(4.0), Icon::Close, p.dock);
-                            if xr.on_hover_text("Remove image").clicked() {
+                            if xr.on_hover_text(tr("Remove image")).clicked() {
                                 gone = Some(k);
                             }
                         }
@@ -3714,7 +3757,7 @@ impl Studio {
                             // (One hint, working or not: a longer one wrapped
                             // to two lines, and the box jumped when typed in.)
                             .hint_text(
-                                egui::RichText::new("Describe a design, or a change…")
+                                egui::RichText::new(tr("Describe a design, or a change…"))
                                     .color(crate::review::hint_color(p)),
                             )
                             // (Enter sends, below; Shift-Enter is the
@@ -3725,10 +3768,10 @@ impl Studio {
                             )),
                     );
                     r.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Prompt")
+                        egui::WidgetInfo::labeled(egui::Role::TextInput, true, tr("Prompt"))
                     });
                     field_rect = Some(r.rect);
-                    let r = r.on_hover_text("Enter sends · Shift-Enter for a new line");
+                    let r = r.on_hover_text(tr("Enter sends · Shift-Enter for a new line"));
                     if a.focus {
                         r.request_focus();
                         a.focus = false;
@@ -3743,7 +3786,7 @@ impl Studio {
                     let running = a.running();
                     // Beside Send: pin comments on the canvas.
                     if crate::review::annotate_button(ui, annotating)
-                        .on_hover_text("Annotate: click the canvas to pin a comment for the agent, or drag a box round an area (N)")
+                        .on_hover_text(tr("Annotate: click the canvas to pin a comment for the agent, or drag a box round an area (N)"))
                         .clicked()
                     {
                         annotate = true;
@@ -3845,9 +3888,10 @@ impl Studio {
         // The agent works on one document at a time: the prompt waits.
         if let Some(i) = self.agent_tab().filter(|&i| i != self.tabs.active) {
             let name = self.tab_infos()[i].name.clone();
-            self.agent.log.push(Entry::Info(format!(
-                "{} is working on {name}: it works on one document at a time. Send this when it's done, or type /stop to stop it.",
-                self.agent.kind.name()
+            self.agent.log.push(Entry::Info(tr!(
+                "{agent} is working on {name}: it works on one document at a time. Send this when it's done, or type /stop to stop it.",
+                agent = self.agent.kind.name(),
+                name = name
             )));
             return;
         }
@@ -3864,12 +3908,15 @@ impl Studio {
             return;
         }
         let addr = self.mcp.as_ref().map(|m| m.addr);
+        // (The end of a sentence: "…the studio's MCP server, which {why}.")
         self.agent.mcp_off = addr.is_none().then(|| match (&self.mcp_ui.start_error, self.mcp_ui.port) {
-            (Some(e), Some(port)) => format!(
-                "couldn't start on port {port} ({e}): another copy of ZigZag may be using it. Quit that one, or pick another port in Settings and reopen ZigZag"
+            (Some(e), Some(port)) => tr!(
+                "couldn't start on port {port} ({error}): another copy of ZigZag may be using it. Quit that one, or pick another port in Settings and reopen ZigZag",
+                port = port,
+                error = e
             ),
-            (Some(e), None) => format!("couldn't start ({e})"),
-            (None, _) => "is off (in Settings, or started with --no-mcp)".to_string(),
+            (Some(e), None) => tr!("couldn't start ({error})", error = e),
+            (None, _) => tr("is off (in Settings, or started with --no-mcp)").to_string(),
         });
         let (shown, mut extra) = if notes {
             self.notes_for_prompt()
@@ -3991,7 +4038,7 @@ fn queued_box(ui: &mut egui::Ui, queued: &mut Vec<String>, p: &crate::theme::Pal
         let over = ui.rect_contains_pointer(Rect::from_x_y_ranges(r.x_range(), row.y_range()));
         let xr = ui.interact(x, ui.make_persistent_id(("queued-x", k)), Sense::click());
         xr.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, "Remove Queued Message")
+            egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Remove Queued Message"))
         });
         if over {
             painter.circle_filled(
@@ -4001,11 +4048,11 @@ fn queued_box(ui: &mut egui::Ui, queued: &mut Vec<String>, p: &crate::theme::Pal
             );
             icons::paint(&painter, x.shrink(4.5), Icon::Close, p.desk);
         }
-        if over && xr.on_hover_text("Don't send this").clicked() {
+        if over && xr.on_hover_text(tr("Don't send this")).clicked() {
             gone = Some(k);
         }
         let sr = ui.interact(send, ui.make_persistent_id(("queued-send", k)), Sense::click());
-        sr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Send Queued Message Now"));
+        sr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Send Queued Message Now")));
         if over {
             painter.circle_filled(
                 send.center(),
@@ -4014,7 +4061,7 @@ fn queued_box(ui: &mut egui::Ui, queued: &mut Vec<String>, p: &crate::theme::Pal
             );
             icons::paint(&painter, send.shrink(3.5), Icon::ArrowUp, p.desk);
         }
-        if over && sr.on_hover_text("Send now: stops what it's doing").clicked() {
+        if over && sr.on_hover_text(tr("Send now: stops what it's doing")).clicked() {
             now = Some(k);
         }
         y += ROW_H;
@@ -4024,7 +4071,7 @@ fn queued_box(ui: &mut egui::Ui, queued: &mut Vec<String>, p: &crate::theme::Pal
         painter.text(
             egui::pos2(left, y + MORE_H / 2.0),
             egui::Align2::LEFT_CENTER,
-            format!("{more} more"),
+            tr!("{n} more", n = more),
             egui::FontId::proportional(PANEL_PT - 1.0),
             p.tertiary,
         );
@@ -4300,7 +4347,7 @@ fn done_line(ui: &mut egui::Ui, t: &str) {
     if !t.is_empty() {
         let p = pal_ui(ui);
         ui.label(
-            egui::RichText::new(format!("Done · {t}"))
+            egui::RichText::new(tr!("Done · {summary}", summary = t))
                 .size(PANEL_PT)
                 .color(crate::review::hint_color(p)),
         );
@@ -4341,14 +4388,9 @@ fn steps(ui: &mut egui::Ui, first: usize, run: &[Entry], open: bool, time: f64) 
         })
         .collect();
     if failed > 0 {
-        what.push(format!("{failed} failed"));
+        what.push(tr!("{n} failed", n = failed));
     }
-    let n = run.len();
-    let count = if n == 1 {
-        "1 step".to_string()
-    } else {
-        format!("{n} steps")
-    };
+    let count = trn!("{n} step", "{n} steps", n = run.len());
     let row = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = space::XS;
         // How they went: a spinner while one runs, a warning if one failed,
@@ -4399,11 +4441,11 @@ fn steps(ui: &mut egui::Ui, first: usize, run: &[Entry], open: bool, time: f64) 
         egui::WidgetInfo::labeled(
             egui::Role::Button,
             true,
-            format!(
-                "{} {count}: {}",
-                if open { "Hide" } else { "Show" },
-                what.join(" · ")
-            ),
+            if open {
+                tr!("Hide {steps}: {what}", steps = count, what = what.join(" · "))
+            } else {
+                tr!("Show {steps}: {what}", steps = count, what = what.join(" · "))
+            },
         )
     });
     if resp.hovered() {
@@ -4546,7 +4588,7 @@ fn guide_row(ui: &mut egui::Ui) {
                     // (Not selectable: a click anywhere is the row's.)
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new("New to AI assistants?")
+                            egui::RichText::new(tr("New to AI assistants?"))
                                 .size(PANEL_PT)
                                 .strong()
                                 .color(p.text),
@@ -4555,7 +4597,7 @@ fn guide_row(ui: &mut egui::Ui) {
                     );
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new("Read the guide to get started")
+                            egui::RichText::new(tr("Read the guide to get started"))
                                 .size(PANEL_PT)
                                 .color(p.text),
                         )
@@ -4569,7 +4611,7 @@ fn guide_row(ui: &mut egui::Ui) {
     if r.hovered() {
         ui.painter().rect_filled(inner.response.rect, 8.0, p.hover);
     }
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, "Read the guide"));
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, tr("Read the guide")));
     let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(GUIDE_URL);
     if r.clicked() {
         open_web(ui.ctx(), GUIDE_URL);
@@ -4583,10 +4625,10 @@ fn install_steps(ui: &mut egui::Ui, a: &mut AgentState) {
     let p = pal_ui(ui);
     let ctx = ui.ctx().clone();
     ui.spacing_mut().item_spacing.y = space::S;
-    setup_title(ui, "Set up an AI assistant");
+    setup_title(ui, tr("Set up an AI assistant"));
     setup_text(
         ui,
-        "It works on your design while you watch.",
+        tr("It works on your design while you watch."),
     );
     guide_row(ui);
     // The services, one row each, in a box like a list.
@@ -4625,15 +4667,15 @@ fn install_steps(ui: &mut egui::Ui, a: &mut AgentState) {
             ui,
             p.warning,
             Icon::Warning,
-            &format!(
-                "The installer finished, but ZigZag can't find `{}` yet. Quit ZigZag and open it again.",
-                a.kind.program()
+            &tr!(
+                "The installer finished, but ZigZag can't find `{program}` yet. Quit ZigZag and open it again.",
+                program = a.kind.program()
             ),
         );
     }
     // Doing it by hand: each one's commands.
     egui::CollapsingHeader::new(
-        egui::RichText::new("Install from a terminal instead")
+        egui::RichText::new(tr("Install from a terminal instead"))
             .size(PANEL_PT)
             .color(p.tertiary),
     )
@@ -4650,13 +4692,13 @@ fn install_steps(ui: &mut egui::Ui, a: &mut AgentState) {
             });
             let (ways, sign_in) = kind.install_steps();
             for (how, command) in ways {
-                crate::mcp_chip::copy_block(ui, how, command);
+                crate::mcp_chip::copy_block(ui, tr(how), command);
             }
-            quiet(ui, sign_in);
+            quiet(ui, tr(sign_in));
         }
         ui.add_space(space::XS);
-        if card_button(ui, "Check Again")
-            .on_hover_text("Look for them again, after installing one")
+        if card_button(ui, tr("Check Again"))
+            .on_hover_text(tr("Look for them again, after installing one"))
             .clicked()
         {
             a.check_again();
@@ -4683,13 +4725,13 @@ fn service_row(ui: &mut egui::Ui, a: &mut AgentState, kind: AgentKind, ctx: &egu
         ui.set_height(row_h);
         ui.spacing_mut().item_spacing.x = space::S + 2.0;
         if installing {
-            installing_button(ui, "Install");
+            installing_button(ui, tr("Install"));
         } else if here {
-            if card_button(ui, "Use").on_hover_text(format!("Use {} in this panel", kind.name())).clicked() {
+            if card_button(ui, tr("Use")).on_hover_text(tr!("Use {agent} in this panel", agent = kind.name())).clicked() {
                 choose = Some(kind);
             }
-        } else if crate::dialog::primary(ui, "Install", !a.setup.busy())
-            .on_hover_text(format!("Install {} with {}'s own installer", kind.name(), kind.maker()))
+        } else if crate::dialog::primary(ui, tr("Install"), !a.setup.busy())
+            .on_hover_text(tr!("Install {agent} with {maker}'s own installer", agent = kind.name(), maker = kind.maker()))
             .clicked()
         {
             a.setup.installed_now = false;
@@ -4709,10 +4751,10 @@ fn service_row(ui: &mut egui::Ui, a: &mut AgentState, kind: AgentKind, ctx: &egu
                 let sub = match &a.setup.step {
                     Step::Installing(j) if j.kind == kind => j
                         .last_line()
-                        .unwrap_or("Downloading. This takes a minute or two.")
+                        .unwrap_or(tr("Downloading. This takes a minute or two."))
                         .to_string(),
-                    _ if here => "Installed".to_string(),
-                    _ => format!("{} · {} account", kind.maker(), kind.account()),
+                    _ if here => tr("Installed").to_string(),
+                    _ => tr!("{maker} · {account} account", maker = kind.maker(), account = kind.account()),
                 };
                 ui.add(egui::Label::new(egui::RichText::new(sub).size(PANEL_PT - 1.0).color(p.tertiary)).truncate());
             });
@@ -4739,11 +4781,11 @@ fn sign_in_steps(ui: &mut egui::Ui, a: &mut AgentState) {
         status_bar(
             ui,
             if job.code_sent {
-                "Checking the code…"
+                tr("Checking the code…")
             } else if in_window {
-                "Waiting for you in the sign-in window…"
+                tr("Waiting for you in the sign-in window…")
             } else {
-                "Waiting for you in your browser…"
+                tr("Waiting for you in your browser…")
             },
         );
         ui.add_space(space::S);
@@ -4752,7 +4794,7 @@ fn sign_in_steps(ui: &mut egui::Ui, a: &mut AgentState) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = space::S;
         crate::brands::show(ui, kind.brand(), 20.0, p.text);
-        setup_title(ui, &format!("Sign in to {}", kind.name()));
+        setup_title(ui, &tr!("Sign in to {agent}", agent = kind.name()));
     });
     if waiting && let Step::SigningIn(job) = &a.setup.step {
         let url = job.url.clone();
@@ -4762,18 +4804,18 @@ fn sign_in_steps(ui: &mut egui::Ui, a: &mut AgentState) {
             ui,
             match kind {
                 // (It waits a minute, then gives up.)
-                AgentKind::Antigravity if in_window => "Sign in with your Google account in that window, within a minute.".to_string(),
-                AgentKind::Antigravity => "Sign in with your Google account, then paste the code here within a minute.".to_string(),
-                _ => "Sign in, then come back here.".to_string(),
+                AgentKind::Antigravity if in_window => tr("Sign in with your Google account in that window, within a minute."),
+                AgentKind::Antigravity => tr("Sign in with your Google account, then paste the code here within a minute."),
+                _ => tr("Sign in, then come back here."),
             },
         );
         // The page can show a code to paste back.
         if kind.pastes_code() && !code_sent {
             ui.add_space(space::XS);
             let hint = if kind == AgentKind::Antigravity {
-                "Paste the code"
+                tr("Paste the code")
             } else {
-                "Paste a code, if the page shows one"
+                tr("Paste a code, if the page shows one")
             };
             if code_field(ui, &mut a.setup.code, hint) {
                 let code = std::mem::take(&mut a.setup.code);
@@ -4784,13 +4826,13 @@ fn sign_in_steps(ui: &mut egui::Ui, a: &mut AgentState) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::M + space::XS;
             if let Some(url) = url
-                && text_link(ui, "Open sign-in page", p.accent)
-                    .on_hover_text("If your browser didn't open, or you closed it")
+                && text_link(ui, tr("Open sign-in page"), p.accent)
+                    .on_hover_text(tr("If your browser didn't open, or you closed it"))
                     .clicked()
             {
                 open_web(&ctx, &url);
             }
-            if text_link(ui, "Cancel", p.secondary).clicked() {
+            if text_link(ui, tr("Cancel"), p.secondary).clicked() {
                 a.setup.cancel();
             }
         });
@@ -4798,10 +4840,10 @@ fn sign_in_steps(ui: &mut egui::Ui, a: &mut AgentState) {
     }
     setup_text(
         ui,
-        format!(
-            "{} is installed. Sign in with your {} account in your browser.",
-            kind.name(),
-            kind.account()
+        tr!(
+            "{agent} is installed. Sign in with your {account} account in your browser.",
+            agent = kind.name(),
+            account = kind.account()
         ),
     );
     if let Step::Failed { kind: failed, install: false, why } = &a.setup.step
@@ -4812,13 +4854,13 @@ fn sign_in_steps(ui: &mut egui::Ui, a: &mut AgentState) {
     ui.add_space(space::XS);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = space::M;
-        if crate::dialog::primary(ui, "Sign In", !a.setup.busy()).clicked()
+        if crate::dialog::primary(ui, tr("Sign In"), !a.setup.busy()).clicked()
             && let Some(Some(program)) = a.found[kind.index()].clone()
         {
             let path = a.path.clone().flatten();
             a.setup.sign_in(kind, &program, path, &ctx);
         }
-        web_link(ui, "Help", GUIDE_URL);
+        web_link(ui, tr("Help"), GUIDE_URL);
     });
 }
 
@@ -4848,7 +4890,7 @@ fn installing_button(ui: &mut egui::Ui, was: &str) {
     outline(ui, rect);
     spinner(ui.painter(), rect.center(), 6.0, p.accent, ui.input(|i| i.time));
     ui.ctx().request_repaint_after(Duration::from_millis(33));
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, "Installing"));
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, tr("Installing")));
 }
 
 /// A lesser action as underlined text, in `color`.
@@ -4912,7 +4954,10 @@ fn code_field(ui: &mut egui::Ui, code: &mut String, hint: &str) -> bool {
     let mut send = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = space::S;
-        let send_w = 72.0;
+        // (As wide as `blue_button` draws Send, in whatever language.)
+        let label = tr("Send");
+        let font = egui::FontId::proportional(13.0);
+        let send_w = (ui.painter().layout_no_wrap(label.to_string(), font, Color32::WHITE).size().x + 32.0).max(72.0);
         let r = ui.add(
             egui::TextEdit::singleline(code)
                 .hint_text(egui::RichText::new(hint).color(p.tertiary))
@@ -4923,7 +4968,7 @@ fn code_field(ui: &mut egui::Ui, code: &mut String, hint: &str) -> bool {
                 .desired_width(ui.available_width() - send_w - space::S),
         );
         send = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        send |= blue_button(ui, "Send", ready).clicked();
+        send |= blue_button(ui, label, ready).clicked();
     });
     send && ready
 }
@@ -6591,6 +6636,7 @@ mod tests {
         h.state_mut().agent.setup.signed_in[i] = Some(true);
         h.state_mut().agent.was_running = true;
         h.state_mut().agent.log.push(Entry::Error("Stopped.".into()));
+        h.state_mut().agent.stopped = true;
         h.run_steps(2);
         assert_eq!(h.state().agent.setup.signed_in[i], Some(true));
     }
@@ -6929,14 +6975,14 @@ mod tests {
                 Entry::Tool("set_object".into(), "object: 1, stitch: satin".into(), Some(false)),
                 Entry::Error("set_object: no object 1".into()),
                 Entry::Said("There's nothing to restyle yet.".into()),
-                Entry::Done("1 turns · 12 s".into()),
+                Entry::Done("1 turn · 12 s".into()),
             ]
         );
         // Nothing said along the way: the result's response is.
         let (log, _) = agy_lines(&[
             r#"{"event":"result","result":{"conversation_id":"c-1","status":"SUCCESS","response":"OK","duration_seconds":1,"num_turns":1}}"#,
         ]);
-        assert_eq!(log, [Entry::Said("OK".into()), Entry::Done("1 turns · 1 s".into())]);
+        assert_eq!(log, [Entry::Said("OK".into()), Entry::Done("1 turn · 1 s".into())]);
         // A turn that failed says why; one signed out says to sign in.
         let (log, session) = agy_lines(&[
             r#"{"event":"result","result":{"conversation_id":"","status":"ERROR","response":"","error":"model quota exceeded","duration_seconds":0,"num_turns":0}}"#,
@@ -7076,7 +7122,7 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
         assert_eq!(a.session.as_deref(), Some("c-7"));
         assert!(a.log.contains(&Entry::Said("you said hello there".into())), "{:?}", a.log);
-        assert_eq!(a.log.last(), Some(&Entry::Done("1 turns · 2 s".into())));
+        assert_eq!(a.log.last(), Some(&Entry::Done("1 turn · 2 s".into())));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

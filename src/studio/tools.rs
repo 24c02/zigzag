@@ -575,7 +575,7 @@ pub fn tool_specs() -> Value {
                 "type": "object",
                 "properties": {
                     "fabric": { "type": "string", "enum": fabrics, "description": "Fabric preset; sets default densities and compensation." },
-                    "machine": { "type": "string", "description": "The machine the design is for: an id or name from list_machines, or \"none\". Sets the hoop to the machine's default (a design already in one of its hoops stays there) unless hoop is given too, sets min_stitch_mm and lock to the machine's (the usual ones if it has none) unless given too, and makes the machine's file format the default for export." },
+                    "machine": { "type": "string", "description": "The machine the design is for: an id or name from list_machines, or \"none\". The machine is the app's, not each document's: every open document and new one is set up for it, as when the user chooses one. Sets the hoop to the machine's default (a design already in one of its hoops stays there) unless hoop is given too, sets min_stitch_mm and lock to the machine's (the usual ones if it has none) unless given too, and makes the machine's file format the default for export." },
                     "min_stitch_mm": { "type": "number", "description": "No stitch shorter than this (0.1 to 1 mm; 0.1 is the usual), for machines that drop short stitches. Fill rows closer together than this are sewn in alternating passes and other short stitches merged, in the plan and in exported files. Choosing a machine sets it." },
                     "narrow_satin_mm": { "type": "number", "description": "Satins narrower than this on average (mm) get a too-narrow warning from the checks; 1 is the usual, 0 never warns. Set it to what sews cleanly on the fabric (0 to 3). Stitches don't depend on it." },
                     "lock": { "type": "object", "description": "The lock (tie-in and tie-off) stitches in exported files: style back (back and forth), triangle or none; each stitch's length (0.2 to 2 mm, never shorter than min_stitch_mm); how many (twos for back, threes for triangle). The usual is back, 0.4 mm, 4. Choosing a machine sets it.", "properties": { "style": { "type": "string", "enum": ["back", "triangle", "none"] }, "length_mm": { "type": "number" }, "count": { "type": "integer" } } },
@@ -591,7 +591,7 @@ pub fn tool_specs() -> Value {
         }),
         json!({
             "name": "list_machines",
-            "description": "The machines a document can be set up for (set_document's machine): ZigZag's and the user's own. Each has its hoops (width by height in mm), the hoop a new design starts in, the file format it reads if known, the shortest stitch and locks it asks for if any, its link if ZigZag sends designs straight to it (skitch: send_to_skitch; the rest take an exported file), and whether it has been sewn on from ZigZag. Also the document's machine and the one new documents start with.",
+            "description": "The machines a document can be set up for (set_document's machine): ZigZag's and the user's own. Each has its hoops (width by height in mm), the hoop a new design starts in, the file format it reads if known, the shortest stitch and locks it asks for if any, its link if ZigZag sends designs straight to it (skitch: Bluetooth, brother-wlan: Wi-Fi, both with send_to_machine; the rest take an exported file), whether it has been sewn on from ZigZag, whether it's one of the user's machines (yours: added from ZigZag's or made_by_you), and whether the user made or changed it. Also the document's machine and the one new documents start with.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true }
         }),
@@ -767,7 +767,7 @@ pub fn tool_specs() -> Value {
                     "x_mm": { "type": "number", "description": "Center x (mm from hoop center). Default 0." },
                     "y_mm": { "type": "number", "description": "Center y. Default 0." },
                     "remove_background": { "type": "boolean", "description": "Leave out white areas. Default true." },
-                    "threads": { "type": "string", "enum": ["none", "brother", "janome"], "description": "Snap colors to this thread chart. Default none." },
+                    "threads": { "type": "string", "enum": ["none", "brother", "janome", "madeira"], "description": "Snap colors to this thread chart (madeira: Madeira Polyneon 40). Default none." },
                     "palette": { "description": "Threads to keep to: \"design\" (the threads the design already uses) or a list of #rrggbb. A traced color near one (within palette_reach) becomes it, so the trace adds no thread change for it; the rest are new colors (snapped to `threads` if given).", "oneOf": [{ "type": "string", "enum": ["design"] }, { "type": "array", "items": { "type": "string" } }] },
                     "palette_reach": { "type": "number", "description": "How different a color may look from a palette thread and still become it (CIEDE2000: 2 barely visible, 10 a shade off, 20 clearly different). Default 10." },
                     "lines": { "type": "boolean", "description": "Trace thin lines as single lines (run/satin) instead of thin fills. Default false." },
@@ -982,8 +982,17 @@ pub fn tool_specs() -> Value {
         "annotations": { "destructiveHint": false, "openWorldHint": true }
     }));
     tools.push(json!({
+        "name": "send_to_machine",
+        "description": "Send the design straight to the document's machine, however ZigZag reaches it: a Brother Skitch over Bluetooth (as send_to_skitch); a Brother or Baby Lock machine with Wireless LAN over the network (link brother-wlan in list_machines), which gets the file in its Wi-Fi pocket; or a Brother or Baby Lock machine plugged into the computer by its USB cable (link brother-usb, and brother-wlan machines too), where it shows up as a drive and gets the file in its format. (A USB stick isn't sent to: use export.) The studio's Send to Machine window finds the machines and drives; pass `host` or `drive` to pick one (machine_status lists them), else the one chosen or the only one there. Check the design and get the person's go-ahead first.",
+        "inputSchema": { "type": "object", "properties": {
+            "host": { "type": "string", "description": "A machine on the network: its address, as machine_status lists it." },
+            "drive": { "type": "string", "description": "A machine on its USB cable: its drive's name or path, as machine_status lists it." }
+        } },
+        "annotations": { "destructiveHint": false, "openWorldHint": true }
+    }));
+    tools.push(json!({
         "name": "machine_status",
-        "description": "How the Skitch is doing: connected or not, what it's doing, any error and what to do about it, which thread is on and which comes next, and how far through the design it is.",
+        "description": "How the document's machine is doing. For a Skitch: connected or not, what it's doing, any error and what to do about it, which thread is on and which comes next, and how far through the design it is. For a machine sent to over Wi-Fi or by USB: the machines found on the network (address, name, sewing field, free memory), the machines plugged in by USB cable (as drives), the one chosen, and how the last send went.",
         "inputSchema": { "type": "object", "properties": {} },
         "annotations": { "readOnlyHint": true }
     }));
@@ -1003,6 +1012,7 @@ pub(crate) fn reads_stitches(name: &str) -> bool {
             | "review_design"
             | "export"
             | "send_to_skitch"
+            | "send_to_machine"
     )
 }
 
@@ -1526,6 +1536,7 @@ impl Studio {
         json!({
             "machines": self.machines.all().map(|p| json!({
                 "id": p.id,
+                "brand": self.machines.brand_of(p),
                 "name": p.name,
                 "hoops": p.hoops.iter().map(|&h| hoop(h)).collect::<Vec<_>>(),
                 "default_hoop": hoop(p.default_hoop),
@@ -1535,7 +1546,8 @@ impl Studio {
                 "link": p.link,
                 "sewn_from_zigzag": p.tested,
                 "source": p.source,
-                "yours": self.machines.is_mine(&p.id),
+                "yours": self.machines.is_yours(&p.id),
+                "made_by_you": self.machines.is_mine(&p.id),
             })).collect::<Vec<_>>(),
             "document": self.doc.settings.machine,
             "new_documents": self.machines.current,
@@ -1611,7 +1623,7 @@ impl Studio {
     /// goes. One undo step.
     pub(crate) fn use_as_motif(&mut self) {
         let Some((source, targets)) = self.motif_pair() else {
-            self.status = "Select a small drawing (a line) and the shapes to fill with it.".into();
+            self.status = zigzag::i18n::tr("Select a small drawing (a line) and the shapes to fill with it.").into();
             return;
         };
         let uids: Vec<usize> = targets.iter().map(|&i| self.doc.shapes[i].uid).collect();
@@ -1631,7 +1643,7 @@ impl Studio {
         steps.push(json!({ "tool": "delete_object", "arguments": { "object": source } }));
         let r = self.run_tool("batch", &json!({ "terse": true, "steps": steps }));
         if r.is_error {
-            self.status = format!("Couldn't use it as a motif: {}", text_of(&r));
+            self.status = zigzag::tr!("Couldn't use it as a motif: {error}", error = text_of(&r));
             return;
         }
         let now: Vec<usize> = uids
@@ -1639,7 +1651,7 @@ impl Studio {
             .filter_map(|u| self.doc.shapes.iter().position(|s| s.uid == *u))
             .collect();
         self.set_selection(&now);
-        self.status = "The drawing is the motif now: set its size and layout in the Stitch panel.".into();
+        self.status = zigzag::i18n::tr("The drawing is the motif now: set its size and layout in the Stitch panel.").into();
     }
 
     /// Object › Route Thread Along Path: the selected line becomes the way
@@ -1648,7 +1660,7 @@ impl Studio {
     pub(crate) fn route_along_selected(&mut self) {
         let Some((guide, target)) = self.route_pair() else {
             self.status =
-                "Select the line to route along and the object the thread goes to.".into();
+                zigzag::i18n::tr("Select the line to route along and the object the thread goes to.").into();
             return;
         };
         let Geometry::Stroke { lines, .. } = &self.doc.shapes[guide].geometry else {
@@ -1682,16 +1694,18 @@ impl Studio {
             ] }),
         );
         if r.is_error {
-            self.status = format!("Couldn't route it: {}", text_of(&r));
+            self.status = zigzag::tr!("Couldn't route it: {error}", error = text_of(&r));
             return;
         }
         self.route_edit = None;
         if let Some(i) = self.doc.shapes.iter().position(|s| s.uid == uid) {
             self.set_selection(&[i]);
         }
-        self.status = format!(
-            "The thread is sewn to {name} along that line ({} points).",
-            pts.len()
+        self.status = zigzag::trn!(
+            "The thread is sewn to {name} along that line ({n} point).",
+            "The thread is sewn to {name} along that line ({n} points).",
+            n = pts.len(),
+            name = name
         );
     }
 
@@ -1704,7 +1718,7 @@ impl Studio {
             .into_iter()
             .find(|&i| self.doc.shapes[i].params.via.is_some())
         else {
-            self.status = "Select an object the thread is routed to.".into();
+            self.status = zigzag::i18n::tr("Select an object the thread is routed to.").into();
             return;
         };
         // As it's sewn (from where the thread was), or else as it's kept.
@@ -1724,9 +1738,10 @@ impl Studio {
             })
             .unwrap_or_default();
         if way.len() < 2 {
-            self.status =
-                "That route is straight: draw a line for it and use Route Thread Along Path."
-                    .into();
+            self.status = zigzag::i18n::tr(
+                "That route is straight: draw a line for it and use Route Thread Along Path.",
+            )
+            .into();
             return;
         }
         let path = vec![zigzag::bezier::SubPath {
@@ -1747,9 +1762,9 @@ impl Studio {
                 self.route_edit = Some((self.doc.shapes[idx].uid, uid));
                 self.set_selection(&[idx]);
                 self.status =
-                    "Reshape the yellow line, then Object › Route Thread Along Path.".into();
+                    zigzag::i18n::tr("Reshape the yellow line, then Object › Route Thread Along Path.").into();
             }
-            Err(e) => self.status = format!("Couldn't make its line: {e:#}"),
+            Err(e) => self.status = zigzag::tr!("Couldn't make its line: {error}", error = format!("{e:#}")),
         }
     }
 
@@ -2390,7 +2405,14 @@ impl Studio {
                 }
             }
             "send_to_skitch" => self.tool_send_to_skitch(),
-            "machine_status" => Ok(ToolResult::json(&self.machine_json())),
+            "send_to_machine" => self.tool_send_to_machine(args),
+            "machine_status" => Ok(ToolResult::json(
+                &if self.sends_by_window() {
+                    self.wlan_json()
+                } else {
+                    self.machine_json()
+                },
+            )),
             // Lets tests prove a panic in a tool is an error, not a crash —
             // and that what it changed first is put back.
             #[cfg(test)]
@@ -2649,6 +2671,7 @@ impl Studio {
                 "save"
                     | "export"
                     | "send_to_skitch"
+                    | "send_to_machine"
                     | "resolve_note"
                     | "save_variant"
                     | "start_variants"
@@ -2766,9 +2789,13 @@ impl Studio {
                 .into_iter()
                 .map(|t| t.0)
                 .collect(),
+            Some("madeira") => crate::threads::chart(crate::threads::Brand::Madeira)
+                .into_iter()
+                .map(|t| t.0)
+                .collect(),
             Some(other) => {
                 return Err(format!(
-                    "threads must be none, brother or janome, not {other}"
+                    "threads must be none, brother, janome or madeira, not {other}"
                 ));
             }
         };
@@ -4517,11 +4544,20 @@ impl Studio {
             ("connect_mm", s.connect_mm > 0.0),
             ("blend_mm", s.blend_mm > 0.0),
         ];
+        let machine = args.get("machine").map(|_| s.machine.clone());
         self.structural(|d| {
             d.settings = s;
             Ok(())
         })
         .map_err(|e| e.to_string())?;
+        // (The machine is the app's: every tab's, and new documents'.)
+        if let Some(m) = machine {
+            if let Some(id) = &m {
+                self.machines.adopt(id);
+            }
+            self.machines.current = m;
+            self.machines.save();
+        }
         // Who turned each trim setting on: the agent, or the person (a card
         // of choices applies the person's).
         let by_agent = !self.person_choosing;
@@ -5010,7 +5046,7 @@ impl Studio {
     fn tool_offer_choices(&mut self, args: &Value) -> Result<ToolResult, String> {
         /// Steps a choice can't have: what reaches outside this document
         /// or its history.
-        const NOT: [&str; 12] = [
+        const NOT: [&str; 13] = [
             "redo",
             "open_file",
             "new_document",
@@ -5018,6 +5054,7 @@ impl Studio {
             "save",
             "export",
             "send_to_skitch",
+            "send_to_machine",
             "undo",
             "batch",
             "offer_choices",
@@ -6050,6 +6087,122 @@ impl Studio {
 }
 
 impl Studio {
+    /// Send to the document's machine, by its link.
+    fn tool_send_to_machine(&mut self, args: &Value) -> Result<ToolResult, String> {
+        if !self.sends_by_window() {
+            return self.tool_send_to_skitch();
+        }
+        let wifi = self.sends_wifi();
+        let usb = self.usb_format().is_some();
+        self.wlan.open = true;
+        let ctx = self.egui_ctx.clone().unwrap_or_default();
+        if usb {
+            self.wlan.list_drives_now();
+        }
+        let s = self.wlan.snapshot();
+        if let Some(h) = args.get("host").and_then(Value::as_str) {
+            if !wifi || s.machine(h).is_none() {
+                return Err(format!(
+                    "No machine at {h} has answered. machine_status lists the ones found; the person can type an address in Settings › Machines, under the machine's Connections."
+                ));
+            }
+            self.wlan.chosen = Some(h.to_string());
+            self.wlan.drive = None;
+        } else if let Some(d) = args.get("drive").and_then(Value::as_str) {
+            let Some(drive) = s
+                .drives
+                .iter()
+                .find(|k| k.name == d || k.path.to_string_lossy() == d)
+            else {
+                return Err(format!(
+                    "No machine on a USB cable shows up as a drive called {d}. machine_status lists the drives (a USB stick isn't one: use export)."
+                ));
+            };
+            self.wlan.drive = Some(drive.path.clone());
+        } else if self.wlan_dest(&s).is_none() {
+            let found = if wifi { s.live().count() } else { 0 };
+            let drives = if usb { s.drives.len() } else { 0 };
+            match (found, drives) {
+                (1, 0) => self.wlan.chosen = s.live().next().map(|f| f.host.clone()),
+                (0, 1) => self.wlan.drive = Some(s.drives[0].path.clone()),
+                (0, 0) if s.searching.is_some() => {
+                    return Err(
+                        "Still looking for machines on the network: try again in a few seconds."
+                            .into(),
+                    );
+                }
+                (0, 0) => {
+                    if wifi && !s.searched {
+                        self.wlan.search(&ctx);
+                    }
+                    return Err(match (wifi, usb) {
+                        (true, true) => "No machine found on the network or plugged in by USB cable. Ask the person to turn the machine on and check its Wireless LAN, or to plug it into this computer with its USB cable (the Send to Machine window is open now).",
+                        (true, false) => "No machine found on the network yet. Ask the person to turn it on, check its Wireless LAN, or type its address in the Send to Machine window (it's open now).",
+                        _ => "No machine is plugged in by its USB cable. Ask the person to plug the machine into this computer with its USB cable and turn it on (the Send to Machine window is open now); for a USB stick, use export instead.",
+                    }
+                    .into());
+                }
+                _ => {
+                    return Err("There's more than one place to send it: pass `host` or `drive` (machine_status lists them), or ask the person to pick one in the Send to Machine window.".into());
+                }
+            }
+        }
+        self.wlan_send_design()?;
+        Ok(ToolResult::text(match self.wlan_dest(&self.wlan.snapshot()) {
+            Some(crate::wlan::Dest::Drive(_)) => "Writing it to the machine over its USB cable. Call machine_status to see when it's done; the person then opens the design on the machine, and ejects it (Eject in the window) before unplugging the cable.",
+            _ => "Sending over Wi-Fi. Call machine_status to see when it's there; the person then picks it on the machine's embroidery screen and sews from the machine.",
+        }))
+    }
+
+    /// Where the Send to Machine window sends, for agents: the machines on
+    /// the network and the USB drives, and the last send.
+    pub(crate) fn wlan_json(&self) -> Value {
+        let s = self.wlan.snapshot();
+        let dest = self.wlan_dest(&s);
+        let machines: Vec<Value> = s
+            .live()
+            .map(|f| {
+                let memory = s.memory_of(&f.host).and_then(|m| m.as_ref().ok());
+                json!({
+                    "host": f.host,
+                    "name": f.info.label(),
+                    "firmware": f.info.firmware,
+                    "field_mm": f.info.field_mm.map(|(w, h)| [w, h]),
+                    "free_bytes": memory.map(|m| m.free),
+                    "designs_on_it": memory.map(|m| m.files.len()),
+                    "chosen": dest == Some(crate::wlan::Dest::Wifi(f.host.clone())),
+                    "problem": self.wlan_problem(Some(f)),
+                })
+            })
+            .collect();
+        let drives: Vec<Value> = s
+            .drives
+            .iter()
+            .map(|d| {
+                json!({
+                    "drive": d.name,
+                    "path": d.path.to_string_lossy(),
+                    "free_bytes": d.free,
+                    "chosen": dest == Some(crate::wlan::Dest::Drive(d.path.clone())),
+                })
+            })
+            .collect();
+        let last = s.sent.as_ref().map(|x| match &x.result {
+            Ok(stored) => json!({ "to": x.label, "file": x.name, "ok": true, "stored_as": stored }),
+            Err(e) => json!({ "to": x.label, "file": x.name, "ok": false, "error": e }),
+        });
+        json!({
+            "wifi": self.sends_wifi(),
+            "usb_format": self.usb_format(),
+            "simulated": self.wlan.simulated(),
+            "searching": s.searching.is_some(),
+            "machines": machines,
+            "drives": drives,
+            "sending": s.sending,
+            "last_send": last,
+        })
+    }
+
     fn tool_send_to_skitch(&mut self) -> Result<ToolResult, String> {
         // (A document set up for a machine that takes a file isn't sent.)
         if !self.sends_direct() {
@@ -7015,8 +7168,8 @@ mod tests {
         );
         assert_eq!(d["hoop"]["id"], "410x393");
         assert_eq!(d["hoop"]["name"], "410 × 393 mm · Melco Summit");
-        // (Which machine new documents start with is the user's to say.)
-        assert_eq!(s.machines.current, None);
+        // (The machine is the app's: new documents start with it too.)
+        assert_eq!(s.machines.current.as_deref(), Some("melco-summit"));
         // Replacing the artwork keeps the document's settings.
         ok(s.run_tool("set_document", &json!({ "fabric": "thin-cap" })));
         ok(s.run_tool(

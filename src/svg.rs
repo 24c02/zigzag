@@ -271,6 +271,237 @@ pub fn font_faces() -> usize {
     fontdb().len()
 }
 
+/// What kind of letters a font has, as CSS's generic families sort them:
+/// for a computer without the font to set its text in one like it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FontLike {
+    Serif,
+    Sans,
+    Script,
+    Mono,
+}
+
+impl FontLike {
+    pub const ALL: [FontLike; 4] = [FontLike::Serif, FontLike::Sans, FontLike::Script, FontLike::Mono];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            FontLike::Serif => "serif",
+            FontLike::Sans => "sans",
+            FontLike::Script => "script",
+            FontLike::Mono => "mono",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<FontLike> {
+        FontLike::ALL.into_iter().find(|l| l.name() == s)
+    }
+
+    /// The fonts to fall back on, after the one named, as `font-family`
+    /// lists them: a script font that comes with ZigZag (so a script stays
+    /// a script everywhere), else the system's own of that kind.
+    pub fn fallbacks(self) -> &'static str {
+        match self {
+            FontLike::Serif => "serif",
+            FontLike::Sans => "sans-serif",
+            FontLike::Script => "'Dancing Script', cursive",
+            FontLike::Mono => "monospace",
+        }
+    }
+
+    /// What kind of letters a font face has: as it says of itself (see
+    /// [`Self::said`]), else as its letters measure ([`Self::measured`]).
+    pub fn of_face(face: &ttf_parser::Face) -> Option<FontLike> {
+        Self::said(face).or_else(|| Self::measured(face))
+    }
+
+    /// As a font describes itself: monospaced, or else its OS/2 table's
+    /// family class (IBM's: serifs, sans, scripts) or, where that's left
+    /// unsaid, its PANOSE numbers. None where it says neither, or calls
+    /// itself decorative or symbols.
+    fn said(face: &ttf_parser::Face) -> Option<FontLike> {
+        if face.is_monospaced() {
+            return Some(FontLike::Mono);
+        }
+        let os2 = face.raw_face().table(ttf_parser::Tag::from_bytes(b"OS/2"))?;
+        // sFamilyClass's high byte (offset 30), then PANOSE's family kind
+        // and serif style (offsets 32 and 33).
+        let class = *os2.get(30)?;
+        let (kind, serifs) = (*os2.get(32)?, *os2.get(33)?);
+        match class {
+            1..=5 | 7 => return Some(FontLike::Serif),
+            8 => return Some(FontLike::Sans),
+            10 => return Some(FontLike::Script),
+            _ => {}
+        }
+        match (kind, serifs) {
+            (3, _) => Some(FontLike::Script),
+            (2, 11..=13) => Some(FontLike::Sans),
+            (2, 2..=10 | 14) => Some(FontLike::Serif),
+            _ => None,
+        }
+    }
+
+    /// As its capital I measures: leaning (a script's, upright as the
+    /// face is meant to be), or wider at its foot than half way up (serifs),
+    /// or neither (sans). None without an I.
+    fn measured(face: &ttf_parser::Face) -> Option<FontLike> {
+        let glyph = face.glyph_index('I')?;
+        let mut outline = Flatten::default();
+        let bounds = face.outline_glyph(glyph, &mut outline)?;
+        outline.close();
+        let (bottom, h) = (bounds.y_min as f32, (bounds.y_max - bounds.y_min) as f32);
+        if h <= 0.0 {
+            return None;
+        }
+        let at = |t: f32| outline.across(bottom + t * h);
+        let (low, high) = (at(0.25)?, at(0.75)?);
+        // Lean: how far the stroke's middle moves across for its height,
+        // past what an italic leans (its own angle, else a usual 11°): an
+        // italic sans isn't a script.
+        let slant = if face.is_italic() || face.is_oblique() {
+            match face.italic_angle() {
+                a if a != 0.0 => (-a).to_radians().tan(),
+                _ => 0.2,
+            }
+        } else {
+            0.0
+        };
+        let lean = ((high.0 + high.1) - (low.0 + low.1)) / 2.0 / (0.5 * h) - slant;
+        if lean.abs() > 0.15 {
+            return Some(FontLike::Script);
+        }
+        let middle = at(0.5)?;
+        let width = |s: (f32, f32)| s.1 - s.0;
+        // More than one stroke half way up, leaning a little: a swash or
+        // a loop (a script's capitals), where a plain I has one. (Upright,
+        // it's more likely an outline or inline face.)
+        if outline.crossings(bottom + 0.5 * h) > 2 && lean.abs() > 0.05 {
+            return Some(FontLike::Script);
+        }
+        // Its foot, however thin the serifs (hairlines, as Didot's).
+        let foot = [0.005, 0.01, 0.02, 0.035]
+            .into_iter()
+            .filter_map(at)
+            .map(width)
+            .fold(0.0, f32::max);
+        Some(if foot > 1.5 * width(middle) {
+            FontLike::Serif
+        } else {
+            FontLike::Sans
+        })
+    }
+}
+
+/// A glyph's outline as straight lines, to measure across.
+#[derive(Default)]
+struct Flatten {
+    lines: Vec<((f32, f32), (f32, f32))>,
+    at: (f32, f32),
+    start: (f32, f32),
+}
+
+impl Flatten {
+    fn close(&mut self) {
+        if self.at != self.start {
+            self.lines.push((self.at, self.start));
+        }
+        self.at = self.start;
+    }
+
+    /// How many times the outline crosses height `y`.
+    fn crossings(&self, y: f32) -> usize {
+        self.lines
+            .iter()
+            .filter(|&&((_, y0), (_, y1))| (y0 <= y) != (y1 <= y))
+            .count()
+    }
+
+    /// The leftmost and rightmost of the outline at height `y`.
+    fn across(&self, y: f32) -> Option<(f32, f32)> {
+        let mut xs = self.lines.iter().filter_map(|&((x0, y0), (x1, y1))| {
+            ((y0 <= y) != (y1 <= y)).then(|| x0 + (y - y0) / (y1 - y0) * (x1 - x0))
+        });
+        let first = xs.next()?;
+        Some(xs.fold((first, first), |(a, b), x| (a.min(x), b.max(x))))
+    }
+}
+
+impl ttf_parser::OutlineBuilder for Flatten {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.close();
+        self.at = (x, y);
+        self.start = (x, y);
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.lines.push((self.at, (x, y)));
+        self.at = (x, y);
+    }
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        let p0 = self.at;
+        for i in 1..=8 {
+            let t = i as f32 / 8.0;
+            let u = 1.0 - t;
+            self.line_to(
+                u * u * p0.0 + 2.0 * u * t * x1 + t * t * x,
+                u * u * p0.1 + 2.0 * u * t * y1 + t * t * y,
+            );
+        }
+    }
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        let p0 = self.at;
+        for i in 1..=8 {
+            let t = i as f32 / 8.0;
+            let u = 1.0 - t;
+            let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+            self.line_to(
+                a * p0.0 + b * x1 + c * x2 + d * x,
+                a * p0.1 + b * y1 + c * y2 + d * y,
+            );
+        }
+    }
+    fn close(&mut self) {
+        Flatten::close(self);
+    }
+}
+
+/// What kind of letters font `family` has (see [`FontLike::of_face`]),
+/// if it's here and says.
+pub fn font_like(family: &str) -> Option<FontLike> {
+    type Known = std::collections::HashMap<(String, usize), Option<FontLike>>;
+    static KNOWN: std::sync::Mutex<Option<Known>> = std::sync::Mutex::new(None);
+    let key = (family.to_lowercase(), font_faces());
+    if let Some(v) = KNOWN.lock().unwrap().get_or_insert_with(Default::default).get(&key) {
+        return *v;
+    }
+    let db = fontdb();
+    let query = usvg::fontdb::Query {
+        families: &[usvg::fontdb::Family::Name(family)],
+        ..Default::default()
+    };
+    let like = db.query(&query).and_then(|id| {
+        // (Only the family itself: not one fontdb would put in its place.)
+        let named = db
+            .face(id)?
+            .families
+            .iter()
+            .any(|(n, _)| n.eq_ignore_ascii_case(family));
+        if !named {
+            return None;
+        }
+        db.with_face_data(id, |data, idx| {
+            ttf_parser::Face::parse(data, idx).ok().and_then(|f| FontLike::of_face(&f))
+        })
+        .flatten()
+    });
+    KNOWN
+        .lock()
+        .unwrap()
+        .get_or_insert_with(Default::default)
+        .insert(key, like);
+    like
+}
+
 /// The characters of `text` that font `family` has no glyph for, each
 /// once, in order (none if the family itself isn't there: that's another
 /// matter). Such a character is drawn as the font's missing-character box
@@ -1196,3 +1427,4 @@ mod added_fonts_tests {
         }
     }
 }
+

@@ -11,6 +11,7 @@ pub mod design;
 pub mod document;
 pub mod formats;
 pub mod geom;
+pub mod i18n;
 pub mod machine;
 pub mod params;
 pub mod pathtools;

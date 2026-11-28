@@ -11,6 +11,7 @@ use eframe::egui::{self, Color32, Sense, Stroke, Vec2};
 use zigzag::formats::jef_data::JEF_PALETTE;
 use zigzag::formats::pec_data::PEC_PALETTE;
 use zigzag::params::Kind;
+use zigzag::{i18n::tr, tr, trn};
 
 /// Thread charts we have real data for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -18,6 +19,42 @@ pub enum Brand {
     #[default]
     Brother,
     Janome,
+    /// Madeira Polyneon 40 (see `zigzag::formats::madeira_data`).
+    Madeira,
+}
+
+impl Brand {
+    pub const ALL: [Brand; 3] = [Brand::Brother, Brand::Janome, Brand::Madeira];
+
+    /// The maker, as threads are named ("Brother 900").
+    pub fn label(self) -> &'static str {
+        match self {
+            Brand::Brother => "Brother",
+            Brand::Janome => "Janome",
+            Brand::Madeira => "Madeira",
+        }
+    }
+
+    /// The chart, as its whole range is named ("All Madeira Polyneon Colors").
+    pub fn chart_name(self) -> &'static str {
+        match self {
+            Brand::Madeira => "Madeira Polyneon",
+            b => b.label(),
+        }
+    }
+
+    /// As settings and agents name it.
+    pub fn id(self) -> &'static str {
+        match self {
+            Brand::Brother => "brother",
+            Brand::Janome => "janome",
+            Brand::Madeira => "madeira",
+        }
+    }
+
+    pub fn from_id(s: &str) -> Option<Brand> {
+        Brand::ALL.into_iter().find(|b| b.id() == s)
+    }
 }
 
 /// A chart's threads: (color, name, catalog number if known).
@@ -32,6 +69,11 @@ pub fn chart(b: Brand) -> Vec<([u8; 3], &'static str, Option<&'static str>)> {
             .iter()
             .skip(1)
             .map(|&(r, g, bl, n, k)| ([r, g, bl], n, Some(k)))
+            .collect(),
+        // (Madeira's card names no colors: the line, and its number.)
+        Brand::Madeira => zigzag::formats::madeira_data::MADEIRA_POLYNEON
+            .iter()
+            .map(|&(r, g, bl, k)| ([r, g, bl], "Polyneon", Some(k)))
             .collect(),
     }
 }
@@ -115,6 +157,35 @@ pub fn brother_thread(number: &str) -> Option<([u8; 3], &'static str)> {
 pub fn brother_exact(c: [u8; 3]) -> Option<(&'static str, &'static str)> {
     let n = BROTHER_NUMBERS.iter().find(|(k, _)| *k == c)?.1;
     Some((brother_thread(n)?.1, n))
+}
+
+/// The thread a color is, to name it: the one it is exactly, in the chart
+/// in use (`b`) or another (a Brother color stays Brother's when Madeira's
+/// chart is shown); else the nearest in the chart in use. Its chart, name
+/// and number.
+pub fn named(b: Brand, c: [u8; 3]) -> (Brand, &'static str, Option<&'static str>) {
+    for chart_b in std::iter::once(b).chain(Brand::ALL.into_iter().filter(|x| *x != b)) {
+        if let Some(t) = exact(chart_b, c) {
+            return (chart_b, t.1, t.2);
+        }
+    }
+    let (_, n, k) = nearest(b, c);
+    (b, n, k)
+}
+
+/// The thread in chart `b` that is color `c` exactly, if one is.
+fn exact(b: Brand, c: [u8; 3]) -> Option<([u8; 3], &'static str, Option<&'static str>)> {
+    type Found = Option<([u8; 3], &'static str, Option<&'static str>)>;
+    thread_local! {
+        static MEMO: std::cell::RefCell<std::collections::HashMap<(Brand, [u8; 3]), Found>> =
+            Default::default();
+    }
+    if let Some(f) = MEMO.with(|m| m.borrow().get(&(b, c)).copied()) {
+        return f;
+    }
+    let found = chart(b).into_iter().find(|t| t.0 == c);
+    MEMO.with(|m| m.borrow_mut().insert((b, c), found));
+    found
 }
 
 /// Nearest thread in a chart.
@@ -271,17 +342,17 @@ impl Studio {
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new(if for_outline {
-                    "Outline Thread Color"
+                    tr("Outline Thread Color")
                 } else {
-                    "Thread Color"
+                    tr("Thread Color")
                 })
                 .size(13.0)
                 .strong()
                 .color(p.text),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if crate::theme::icon_button(ui, crate::icons::Icon::Close, "Close", false, 20.0)
-                    .on_hover_text("Close (Esc)")
+                if crate::theme::icon_button(ui, crate::icons::Icon::Close, tr("Close"), false, 20.0)
+                    .on_hover_text(tr("Close (Esc)"))
                     .clicked()
                 {
                     self.close_picker();
@@ -289,7 +360,7 @@ impl Studio {
             });
         });
         let Some(&first) = sel.first() else {
-            crate::theme::caption(ui, "Select objects to choose their thread.");
+            crate::theme::caption(ui, tr("Select objects to choose their thread."));
             return;
         };
         let mut c = self.doc.shapes[first].color;
@@ -312,22 +383,22 @@ impl Studio {
                 ui.add_space(space::XS / 2.0);
                 if mixed {
                     ui.label(
-                        egui::RichText::new("Several threads")
+                        egui::RichText::new(tr("Several threads"))
                             .size(13.0)
                             .color(p.text),
                     );
                     caption(
                         ui,
-                        format!("Pick one for all {} selected layers", sel.len()),
+                        trn!(
+                            "Pick one for the {n} selected layer",
+                            "Pick one for all {n} selected layers",
+                            n = sel.len()
+                        ),
                     );
                     return;
                 }
-                let (_, name, number) = nearest(brand, c);
-                let b = if brand == Brand::Brother {
-                    "Brother"
-                } else {
-                    "Janome"
-                };
+                let (by, name, number) = named(brand, c);
+                let b = by.label();
                 ui.label(
                     egui::RichText::new(format!("{b} {}", label(name, number)))
                         .size(13.0)
@@ -347,7 +418,7 @@ impl Studio {
         let open = self.palettes.custom_open;
         let (r, resp) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Custom Color"));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Custom Color")));
         let chev = egui::Rect::from_center_size(
             egui::pos2(r.left() + 5.0, r.center().y),
             Vec2::splat(9.0),
@@ -365,7 +436,7 @@ impl Studio {
         ui.painter().text(
             egui::pos2(r.left() + 16.0, r.center().y),
             egui::Align2::LEFT_CENTER,
-            "Custom Color",
+            tr("Custom Color"),
             egui::FontId::proportional(12.0),
             if resp.hovered() { p.text } else { p.secondary },
         );
@@ -387,7 +458,7 @@ impl Studio {
             .any(|&i| self.doc.shapes[i].color != self.doc.shapes[i].paint)
         {
             section(ui);
-            if ui.button("Use the SVG's Color").clicked() {
+            if ui.button(tr("Use the SVG's Color")).clicked() {
                 for &i in &sel {
                     self.doc.shapes[i].color = self.doc.shapes[i].paint;
                 }
@@ -440,7 +511,7 @@ impl Studio {
         let brand = self.view_tools.brand;
         let threads = self.design_threads();
         if threads.is_empty() {
-            caption(ui, "No threads yet.");
+            caption(ui, tr("No threads yet."));
         }
         let selected: Vec<usize> = self.sel_indices();
         let mut select = None;
@@ -484,7 +555,7 @@ impl Studio {
                 ),
                 egui::StrokeKind::Inside,
             );
-            let (_, name, number) = nearest(brand, *c);
+            let (_, name, number) = named(brand, *c);
             painter.text(
                 egui::pos2(sw.right() + space::S, rect.center().y),
                 egui::Align2::LEFT_CENTER,
@@ -503,7 +574,7 @@ impl Studio {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, label(name, number))
             });
             if swr
-                .on_hover_text("Change this thread everywhere it's used")
+                .on_hover_text(tr("Change this thread everywhere it's used"))
                 .clicked()
             {
                 select = Some(objects.clone());
@@ -514,9 +585,10 @@ impl Studio {
                     rect.top() - space::M,
                 ));
             } else if resp
-                .on_hover_text(format!(
-                    "Select the {} object(s) sewn in this thread",
-                    objects.len()
+                .on_hover_text(trn!(
+                    "Select the {n} object sewn in this thread",
+                    "Select the {n} objects sewn in this thread",
+                    n = objects.len()
                 ))
                 .clicked()
             {
@@ -540,7 +612,7 @@ impl Studio {
             ui,
             "thread-view",
             &mut self.view_tools.thread_order,
-            &[(true, "Sewing Order"), (false, "By Color")],
+            &[(true, tr("Sewing Order")), (false, tr("By Color"))],
         );
         ui.add_space(crate::theme::space::XS);
         if self.view_tools.thread_order {
@@ -553,15 +625,15 @@ impl Studio {
         // (Wrapped: in a narrow dock the counts go under the buttons.)
         ui.horizontal_wrapped(|ui| {
             if ui
-                .button("Group Colors")
-                .on_hover_text("Fewer thread changes, without breaking layering")
+                .button(tr("Group Colors"))
+                .on_hover_text(tr("Fewer thread changes, without breaking layering"))
                 .clicked()
             {
                 self.group_colors();
             }
             if ui
-                .button("Simplify…")
-                .on_hover_text("Fewer threads, small details and trims (Object › Simplify Design…)")
+                .button(tr("Simplify…"))
+                .on_hover_text(tr("Fewer threads, small details and trims (Object › Simplify Design…)"))
                 .clicked()
             {
                 self.open_design_dialog();
@@ -569,9 +641,13 @@ impl Studio {
             caption(
                 ui,
                 format!(
-                    "{} changes · {} trims",
-                    self.design.blocks.len().saturating_sub(1),
-                    self.design.trim_count()
+                    "{} · {}",
+                    trn!(
+                        "{n} change",
+                        "{n} changes",
+                        n = self.design.blocks.len().saturating_sub(1)
+                    ),
+                    trn!("{n} trim", "{n} trims", n = self.design.trim_count())
                 ),
             );
         });
@@ -591,12 +667,12 @@ impl Studio {
                     self.doc.shapes[i].color = c;
                 }
             } else {
-                self.status = "Select objects first, then click a thread to use it.".into();
+                self.status = tr("Select objects first, then click a thread to use it.").into();
             }
         }
         if ui
-            .add(egui::Button::new("Match All to Palette").small())
-            .on_hover_text("Change every color in the design to the nearest one in this palette")
+            .add(egui::Button::new(tr("Match All to Palette")).small())
+            .on_hover_text(tr("Change every color in the design to the nearest one in this palette"))
             .clicked()
         {
             self.match_all_to_palette();
@@ -615,11 +691,11 @@ impl Studio {
         let n = self.match_to_palette(&colors);
         let name = self.palettes.name(src);
         self.status = if colors.is_empty() {
-            format!("{name} has no colors yet.")
+            tr!("{name} has no colors yet.", name = name)
         } else if n == 0 {
-            format!("Every color is already in {name}.")
+            tr!("Every color is already in {name}.", name = name)
         } else {
-            format!("Matched {n} object(s) to {name}.")
+            trn!("Matched {n} object to {name}.", "Matched {n} objects to {name}.", n = n, name = name)
         };
     }
 }
@@ -627,6 +703,22 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A thread is found by its color (that's all a shape keeps), so no
+    /// two threads in a chart share one: picked, each keeps its own number.
+    #[test]
+    fn each_thread_in_a_chart_has_a_color_of_its_own() {
+        for b in [Brand::Brother, Brand::Janome, Brand::Madeira] {
+            let c = chart(b);
+            for (i, t) in c.iter().enumerate() {
+                let first = c.iter().position(|u| u.0 == t.0).unwrap();
+                assert_eq!(first, i, "{b:?}: {:?} and {:?} share {:?}", c[first].2, t.2, t.0);
+            }
+            for t in &c {
+                assert_eq!(named(b, t.0), (b, t.1, t.2), "{b:?} {:?}", t.2);
+            }
+        }
+    }
     use eframe::egui::Vec2;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
@@ -800,6 +892,22 @@ mod tests {
             h.state().doc.shapes.iter().all(|s| kit.contains(&s.color)),
             "every thread is one you have"
         );
+    }
+
+    /// A thread is named by the chart it's in exactly, whichever chart is
+    /// in use; a color in none, by the nearest in the chart in use.
+    #[test]
+    fn a_brother_thread_stays_brothers_with_madeiras_chart_in_use() {
+        let black = chart(Brand::Brother).into_iter().find(|t| t.2 == Some("900")).unwrap().0;
+        assert_eq!(named(Brand::Madeira, black).0, Brand::Brother);
+        assert_eq!(named(Brand::Madeira, black).2, Some("900"));
+        let madeira = chart(Brand::Madeira)[0].0;
+        assert_eq!(named(Brand::Brother, madeira).0, Brand::Madeira);
+        let odd = [1, 2, 3];
+        assert!(chart(Brand::Madeira).iter().all(|t| t.0 != odd));
+        assert_eq!(named(Brand::Madeira, odd).0, Brand::Madeira, "the nearest, in the chart in use");
+        let ws = zigzag::formats::worksheet::thread(zigzag::formats::worksheet::Chart::Madeira, black);
+        assert_eq!((ws.0, ws.2), ("Brother", Some("900")), "and on the worksheet");
     }
 
     #[test]

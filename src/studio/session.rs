@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use zigzag::design::{Block, Design, Run};
 use zigzag::document::Document;
 use zigzag::geom::P;
+use zigzag::{tr, trn};
 
 /// How long edits wait before they're written (a burst of them, one write).
 const SETTLE_S: f64 = 1.5;
@@ -62,6 +63,11 @@ pub struct SessionState {
     /// The Skitch window was open with a design on the machine: reopen it
     /// (and reconnect) once there's an egui context.
     pub resume_skitch: bool,
+    /// What the last restore said in the status bar is something gone
+    /// wrong (a session it wouldn't reopen, changes it couldn't read),
+    /// to be kept in sight. (Known here, not read from the message: it's
+    /// in the interface's language.)
+    trouble: bool,
 }
 
 /// Marks that a restore is under way (present at launch: the last one
@@ -450,9 +456,7 @@ impl Studio {
             self.restore_session();
             // What the restore had to say (a session it wouldn't reopen,
             // changes it couldn't read) still shows once the file is open.
-            if self.status != before
-                && (self.status.contains("went down") || self.status.contains("Couldn't"))
-            {
+            if self.status != before && self.session.trouble {
                 notice = Some(self.status.clone());
             }
         }
@@ -509,10 +513,11 @@ impl Studio {
         };
         let name_of = |e: &serde_json::Value| e["name"].as_str().unwrap_or("untitled").to_string();
         let names = entries.iter().map(name_of).collect::<Vec<_>>();
+        self.session.trouble = false;
         let what = if names.len() == 1 {
             names[0].clone()
         } else {
-            format!("your {} documents", names.len())
+            trn!("your {n} document", "your {n} documents", n = names.len())
         };
         let marker = self.session.file(RESTORING);
         if let Some(m) = marker.as_ref().filter(|m| m.exists()) {
@@ -532,23 +537,25 @@ impl Studio {
             self.session.saved_doc = None;
             self.session.saved_meta = None;
             self.status = match kept.as_slice() {
-                [] => format!(
-                    "The app went down last time while reopening {what}, so it wasn't reopened."
+                [] => tr!(
+                    "The app went down last time while reopening {what}, so it wasn't reopened.",
+                    what = what
                 ),
-                [one] => format!(
-                    "The app went down last time while reopening {what}, so it wasn't reopened. \
-                     Its unsaved changes are kept in {}.",
-                    one.display()
+                [one] => tr!(
+                    "The app went down last time while reopening {what}, so it wasn't reopened. Its unsaved changes are kept in {file}.",
+                    what = what,
+                    file = one.display()
                 ),
-                many => format!(
-                    "The app went down last time while reopening {what}, so they weren't reopened. \
-                     Their unsaved changes are kept in {}.",
-                    many[0]
+                many => tr!(
+                    "The app went down last time while reopening {what}, so they weren't reopened. Their unsaved changes are kept in {folder}.",
+                    what = what,
+                    folder = many[0]
                         .parent()
                         .map(|d| d.display().to_string())
                         .unwrap_or_default()
                 ),
             };
+            self.session.trouble = true;
             return false;
         }
         if let Some(m) = &marker {
@@ -569,21 +576,26 @@ impl Studio {
                 self.new_tab();
             }
             self.session.rec = rec_of(e);
+            let troubled = std::mem::take(&mut self.session.trouble);
             if self.restore_tab(e) {
                 opened += 1;
                 if k == front {
                     front_tab = Some(self.tabs.active);
                 }
-                if self.status.contains("Couldn't") {
+                if self.session.trouble {
                     notes.push(self.status.clone());
                 }
-            } else if opened > 0 {
+            } else {
+                // (Why not is said, whichever tab it was: the first too.)
+                if self.session.trouble {
+                    notes.push(self.status.clone());
+                }
                 // Nothing to show in the tab made for it.
-                if self.status.contains("Couldn't") {
-                    notes.push(self.status.clone());
+                if opened > 0 {
+                    self.discard_tab(self.tabs.active);
                 }
-                self.discard_tab(self.tabs.active);
             }
+            self.session.trouble |= troubled;
         }
         if opened == 0 {
             self.session.restoring = false;
@@ -596,7 +608,11 @@ impl Studio {
             self.switch_tab(i);
         }
         if opened > 1 && notes.is_empty() {
-            self.status = format!("Picked up where you left off: {opened} documents.");
+            self.status = trn!(
+                "Picked up where you left off: {n} document.",
+                "Picked up where you left off: {n} documents.",
+                n = opened
+            );
         } else if let Some(n) = notes.into_iter().next() {
             self.status = n;
         }
@@ -631,9 +647,11 @@ impl Studio {
                     let kept = aside(f, "unreadable");
                     let _ = std::fs::remove_file(plan_file(f));
                     let _ = std::fs::rename(f, &kept);
-                    unreadable = Some(format!(
-                        "Couldn't read the unsaved changes to {name} ({e:#}); they're kept in {}.",
-                        kept.display()
+                    unreadable = Some(tr!(
+                        "Couldn't read the unsaved changes to {name} ({error}); they're kept in {file}.",
+                        name = name,
+                        error = format!("{e:#}"),
+                        file = kept.display()
                     ));
                     None
                 }
@@ -656,15 +674,25 @@ impl Studio {
                 self.replans += 1;
                 self.planner.expect_slow();
             }
-            self.status =
-                format!("Picked up where you left off: {name}, with its unsaved changes.");
+            self.status = tr!(
+                "Picked up where you left off: {name}, with its unsaved changes.",
+                name = name
+            );
             true
         } else if let Some(p) = path.filter(|p| p.exists()) {
             self.load(&p);
-            self.status = unreadable
-                .take()
-                .unwrap_or_else(|| format!("Picked up where you left off: {name}."));
-            !self.tab_is_blank() || self.doc.path.is_some()
+            let opened = !self.tab_is_blank() || self.doc.path.is_some();
+            if !opened && unreadable.is_none() {
+                // (Why it couldn't be opened, as `load` said it: kept in
+                // sight, not replaced by "Picked up where you left off".)
+                self.session.trouble = true;
+            } else {
+                self.session.trouble = unreadable.is_some();
+                self.status = unreadable
+                    .take()
+                    .unwrap_or_else(|| tr!("Picked up where you left off: {name}.", name = name));
+            }
+            opened
         } else {
             false
         };

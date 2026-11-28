@@ -23,6 +23,7 @@ pub enum Chart {
     #[default]
     Brother,
     Janome,
+    Madeira,
 }
 
 /// Details the design itself doesn't carry.
@@ -51,10 +52,42 @@ const TRIM_S: f64 = 8.0;
 
 /// The nearest thread in a chart: (brand, name, number).
 pub fn thread(chart: Chart, c: [u8; 3]) -> (&'static str, &'static str, Option<&'static str>) {
+    // A color that is a chart's thread exactly is that thread, whichever
+    // chart is in use (a Brother color stays Brother's); else the nearest
+    // in the chart in use.
+    let brother = || {
+        crate::formats::pec_data::PEC_PALETTE
+            .iter()
+            .skip(1)
+            .find(|t| [t.0, t.1, t.2] == c)
+            .map(|t| ("Brother", t.3, crate::formats::charts::brother_number(c)))
+    };
+    let janome = || {
+        crate::formats::jef_data::JEF_PALETTE
+            .iter()
+            .skip(1)
+            .find(|t| [t.0, t.1, t.2] == c)
+            .map(|t| ("Janome", t.3, Some(t.4)))
+    };
+    let madeira = || {
+        crate::formats::madeira_data::MADEIRA_POLYNEON
+            .iter()
+            .find(|t| [t.0, t.1, t.2] == c)
+            .map(|t| ("Madeira", "Polyneon", Some(t.3)))
+    };
+    let exact = match chart {
+        Chart::Brother => brother().or_else(janome).or_else(madeira),
+        Chart::Janome => janome().or_else(brother).or_else(madeira),
+        Chart::Madeira => madeira().or_else(brother).or_else(janome),
+    };
+    if let Some(t) = exact {
+        return t;
+    }
     let ((bn, bk), (jn, jk)) = nearest_threads(c);
     match chart {
         Chart::Brother => ("Brother", bn, bk),
         Chart::Janome => ("Janome", jn, Some(jk)),
+        Chart::Madeira => ("Madeira", "Polyneon", Some(crate::formats::charts::nearest_madeira(c))),
     }
 }
 
@@ -420,6 +453,7 @@ body:not(.proof) .client {{ display: none; }}
         brand = match info.chart {
             Chart::Brother => "Brother",
             Chart::Janome => "Janome",
+            Chart::Madeira => "Madeira",
         },
     ))
 }

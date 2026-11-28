@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use zigzag::{i18n::tr, tr};
 
 /// Where the latest release is described (GitHub's API), and where a
 /// person downloads it.
@@ -161,20 +162,30 @@ pub enum Status {
 /// Why an update can't be installed from here, when it's nothing going
 /// wrong: said with the release, and the download offered instead.
 fn by_hand(why: &str) -> String {
-    format!("{why} Download it from GitHub instead.")
+    tr!("{why} Download it from GitHub instead.", why = why)
 }
+
+/// What a cancelled install comes back with: never shown (it goes back to
+/// the offer), so it stays as it is in every language.
+const CANCELLED: &str = "Cancelled.";
 
 fn run(cmd: &mut Command) -> Result<String, String> {
     let out = cmd
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("couldn't run {:?}: {e}", cmd.get_program()))?;
+        .map_err(|e| {
+            tr!(
+                "couldn't run {program}: {error}",
+                program = format!("{:?}", cmd.get_program()),
+                error = e
+            )
+        })?;
     let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
     if out.status.success() {
         Ok(text(&out.stdout))
     } else {
         Err(match text(&out.stderr) {
-            e if e.is_empty() => format!("{:?} failed", cmd.get_program()),
+            e if e.is_empty() => tr!("{program} failed", program = format!("{:?}", cmd.get_program())),
             e => e,
         })
     }
@@ -198,11 +209,11 @@ fn fetch(feed: &str) -> Result<Release, String> {
         .args(["--max-time", "30"])
         .args(["--header", "Accept: application/vnd.github+json"])
         .arg(feed))
-    .map_err(|e| format!("Couldn't reach GitHub to look for updates ({e})."))?;
+    .map_err(|e| tr!("Couldn't reach GitHub to look for updates ({error}).", error = e))?;
     let v: Value = serde_json::from_str(&text)
-        .map_err(|_| "GitHub's answer about the latest release couldn't be read.".to_string())?;
+        .map_err(|_| tr("GitHub's answer about the latest release couldn't be read.").to_string())?;
     release_from_json(&v, std::env::consts::OS)
-        .ok_or_else(|| "The latest release on GitHub isn't one ZigZag can update to.".to_string())
+        .ok_or_else(|| tr("The latest release on GitHub isn't one ZigZag can update to.").to_string())
 }
 
 /// The `.app` this is running from.
@@ -278,25 +289,26 @@ pub fn install_mac(
 ) -> Result<PathBuf, String> {
     let name = version_name(release.version);
     let (Some(asset), Some(sums)) = (&release.asset, &release.sums) else {
-        return Err(by_hand(
+        return Err(by_hand(tr(
             "This release doesn't have a download ZigZag can install by itself.",
-        ));
+        )));
     };
     let shown = app.to_string_lossy();
     if shown.contains("/AppTranslocation/") || shown.starts_with("/Volumes/") {
-        return Err(by_hand(
-            "ZigZag is running from where it was downloaded, not from Applications, so it can't replace itself. Move it to Applications first, or",
-        ));
+        return Err(tr(
+            "ZigZag is running from where it was downloaded, not from Applications, so it can't replace itself. Move it to Applications first, or download it from GitHub instead.",
+        )
+        .to_string());
     }
     let home = app
         .parent()
-        .ok_or("ZigZag couldn't tell where it's installed.")?;
+        .ok_or(tr("ZigZag couldn't tell where it's installed."))?;
     // What this copy is signed by decides what an update must be.
     let team = team_of(app);
     if team.is_none() && !unsigned {
-        return Err(by_hand(
+        return Err(by_hand(tr(
             "This copy of ZigZag wasn't signed by its developer (it was built from source), so it can't check that an update is the real thing.",
-        ));
+        )));
     }
     // Beside the app, so the two can change places in one step (and
     // finding out now whether there's permission to). Never overwrite
@@ -304,14 +316,15 @@ pub fn install_mac(
     let stage = home.join(format!(".ZigZag-update-{}", std::process::id()));
     std::fs::create_dir(&stage).map_err(|e| {
         if e.kind() == std::io::ErrorKind::AlreadyExists {
-            return by_hand(&format!(
-                "Files from an earlier update are still at {}. Keep them until ZigZag has been recovered.",
-                stage.display()
+            return by_hand(&tr!(
+                "Files from an earlier update are still at {folder}. Keep them until ZigZag has been recovered.",
+                folder = stage.display()
             ));
         }
-        by_hand(&format!(
-            "ZigZag can't write to {} ({e}), so it can't replace itself.",
-            home.display()
+        by_hand(&tr!(
+            "ZigZag can't write to {folder} ({error}), so it can't replace itself.",
+            folder = home.display(),
+            error = e
         ))
     })?;
     let mut scratch = Scratch {
@@ -329,12 +342,12 @@ pub fn install_mac(
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Couldn't start the download ({e})."))?;
+        .map_err(|e| tr!("Couldn't start the download ({error}).", error = e))?;
     let status = loop {
         if cancelled() {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("Cancelled.".into());
+            return Err(CANCELLED.into());
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -342,7 +355,7 @@ pub fn install_mac(
                 got(std::fs::metadata(&dmg).map_or(0, |m| m.len()));
                 std::thread::sleep(std::time::Duration::from_millis(150));
             }
-            Err(e) => return Err(format!("The download stopped ({e}).")),
+            Err(e) => return Err(tr!("The download stopped ({error}).", error = e)),
         }
     };
     if !status.success() {
@@ -350,36 +363,36 @@ pub fn install_mac(
         if let Some(mut e) = child.stderr.take() {
             let _ = std::io::Read::read_to_string(&mut e, &mut why);
         }
-        return Err(format!(
-            "The download didn't finish ({}).",
-            why.trim().trim_start_matches("curl: ")
+        return Err(tr!(
+            "The download didn't finish ({error}).",
+            error = why.trim().trim_start_matches("curl: ")
         ));
     }
     let listed = run(curl().args(["--max-time", "30"]).arg(sums))
         .ok()
         .and_then(|text| sum_for(&text, &asset.name))
-        .ok_or("The release's checksums couldn't be read, so the download can't be checked.")?;
+        .ok_or(tr("The release's checksums couldn't be read, so the download can't be checked."))?;
     let sum = run(Command::new("shasum").args(["-a", "256"]).arg(&dmg))
         .ok()
         .and_then(|out| out.split_whitespace().next().map(str::to_ascii_lowercase))
-        .ok_or("The download couldn't be checked.")?;
+        .ok_or(tr("The download couldn't be checked."))?;
     if sum != listed {
-        return Err("The download doesn't match the release's checksum. Nothing was changed; try again later.".into());
+        return Err(tr("The download doesn't match the release's checksum. Nothing was changed; try again later.").into());
     }
     if cancelled() {
-        return Err("Cancelled.".into());
+        return Err(CANCELLED.into());
     }
 
     // 2. Open the disk image, and check the app in it is ZigZag's: signed,
     // intact, by the team this copy is signed by, and the version said.
     let mount = stage.join("image");
-    std::fs::create_dir(&mount).map_err(|e| format!("Couldn't open the download ({e})."))?;
+    std::fs::create_dir(&mount).map_err(|e| tr!("Couldn't open the download ({error}).", error = e))?;
     run(Command::new("hdiutil")
         .args(["attach", "-nobrowse", "-readonly", "-noautoopen", "-quiet"])
         .arg("-mountpoint")
         .arg(&mount)
         .arg(&dmg))
-    .map_err(|e| format!("Couldn't open the download ({e})."))?;
+    .map_err(|e| tr!("Couldn't open the download ({error}).", error = e))?;
     scratch.mounted = Some(mount.clone());
     let fresh = mount.join("ZigZag.app");
     let genuine = |app: &Path| -> Result<(), String> {
@@ -387,13 +400,13 @@ pub fn install_mac(
             .args(["--verify", "--deep", "--strict"])
             .arg(app))
         .map_err(|e| {
-            format!("The update's signature isn't valid, so it wasn't installed ({e}).")
+            tr!("The update's signature isn't valid, so it wasn't installed ({error}).", error = e)
         })?;
         match (&team, team_of(app)) {
             (Some(ours), Some(theirs)) if *ours == theirs => Ok(()),
             (None, _) if unsigned => Ok(()),
             _ => Err(
-                "The update isn't signed by ZigZag's developer, so it wasn't installed."
+                tr("The update isn't signed by ZigZag's developer, so it wasn't installed.")
                     .to_string(),
             ),
         }
@@ -402,8 +415,9 @@ pub fn install_mac(
     if plist(&fresh, "CFBundleShortVersionString").as_deref() != Some(name.as_str())
         || plist(&fresh, "CFBundleIdentifier") != plist(app, "CFBundleIdentifier")
     {
-        return Err(format!(
-            "The download isn't ZigZag {name}, so it wasn't installed."
+        return Err(tr!(
+            "The download isn't ZigZag {version}, so it wasn't installed.",
+            version = name
         ));
     }
 
@@ -411,10 +425,10 @@ pub fn install_mac(
     // copy can go wrong too).
     let new = stage.join("ZigZag.app");
     run(Command::new("ditto").arg(&fresh).arg(&new))
-        .map_err(|e| format!("Couldn't copy the update into place ({e})."))?;
+        .map_err(|e| tr!("Couldn't copy the update into place ({error}).", error = e))?;
     genuine(&new)?;
     if cancelled() {
-        return Err("Cancelled.".into());
+        return Err(CANCELLED.into());
     }
 
     // 4. The two change places. From here the old app is kept (in the
@@ -422,18 +436,20 @@ pub fn install_mac(
     // back.
     let old = stage.join("ZigZag-old.app");
     std::fs::rename(app, &old).map_err(|e| {
-        by_hand(&format!(
-            "ZigZag couldn't move itself aside ({e}), so it can't replace itself."
+        by_hand(&tr!(
+            "ZigZag couldn't move itself aside ({error}), so it can't replace itself.",
+            error = e
         ))
     })?;
     if let Err(e) = std::fs::rename(&new, app) {
         let back = std::fs::rename(&old, app);
         return Err(match back {
-            Ok(()) => format!("Couldn't put the update in place ({e}). Nothing was changed."),
-            Err(_) => format!(
-                "Couldn't put the update in place ({e}), and the old ZigZag is now at {}. Move it back to {}.",
-                old.display(),
-                app.display()
+            Ok(()) => tr!("Couldn't put the update in place ({error}). Nothing was changed.", error = e),
+            Err(_) => tr!(
+                "Couldn't put the update in place ({error}), and the old ZigZag is now at {old}. Move it back to {app}.",
+                error = e,
+                old = old.display(),
+                app = app.display()
             ),
         });
     }
@@ -469,7 +485,7 @@ fn relaunch_after_quit(pid: u32, app: &Path, leftovers: &Path, opener: &str) -> 
         .spawn()
         .map(|_| ())
         .map_err(|e| {
-            format!("The update is installed, but ZigZag couldn't reopen itself ({e}). Quit and open it again.")
+            tr!("The update is installed, but ZigZag couldn't reopen itself ({error}). Quit and open it again.", error = e)
         })
 }
 
@@ -583,9 +599,9 @@ impl Updater {
                 why,
             };
             let to = match running_app() {
-                None => failed(by_hand(
+                None => failed(by_hand(tr(
                     "ZigZag isn't running as an app here, so it can't replace itself.",
-                )),
+                ))),
                 Some(app) => {
                     let total = release.asset.as_ref().map_or(0, |a| a.size);
                     let progress = |got: u64| {
@@ -616,7 +632,7 @@ impl Updater {
                 Status::Failed {
                     release: Some(r),
                     why,
-                } if why == "Cancelled." => Status::Available(r),
+                } if why == CANCELLED => Status::Available(r),
                 to => to,
             };
             Self::set(&status, to, &ctx);
@@ -682,7 +698,11 @@ pub fn read_notes(markdown: &str) -> Vec<Note> {
 fn megabytes(got: u64, of: u64) -> String {
     let mb = |b: u64| b as f64 / 1_000_000.0;
     if of > 0 {
-        format!("{:.1} of {:.1} MB", mb(got.min(of)), mb(of))
+        tr!(
+            "{got} of {total} MB",
+            got = format!("{:.1}", mb(got.min(of))),
+            total = format!("{:.1}", mb(of))
+        )
     } else {
         format!("{:.1} MB", mb(got))
     }
@@ -711,8 +731,8 @@ impl crate::app::Studio {
         };
         let p = crate::theme::pal_ui(ui);
         let label = match self.updater.status() {
-            Status::Downloading { .. } | Status::Installing(_) => "Updating…",
-            _ => "Update",
+            Status::Downloading { .. } | Status::Installing(_) => tr("Updating…"),
+            _ => tr("Update"),
         };
         let b = ui
             .add(
@@ -725,12 +745,12 @@ impl crate::app::Studio {
                 .corner_radius(11)
                 .min_size(egui::Vec2::new(0.0, 22.0)),
             )
-            .on_hover_text(format!(
-                "ZigZag {} is available (you have {})",
-                version_name(release.version),
-                env!("CARGO_PKG_VERSION")
+            .on_hover_text(tr!(
+                "ZigZag {version} is available (you have {current})",
+                version = version_name(release.version),
+                current = env!("CARGO_PKG_VERSION")
             ));
-        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Update ZigZag"));
+        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Update ZigZag")));
         if b.clicked() {
             self.updater.open = true;
         }
@@ -766,46 +786,46 @@ impl crate::app::Studio {
                 ui.set_width(NOTES_W);
                 match &status {
                     Status::Idle | Status::Checking => {
-                        dialog::heading(ui, "Looking for updates…");
+                        dialog::heading(ui, tr("Looking for updates…"));
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            dialog::body(ui, "Asking GitHub for ZigZag's latest release.");
+                            dialog::body(ui, tr("Asking GitHub for ZigZag's latest release."));
                         });
                         dialog::buttons(ui, |ui| {
-                            close = dialog::secondary(ui, "Cancel").clicked();
+                            close = dialog::secondary(ui, tr("Cancel")).clicked();
                         });
                     }
                     Status::UpToDate => {
-                        dialog::heading(ui, "ZigZag is up to date");
-                        dialog::body(ui, &format!("{here} is the newest version."));
+                        dialog::heading(ui, tr("ZigZag is up to date"));
+                        dialog::body(ui, &tr!("{version} is the newest version.", version = here));
                         dialog::buttons(ui, |ui| {
-                            close = dialog::primary(ui, "OK", true).clicked();
+                            close = dialog::primary(ui, tr("OK"), true).clicked();
                         });
                     }
                     Status::Available(r) => {
                         dialog::heading(
                             ui,
-                            &format!("ZigZag {} is available", version_name(r.version)),
+                            &tr!("ZigZag {version} is available", version = version_name(r.version)),
                         );
-                        dialog::body(ui, &format!("You have {here}."));
+                        dialog::body(ui, &tr!("You have {version}.", version = here));
                         notes(ui, &r.notes);
                         dialog::buttons(ui, |ui| {
                             if can_install && r.asset.is_some() {
-                                install = dialog::primary(ui, "Install and Relaunch", true)
-                                    .on_hover_text("Downloads it, checks it's signed by ZigZag's developer, puts it in place of this one and opens it. Your open documents come back.")
+                                install = dialog::primary(ui, tr("Install and Relaunch"), true)
+                                    .on_hover_text(tr("Downloads it, checks it's signed by ZigZag's developer, puts it in place of this one and opens it. Your open documents come back."))
                                     .clicked();
                             } else {
-                                download = dialog::primary(ui, "Download", true)
-                                    .on_hover_text("Opens the release on GitHub in your browser")
+                                download = dialog::primary(ui, tr("Download"), true)
+                                    .on_hover_text(tr("Opens the release on GitHub in your browser"))
                                     .clicked();
                             }
-                            close = dialog::secondary(ui, "Later").clicked();
+                            close = dialog::secondary(ui, tr("Later")).clicked();
                         });
                     }
                     Status::Downloading { release, got } => {
                         dialog::heading(
                             ui,
-                            &format!("Downloading ZigZag {}…", version_name(release.version)),
+                            &tr!("Downloading ZigZag {version}…", version = version_name(release.version)),
                         );
                         let of = release.asset.as_ref().map_or(0, |a| a.size);
                         ui.add(
@@ -819,24 +839,24 @@ impl crate::app::Studio {
                         );
                         dialog::body(ui, &megabytes(*got, of));
                         dialog::buttons(ui, |ui| {
-                            cancel = dialog::secondary(ui, "Cancel").clicked();
+                            cancel = dialog::secondary(ui, tr("Cancel")).clicked();
                         });
                     }
                     Status::Installing(r) => {
                         dialog::heading(
                             ui,
-                            &format!("Installing ZigZag {}…", version_name(r.version)),
+                            &tr!("Installing ZigZag {version}…", version = version_name(r.version)),
                         );
                         ui.horizontal(|ui| {
                             ui.spinner();
                             dialog::body(
                                 ui,
-                                "Checking it and putting it in place. ZigZag will reopen.",
+                                tr("Checking it and putting it in place. ZigZag will reopen."),
                             );
                         });
                     }
                     Status::Relaunch => {
-                        dialog::heading(ui, "Reopening ZigZag…");
+                        dialog::heading(ui, tr("Reopening ZigZag…"));
                     }
                     Status::Failed {
                         release: Some(r),
@@ -844,27 +864,27 @@ impl crate::app::Studio {
                     } => {
                         dialog::heading(
                             ui,
-                            &format!("ZigZag {} wasn't installed", version_name(r.version)),
+                            &tr!("ZigZag {version} wasn't installed", version = version_name(r.version)),
                         );
                         dialog::body(ui, why);
                         dialog::buttons(ui, |ui| {
-                            download = dialog::primary(ui, "Download", true)
-                                .on_hover_text("Opens the release on GitHub in your browser")
+                            download = dialog::primary(ui, tr("Download"), true)
+                                .on_hover_text(tr("Opens the release on GitHub in your browser"))
                                 .clicked();
-                            close = dialog::secondary(ui, "Close").clicked();
+                            close = dialog::secondary(ui, tr("Close")).clicked();
                             if can_install && r.asset.is_some() {
                                 again = dialog::apart(ui, |ui| {
-                                    dialog::secondary(ui, "Try Again").clicked()
+                                    dialog::secondary(ui, tr("Try Again")).clicked()
                                 });
                             }
                         });
                     }
                     Status::Failed { release: None, why } => {
-                        dialog::heading(ui, "Couldn't look for updates");
+                        dialog::heading(ui, tr("Couldn't look for updates"));
                         dialog::body(ui, why);
                         dialog::buttons(ui, |ui| {
-                            close = dialog::primary(ui, "OK", true).clicked();
-                            again = dialog::secondary(ui, "Try Again").clicked();
+                            close = dialog::primary(ui, tr("OK"), true).clicked();
+                            again = dialog::secondary(ui, tr("Try Again")).clicked();
                         });
                     }
                 }

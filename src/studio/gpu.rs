@@ -8,12 +8,21 @@
 //! of the thread's width and shades it like a round thread (or a thin
 //! contrasting line, in the Lines view), with antialiased edges.
 //!
+//! This module is the part both renderers share: which blocks are on the
+//! GPU, and what each frame draws ([`FrameDraw`]). The drawing itself is
+//! [`opengl`] (glow, GLSL) or, with the `wgpu` feature and
+//! `ZIGZAG_RENDERER=wgpu`, [`webgpu`] (wgpu, WGSL: Metal, Vulkan, DX12),
+//! which has no OpenGL in it, for the iPad.
+//!
 //! The painter's [`crate::canvas::draw_design_cached`] remains for the
-//! tests (no OpenGL there) and for a context without the needed GL.
+//! tests (no GPU there) and for a context without the needed GL.
+
+mod opengl;
+#[cfg(feature = "wgpu")]
+mod webgpu;
 
 use crate::canvas::{DrawOptions, StitchView, View, color32, contrasting};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke};
-use eframe::glow::{self, HasContext};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use zigzag::design::Design;
@@ -25,51 +34,127 @@ const KEEP_FRAMES: u64 = 240;
 /// The GPU side of the stitch renderer: owned by the studio, shared with
 /// each frame's paint callback.
 pub struct StitchGpu {
-    state: Arc<Mutex<GlState>>,
+    backend: Backend,
     /// Per slot (the design, the design as sent to the machine): each
     /// block's content hash, for the plan generation it was hashed from.
     keys: Vec<Option<(u64, Vec<u64>)>>,
-    frame: u64,
 }
 
-struct GlState {
-    gl: Arc<glow::Context>,
-    vao: glow::VertexArray,
-    /// The four corners of a quad, (end, side): the one per-vertex
-    /// attribute, which every instance shares. (Deriving the corner from
-    /// `gl_VertexID` with only instanced attributes enabled isn't
-    /// reliable on every driver, Apple's among them.)
-    corners: glow::Buffer,
-    segs: Program,
-    pts: Program,
-    blocks: HashMap<u64, GlBlock>,
-    /// Uploaded on the GL thread at the next paint.
-    pending: Vec<(u64, Vec<f32>, Vec<f32>)>,
+enum Backend {
+    Gl(Arc<Mutex<opengl::GlState>>),
+    #[cfg(feature = "wgpu")]
+    Wgpu(Arc<Mutex<webgpu::WgpuState>>),
 }
 
-struct GlBlock {
-    segs: glow::Buffer,
-    n_segs: i32,
-    pts: glow::Buffer,
-    n_pts: i32,
+/// The blocks on the GPU, `B` being a backend's buffers for one.
+struct Store<B> {
+    blocks: HashMap<u64, Resident<B>>,
+    /// Uploaded on the render thread at the next paint: (key, the frame
+    /// it was last wanted, its segments and points).
+    pending: Vec<(u64, u64, Vec<f32>, Vec<f32>)>,
+    /// Upload every block again at the next paint (the upload bench).
+    flush: bool,
+}
+
+struct Resident<B> {
+    bufs: B,
+    n_segs: u32,
+    n_pts: u32,
     used: u64,
 }
 
-struct Program {
-    id: glow::Program,
-    /// `a_corner` (per vertex), `a_a`, and `a_b` for the segment shader
-    /// (per instance).
-    attr_corner: u32,
-    attr: u32,
-    attr_b: u32,
-    u_lin: Option<glow::UniformLocation>,
-    u_origin: Option<glow::UniformLocation>,
-    u_size: Option<glow::UniformLocation>,
-    u_half: Option<glow::UniformLocation>,
-    u_aa: Option<glow::UniformLocation>,
-    u_px: Option<glow::UniformLocation>,
-    u_shade: Option<glow::UniformLocation>,
-    u_color: Option<glow::UniformLocation>,
+impl<B> Store<B> {
+    fn new() -> Self {
+        Store {
+            blocks: HashMap::new(),
+            pending: Vec::new(),
+            flush: false,
+        }
+    }
+
+    /// This frame draws block `key`: keep it, or have it uploaded.
+    fn want(&mut self, key: u64, blk: &zigzag::design::Block, frame: u64) {
+        if let Some(b) = self.blocks.get_mut(&key)
+            && !self.flush
+        {
+            b.used = frame;
+        } else if let Some(p) = self.pending.iter_mut().find(|p| p.0 == key) {
+            p.1 = frame;
+        } else {
+            let (segs, pts) = block_data(blk);
+            self.pending.push((key, frame, segs, pts));
+        }
+    }
+
+    /// Before a frame's wants: uploads waiting while no paint ran (a canvas
+    /// hidden, say) that no frame since wanted are dropped, so a design
+    /// changing meanwhile doesn't pile up its every version.
+    fn drop_unwanted(&mut self, frame: u64) {
+        self.pending.retain(|p| p.1 + 2 >= frame);
+    }
+
+    /// Block `key` is the design's but not drawn this frame (the player
+    /// hasn't reached it, or it's hidden): kept if it's here, not uploaded.
+    fn keep(&mut self, key: u64, frame: u64) {
+        if let Some(b) = self.blocks.get_mut(&key) {
+            b.used = frame;
+        }
+    }
+
+    /// On the render thread: make the pending blocks' buffers (`make`),
+    /// and hand blocks unused for a while to `free`.
+    fn sync(
+        &mut self,
+        frame: u64,
+        mut make: impl FnMut(&[f32], &[f32]) -> Option<B>,
+        mut free: impl FnMut(B),
+    ) {
+        let pending = std::mem::take(&mut self.pending);
+        if std::mem::take(&mut self.flush) {
+            for (_, b) in self.blocks.drain() {
+                free(b.bufs);
+            }
+        }
+        if !pending.is_empty() {
+            let at = std::time::Instant::now();
+            let mut bytes = 0;
+            for (key, _, segs, pts) in pending {
+                let Some(bufs) = make(&segs, &pts) else {
+                    continue;
+                };
+                bytes += 4 * (segs.len() + pts.len());
+                self.blocks.insert(
+                    key,
+                    Resident {
+                        bufs,
+                        n_segs: (segs.len() / 4) as u32,
+                        n_pts: (pts.len() / 2) as u32,
+                        used: frame,
+                    },
+                );
+            }
+            bench::uploaded(bytes, at.elapsed());
+        }
+        let stale: Vec<u64> = self
+            .blocks
+            .iter()
+            .filter(|(_, b)| b.used + KEEP_FRAMES < frame)
+            .map(|(k, _)| *k)
+            .collect();
+        for k in stale {
+            if let Some(b) = self.blocks.remove(&k) {
+                free(b.bufs);
+            }
+        }
+    }
+
+    /// Bytes of stitch data on the GPU.
+    fn bytes(&self) -> usize {
+        self.blocks
+            .values()
+            .map(|b| 16 * b.n_segs as usize + 8 * b.n_pts as usize)
+            .sum()
+    }
 }
 
 /// One block's draw for a frame.
@@ -77,8 +162,8 @@ struct Cmd {
     key: u64,
     /// Segments (and points) to draw: fewer than the block has when the
     /// player is part way through it.
-    segs: i32,
-    pts: i32,
+    segs: u32,
+    pts: u32,
     color: [f32; 4],
     /// Design → canvas points: linear part (column major) and origin.
     lin: [f32; 4],
@@ -97,214 +182,160 @@ struct FrameDraw {
     point_r: Option<f32>,
 }
 
-const SEG_VERT: &str = r#"
-uniform mat2 u_lin;
-uniform vec2 u_origin;
-uniform vec2 u_size;
-uniform float u_half;
-uniform float u_px;
-uniform float u_shade;
-in vec2 a_corner;
-in vec2 a_a;
-in vec2 a_b;
-out float v_t;
-out float v_s;
-flat out float v_len;
-flat out float v_hi;
-void main() {
-    // The quad's corner: which end of the segment (0 or 1), which side (±1).
-    float end = a_corner.x;
-    float side = a_corner.y;
-    vec2 sa = u_lin * a_a + u_origin;
-    vec2 sb = u_lin * a_b + u_origin;
-    vec2 d = sb - sa;
-    float len = length(d);
-    vec2 dir = len > 1e-5 ? d / len : vec2(1.0, 0.0);
-    vec2 n = vec2(-dir.y, dir.x);
-    // Each stitch a little shorter than its span, so the needle points
-    // show between them (thread only); half a pixel past that for the
-    // feathered ends.
-    float inset = u_shade * min((u_half - 0.5 * u_px) * 0.6, len * 0.2);
-    float along = end * 2.0 - 1.0;
-    vec2 p = mix(sa, sb, end) + dir * (along * (0.5 * u_px - inset)) + n * (u_half * side);
-    gl_Position = vec4(p.x / u_size.x * 2.0 - 1.0, 1.0 - p.y / u_size.y * 2.0, 0.0, 1.0);
-    v_t = side;
-    v_len = len - 2.0 * inset;
-    v_s = end * (v_len + u_px) - 0.5 * u_px;
-    // Light from the top left: the highlight sits on that side.
-    v_hi = (n.x + n.y > 0.0) ? -0.28 : 0.28;
-}
-"#;
-
-const SEG_FRAG: &str = r#"
-uniform vec4 u_color;
-uniform float u_aa;
-uniform float u_px;
-uniform float u_half;
-uniform float u_shade;
-in float v_t;
-in float v_s;
-flat in float v_len;
-flat in float v_hi;
-out vec4 f_color;
-void main() {
-    float t = abs(v_t);
-    float a = (1.0 - smoothstep(1.0 - u_aa, 1.0, t)) * u_color.a;
-    // Feathered ends, one pixel wide, centered on the stitch's end.
-    a *= smoothstep(-0.5 * u_px, 0.5 * u_px, v_s) * smoothstep(-0.5 * u_px, 0.5 * u_px, v_len - v_s);
-    vec3 c = u_color.rgb;
-    // The painter's thread: a darker line at full width, the color at
-    // 72% of it, and a lighter line 22% wide (at least 0.8 pt), offset
-    // toward the light, over the middle 70% of the stitch.
-    float edge = smoothstep(0.72 - u_aa, 0.72 + u_aa, t);
-    c = mix(c, c * 0.5, edge * u_shade);
-    float hw = max(0.22, 0.4 / u_half);
-    float hi = 1.0 - smoothstep(hw - u_aa, hw + u_aa, abs(v_t - v_hi));
-    float along = v_s / max(v_len, 1e-3);
-    hi *= smoothstep(0.15 - u_px / v_len, 0.15, along) * (1.0 - smoothstep(0.85, 0.85 + u_px / v_len, along));
-    c = mix(c, mix(u_color.rgb, vec3(1.0), 0.45), hi * u_shade * (1.0 - edge));
-    f_color = vec4(c * a, a);
-}
-"#;
-
-const PT_VERT: &str = r#"
-uniform mat2 u_lin;
-uniform vec2 u_origin;
-uniform vec2 u_size;
-uniform float u_half;
-in vec2 a_corner;
-in vec2 a_a;
-out vec2 v_uv;
-void main() {
-    vec2 corner = vec2(a_corner.x * 2.0 - 1.0, a_corner.y);
-    vec2 p = u_lin * a_a + u_origin + corner * u_half;
-    gl_Position = vec4(p.x / u_size.x * 2.0 - 1.0, 1.0 - p.y / u_size.y * 2.0, 0.0, 1.0);
-    v_uv = corner;
-}
-"#;
-
-const PT_FRAG: &str = r#"
-uniform vec4 u_color;
-uniform float u_aa;
-in vec2 v_uv;
-out vec4 f_color;
-void main() {
-    float d = length(v_uv);
-    float a = (1.0 - smoothstep(1.0 - u_aa, 1.0, d)) * u_color.a;
-    f_color = vec4(u_color.rgb * a, a);
-}
-"#;
-
-unsafe fn compile(gl: &glow::Context, vert: &str, frag: &str) -> Result<Program, String> {
-    let version = eframe::egui_glow::ShaderVersion::get(gl);
-    if !version.is_new_shader_interface() {
-        return Err(format!("needs GLSL 1.40 or ES 3.00, have {version:?}"));
+impl FrameDraw {
+    /// Antialiasing: one device pixel (in points), and that as a fraction
+    /// of the half width.
+    fn px_aa(&self) -> (f32, f32) {
+        let px = 1.0 / self.ppp.max(0.5);
+        (px, (px / self.half).clamp(0.05, 1.0))
     }
-    let prelude = match version {
-        eframe::egui_glow::ShaderVersion::Es300 => "#version 300 es\nprecision highp float;\n",
-        _ => "#version 140\n",
+}
+
+/// Whether this build has the wgpu renderer (the `wgpu` feature, part of
+/// `gui`).
+pub const HAS_WGPU: bool = cfg!(feature = "wgpu");
+
+/// Set on a launch that fell back to the other renderer (see `main`):
+/// the status bar's message.
+pub const FALLBACK_ENV: &str = "ZIGZAG_RENDERER_FALLBACK";
+
+/// What draws the window: eframe's renderer, picked at launch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Renderer {
+    Wgpu,
+    OpenGl,
+}
+
+impl Renderer {
+    pub fn other(self) -> Renderer {
+        match self {
+            Renderer::Wgpu => Renderer::OpenGl,
+            Renderer::OpenGl => Renderer::Wgpu,
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Renderer::Wgpu => "wgpu",
+            Renderer::OpenGl => "opengl",
+        }
+    }
+
+    pub fn eframe(self) -> eframe::Renderer {
+        match self {
+            #[cfg(feature = "wgpu")]
+            Renderer::Wgpu => eframe::Renderer::Wgpu,
+            _ => eframe::Renderer::Glow,
+        }
+    }
+}
+
+/// A renderer's name in Settings and the status bar: wgpu by what it
+/// draws with on this system.
+pub fn label(r: Renderer) -> &'static str {
+    match r {
+        Renderer::OpenGl => "OpenGL",
+        Renderer::Wgpu if cfg!(any(target_os = "macos", target_os = "ios")) => "Metal",
+        Renderer::Wgpu if cfg!(windows) => "DirectX",
+        Renderer::Wgpu => "Vulkan",
+    }
+}
+
+/// The renderer a choice in Settings comes to on this computer (OpenGL
+/// whenever the build has no wgpu).
+pub fn resolve(choice: crate::settings::RendererChoice) -> Renderer {
+    use crate::settings::RendererChoice;
+    let r = match choice {
+        RendererChoice::Automatic => crate::automatic_renderer(std::env::consts::OS),
+        RendererChoice::Wgpu => Renderer::Wgpu,
+        RendererChoice::OpenGl => Renderer::OpenGl,
     };
-    unsafe {
-        let program = gl.create_program()?;
-        let mut shaders = Vec::new();
-        for (kind, src) in [(glow::VERTEX_SHADER, vert), (glow::FRAGMENT_SHADER, frag)] {
-            let shader = gl.create_shader(kind)?;
-            gl.shader_source(shader, &format!("{prelude}{src}"));
-            gl.compile_shader(shader);
-            if !gl.get_shader_compile_status(shader) {
-                let log = gl.get_shader_info_log(shader);
-                gl.delete_shader(shader);
-                gl.delete_program(program);
-                return Err(format!("shader: {log}"));
-            }
-            gl.attach_shader(program, shader);
-            shaders.push(shader);
-        }
-        gl.link_program(program);
-        for s in shaders {
-            gl.detach_shader(program, s);
-            gl.delete_shader(s);
-        }
-        if !gl.get_program_link_status(program) {
-            let log = gl.get_program_info_log(program);
-            gl.delete_program(program);
-            return Err(format!("link: {log}"));
-        }
-        let attr = gl
-            .get_attrib_location(program, "a_a")
-            .ok_or("no a_a attribute")?;
-        let attr_b = gl.get_attrib_location(program, "a_b").unwrap_or(attr);
-        let attr_corner = gl
-            .get_attrib_location(program, "a_corner")
-            .ok_or("no a_corner attribute")?;
-        let u = |name: &str| gl.get_uniform_location(program, name);
-        Ok(Program {
-            id: program,
-            attr_corner,
-            attr,
-            attr_b,
-            u_lin: u("u_lin"),
-            u_origin: u("u_origin"),
-            u_size: u("u_size"),
-            u_half: u("u_half"),
-            u_aa: u("u_aa"),
-            u_px: u("u_px"),
-            u_shade: u("u_shade"),
-            u_color: u("u_color"),
-        })
-    }
+    if HAS_WGPU { r } else { Renderer::OpenGl }
+}
+
+/// The renderer to launch with: `ZIGZAG_RENDERER` (`wgpu` or `opengl`,
+/// for testing) if set, else the choice in Settings.
+pub fn launch_renderer(choice: crate::settings::RendererChoice) -> Renderer {
+    let forced = std::env::var("ZIGZAG_RENDERER")
+        .ok()
+        .and_then(|v| crate::settings::RendererChoice::from_id(&v.to_ascii_lowercase()));
+    resolve(forced.unwrap_or(choice))
 }
 
 impl StitchGpu {
     /// Set up on the GL context (at app start). Err: the context can't
     /// do it, and the painter draws the stitches instead.
-    pub fn new(gl: Arc<glow::Context>) -> Result<Self, String> {
-        unsafe {
-            let vao = gl.create_vertex_array()?;
-            let corners = gl.create_buffer()?;
-            gl.bind_buffer(glow::ARRAY_BUFFER, Some(corners));
-            let quad: [f32; 8] = [0.0, -1.0, 0.0, 1.0, 1.0, -1.0, 1.0, 1.0];
-            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(&quad), glow::STATIC_DRAW);
-            gl.bind_buffer(glow::ARRAY_BUFFER, None);
-            let segs = compile(&gl, SEG_VERT, SEG_FRAG)?;
-            let pts = match compile(&gl, PT_VERT, PT_FRAG) {
-                Ok(p) => p,
-                Err(e) => {
-                    gl.delete_program(segs.id);
-                    gl.delete_vertex_array(vao);
-                    return Err(e);
-                }
-            };
-            Ok(StitchGpu {
-                state: Arc::new(Mutex::new(GlState {
-                    gl,
-                    vao,
-                    corners,
-                    segs,
-                    pts,
-                    blocks: HashMap::new(),
-                    pending: Vec::new(),
-                })),
-                keys: vec![None, None],
-                frame: 0,
-            })
+    pub fn new(gl: Arc<eframe::glow::Context>) -> Result<Self, String> {
+        Ok(Self::with(Backend::Gl(Arc::new(Mutex::new(
+            opengl::GlState::new(gl)?,
+        )))))
+    }
+
+    /// Set up on wgpu's device (at app start). Err: as [`StitchGpu::new`].
+    #[cfg(feature = "wgpu")]
+    pub fn new_wgpu(rs: &eframe::egui_wgpu::RenderState) -> Result<Self, String> {
+        Ok(Self::with(Backend::Wgpu(Arc::new(Mutex::new(
+            webgpu::WgpuState::new(rs)?,
+        )))))
+    }
+
+    fn with(backend: Backend) -> Self {
+        StitchGpu {
+            backend,
+            keys: vec![None, None],
         }
     }
 
-    /// Free everything on the GL context (app exit).
+    /// Which renderer draws, for the status bar and the benches.
+    pub fn backend_name(&self) -> &'static str {
+        match &self.backend {
+            Backend::Gl(_) => "OpenGL",
+            #[cfg(feature = "wgpu")]
+            Backend::Wgpu(_) => "wgpu",
+        }
+    }
+
+    /// Free everything on the GPU (app exit).
     pub fn destroy(&mut self) {
-        if let Ok(mut s) = self.state.lock() {
-            unsafe {
-                for b in s.blocks.values() {
-                    s.gl.delete_buffer(b.segs);
-                    s.gl.delete_buffer(b.pts);
+        match &self.backend {
+            Backend::Gl(s) => {
+                if let Ok(mut s) = s.lock() {
+                    s.destroy();
                 }
-                s.blocks.clear();
-                s.gl.delete_program(s.segs.id);
-                s.gl.delete_program(s.pts.id);
-                s.gl.delete_buffer(s.corners);
-                s.gl.delete_vertex_array(s.vao);
             }
+            #[cfg(feature = "wgpu")]
+            Backend::Wgpu(s) => {
+                if let Ok(mut s) = s.lock() {
+                    s.store.blocks.clear();
+                }
+            }
+        }
+    }
+
+    /// Forget every block, so the next frame uploads them all again (the
+    /// upload bench).
+    pub fn forget_all(&mut self) {
+        match &self.backend {
+            Backend::Gl(s) => {
+                if let Ok(mut s) = s.lock() {
+                    s.store.flush = true;
+                }
+            }
+            #[cfg(feature = "wgpu")]
+            Backend::Wgpu(s) => {
+                if let Ok(mut s) = s.lock() {
+                    s.store.flush = true;
+                }
+            }
+        }
+    }
+
+    /// Bytes of stitch data on the GPU.
+    pub fn bytes(&self) -> usize {
+        match &self.backend {
+            Backend::Gl(s) => s.lock().map(|s| s.store.bytes()).unwrap_or(0),
+            #[cfg(feature = "wgpu")]
+            Backend::Wgpu(s) => s.lock().map(|s| s.store.bytes()).unwrap_or(0),
         }
     }
 
@@ -324,7 +355,9 @@ impl StitchGpu {
         slot: usize,
         generation: u64,
     ) -> Option<Pos2> {
-        self.frame += 1;
+        // (The window's frame, however many times a frame draws stitches:
+        // the sewing view and review panes draw more than once.)
+        let frame = painter.ctx().cumulative_frame_nr();
         if self.keys.len() <= slot {
             self.keys.resize(slot + 1, None);
         }
@@ -346,17 +379,19 @@ impl StitchGpu {
             .then(|| (view.scale * 0.06).clamp(1.2, 2.2));
         let mut remaining = opt.limit;
         let mut cmds = Vec::with_capacity(d.blocks.len());
+        let mut wanted = Vec::with_capacity(d.blocks.len());
+        let mut kept = Vec::new();
         let mut last: Option<Pos2> = None;
         let mut jumps: Vec<egui::Shape> = Vec::new();
         let jump_stroke = Stroke::new(1.0, Color32::from_gray(140));
 
-        let mut state = self.state.lock().ok()?;
-        let frame = self.frame;
         for (k, blk) in d.blocks.iter().enumerate() {
             if remaining == 0 {
-                break;
+                kept.push(keys.get(k).copied().unwrap_or(0));
+                continue;
             }
             if opt.hides_block(d, k) {
+                kept.push(keys.get(k).copied().unwrap_or(0));
                 remaining = remaining.saturating_sub(blk.runs.iter().map(|r| r.pts.len()).sum());
                 last = None;
                 continue;
@@ -368,24 +403,19 @@ impl StitchGpu {
             };
             let at = |p: P| view.to_screen(rect, zigzag::geom::affine_apply(m, p));
             let key = keys.get(k).copied().unwrap_or(0);
-            if let Some(b) = state.blocks.get_mut(&key) {
-                b.used = frame;
-            } else if !state.pending.iter().any(|(pk, ..)| *pk == key) {
-                let (segs, pts) = block_data(blk);
-                state.pending.push((key, segs, pts));
-            }
+            wanted.push((key, blk));
             // How much of the block the player shows, and the jumps
             // between its runs (thin dashed lines, drawn by the painter).
-            let mut n_segs = 0i32;
-            let mut n_pts = 0i32;
+            let mut n_segs = 0u32;
+            let mut n_pts = 0u32;
             for run in &blk.runs {
                 if remaining == 0 {
                     break;
                 }
                 let n = run.pts.len().min(remaining);
                 remaining -= n;
-                n_segs += n.saturating_sub(1) as i32;
-                n_pts += n as i32;
+                n_segs += n.saturating_sub(1) as u32;
+                n_pts += n as u32;
                 if let (Some(a), Some(&b)) = (last, run.pts.first())
                     && opt.show_jumps
                 {
@@ -432,10 +462,12 @@ impl StitchGpu {
             }
             cmds.push(through(m));
         }
-        drop(state);
 
         let draw = FrameDraw {
             cmds,
+            // (The whole rect's size: the shaders map onto it. egui clamps a
+            // callback's viewport to the screen, so a rect running off it
+            // would draw squashed; the canvas's never does.)
             size: [rect.width(), rect.height()],
             ppp,
             // (Half a device pixel wider than nominal, as the painter's
@@ -448,16 +480,34 @@ impl StitchGpu {
             shade: !lines && crate::canvas::shaded(detail, w),
             point_r,
         };
-        let state = self.state.clone();
-        let callback = eframe::egui_glow::CallbackFn::new(move |_info, _painter| {
-            if let Ok(mut s) = state.lock() {
-                unsafe { s.paint(&draw, frame) };
+        let shape = match &self.backend {
+            Backend::Gl(state) => {
+                let mut st = state.lock().ok()?;
+                st.store.drop_unwanted(frame);
+                for (key, blk) in wanted {
+                    st.store.want(key, blk, frame);
+                }
+                for key in kept {
+                    st.store.keep(key, frame);
+                }
+                drop(st);
+                opengl::callback(state.clone(), rect, draw, frame)
             }
-        });
-        painter.add(egui::Shape::Callback(egui::PaintCallback {
-            rect,
-            callback: Arc::new(callback),
-        }));
+            #[cfg(feature = "wgpu")]
+            Backend::Wgpu(state) => {
+                let mut st = state.lock().ok()?;
+                st.store.drop_unwanted(frame);
+                for (key, blk) in wanted {
+                    st.store.want(key, blk, frame);
+                }
+                for key in kept {
+                    st.store.keep(key, frame);
+                }
+                drop(st);
+                webgpu::callback(state.clone(), rect, draw, frame)
+            }
+        };
+        painter.add(shape);
         painter.extend(jumps);
         last
     }
@@ -468,7 +518,8 @@ impl StitchGpu {
 fn block_key(blk: &zigzag::design::Block) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    blk.color.hash(&mut h);
+    // (Not its colour: that's given with each draw, so a thread changed
+    // or another chart chosen draws the same buffers.)
     blk.runs.len().hash(&mut h);
     for r in &blk.runs {
         r.pts.len().hash(&mut h);
@@ -502,134 +553,97 @@ fn bytes(v: &[f32]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) }
 }
 
-impl GlState {
-    unsafe fn upload(&self, data: &[f32]) -> Result<glow::Buffer, String> {
-        unsafe {
-            let buf = self.gl.create_buffer()?;
-            self.gl.bind_buffer(glow::ARRAY_BUFFER, Some(buf));
-            self.gl
-                .buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(data), glow::STATIC_DRAW);
-            Ok(buf)
+/// Measurements for comparing the renderers (`ZIGZAG_BENCH`, see
+/// `crate::render_bench`): what was uploaded, and when stitches were
+/// first drawn. Nearly free when no one reads them.
+pub mod bench {
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+
+    static START: OnceLock<Instant> = OnceLock::new();
+    static FIRST: OnceLock<Duration> = OnceLock::new();
+    static BYTES: AtomicU64 = AtomicU64::new(0);
+    static UPLOAD_NS: AtomicU64 = AtomicU64::new(0);
+    static PAINT_NS: AtomicU64 = AtomicU64::new(0);
+    static GPU_NS: AtomicU64 = AtomicU64::new(0);
+    static GPU_N: AtomicU64 = AtomicU64::new(0);
+
+    /// Whether to time the stitches on the GPU (`ZIGZAG_GPU_TIME=1`): a
+    /// copy of each frame's draws into a texture, timed.
+    pub fn timing() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("ZIGZAG_GPU_TIME").is_some())
+    }
+
+    /// A timed copy of a frame's stitches took `took` on the GPU.
+    pub(super) fn gpu_time(took: Duration) {
+        GPU_NS.fetch_add(took.as_nanos() as u64, Ordering::Relaxed);
+        GPU_N.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The GPU times since the last call: their total and how many.
+    pub fn take_gpu() -> (Duration, u64) {
+        (
+            Duration::from_nanos(GPU_NS.swap(0, Ordering::Relaxed)),
+            GPU_N.swap(0, Ordering::Relaxed),
+        )
+    }
+
+    /// The process started (first thing in `main`).
+    pub fn start() {
+        let _ = START.set(Instant::now());
+    }
+
+    /// How many times each frame's stitches are drawn
+    /// (`ZIGZAG_GPU_REPEAT`, for the bench: makes the GPU's share of a
+    /// frame the stitches').
+    pub fn repeat() -> usize {
+        static R: OnceLock<usize> = OnceLock::new();
+        *R.get_or_init(|| {
+            std::env::var("ZIGZAG_GPU_REPEAT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1usize)
+                .max(1)
+        })
+    }
+
+    pub(super) fn uploaded(bytes: usize, took: Duration) {
+        BYTES.fetch_add(bytes as u64, Ordering::Relaxed);
+        UPLOAD_NS.fetch_add(took.as_nanos() as u64, Ordering::Relaxed);
+    }
+
+    /// A paint callback drew `n` segments, its CPU side taking `took`.
+    pub(super) fn painted(n: u32, took: Duration) {
+        PAINT_NS.fetch_add(took.as_nanos() as u64, Ordering::Relaxed);
+        if n > 0
+            && let Some(s) = START.get()
+            && FIRST.set(s.elapsed()).is_ok()
+            && std::env::var_os("ZIGZAG_BENCH").is_some()
+        {
+            eprintln!(
+                "bench: first stitches drawn {:.0} ms after start",
+                s.elapsed().as_secs_f64() * 1e3
+            );
         }
     }
 
-    /// On the GL thread, inside egui's paint: take in new blocks, free
-    /// forgotten ones, draw this frame's.
-    unsafe fn paint(&mut self, draw: &FrameDraw, frame: u64) {
-        unsafe {
-            let gl = self.gl.clone();
-            gl.bind_vertex_array(Some(self.vao));
-            for (key, segs, pts) in std::mem::take(&mut self.pending) {
-                let (Ok(sb), Ok(pb)) = (self.upload(&segs), self.upload(&pts)) else {
-                    continue;
-                };
-                self.blocks.insert(
-                    key,
-                    GlBlock {
-                        segs: sb,
-                        n_segs: (segs.len() / 4) as i32,
-                        pts: pb,
-                        n_pts: (pts.len() / 2) as i32,
-                        used: frame,
-                    },
-                );
-            }
-            let stale: Vec<u64> = self
-                .blocks
-                .iter()
-                .filter(|(_, b)| b.used + KEEP_FRAMES < frame)
-                .map(|(k, _)| *k)
-                .collect();
-            for k in stale {
-                if let Some(b) = self.blocks.remove(&k) {
-                    gl.delete_buffer(b.segs);
-                    gl.delete_buffer(b.pts);
-                }
-            }
+    /// Bytes uploaded, time spent uploading, and time in the paint
+    /// callbacks (CPU side, uploads included), since the last call.
+    pub fn take() -> (u64, Duration, Duration) {
+        (
+            BYTES.swap(0, Ordering::Relaxed),
+            Duration::from_nanos(UPLOAD_NS.swap(0, Ordering::Relaxed)),
+            Duration::from_nanos(PAINT_NS.swap(0, Ordering::Relaxed)),
+        )
+    }
 
-            // Antialiasing: one device pixel, as a fraction of the half width.
-            let px = 1.0 / draw.ppp.max(0.5);
-            let aa = (px / draw.half).clamp(0.05, 1.0);
-            let p = &self.segs;
-            gl.use_program(Some(p.id));
-            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.corners));
-            gl.enable_vertex_attrib_array(p.attr_corner);
-            gl.vertex_attrib_divisor(p.attr_corner, 0);
-            gl.vertex_attrib_pointer_f32(p.attr_corner, 2, glow::FLOAT, false, 8, 0);
-            gl.uniform_2_f32(p.u_size.as_ref(), draw.size[0], draw.size[1]);
-            gl.uniform_1_f32(p.u_half.as_ref(), draw.half);
-            gl.uniform_1_f32(p.u_aa.as_ref(), aa);
-            gl.uniform_1_f32(p.u_px.as_ref(), px);
-            gl.uniform_1_f32(p.u_shade.as_ref(), if draw.shade { 1.0 } else { 0.0 });
-            gl.enable_vertex_attrib_array(p.attr);
-            gl.enable_vertex_attrib_array(p.attr_b);
-            gl.vertex_attrib_divisor(p.attr, 1);
-            gl.vertex_attrib_divisor(p.attr_b, 1);
-            for c in &draw.cmds {
-                let Some(b) = self.blocks.get(&c.key) else {
-                    continue;
-                };
-                if c.segs <= 0 {
-                    continue;
-                }
-                gl.bind_buffer(glow::ARRAY_BUFFER, Some(b.segs));
-                gl.vertex_attrib_pointer_f32(p.attr, 2, glow::FLOAT, false, 16, 0);
-                gl.vertex_attrib_pointer_f32(p.attr_b, 2, glow::FLOAT, false, 16, 8);
-                gl.uniform_matrix_2_f32_slice(p.u_lin.as_ref(), false, &c.lin);
-                gl.uniform_2_f32(p.u_origin.as_ref(), c.origin[0], c.origin[1]);
-                gl.uniform_4_f32(
-                    p.u_color.as_ref(),
-                    c.color[0],
-                    c.color[1],
-                    c.color[2],
-                    c.color[3],
-                );
-                gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 4, c.segs.min(b.n_segs));
-            }
-            gl.vertex_attrib_divisor(p.attr, 0);
-            gl.vertex_attrib_divisor(p.attr_b, 0);
-            gl.disable_vertex_attrib_array(p.attr);
-            gl.disable_vertex_attrib_array(p.attr_b);
-            gl.disable_vertex_attrib_array(p.attr_corner);
+    pub fn since_start() -> Duration {
+        START.get().map(|s| s.elapsed()).unwrap_or_default()
+    }
 
-            if let Some(r) = draw.point_r {
-                let p = &self.pts;
-                gl.use_program(Some(p.id));
-                gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.corners));
-                gl.enable_vertex_attrib_array(p.attr_corner);
-                gl.vertex_attrib_divisor(p.attr_corner, 0);
-                gl.vertex_attrib_pointer_f32(p.attr_corner, 2, glow::FLOAT, false, 8, 0);
-                gl.uniform_2_f32(p.u_size.as_ref(), draw.size[0], draw.size[1]);
-                gl.uniform_1_f32(p.u_half.as_ref(), r);
-                gl.uniform_1_f32(p.u_aa.as_ref(), (px / r).clamp(0.05, 1.0));
-                gl.enable_vertex_attrib_array(p.attr);
-                gl.vertex_attrib_divisor(p.attr, 1);
-                for c in &draw.cmds {
-                    let Some(b) = self.blocks.get(&c.key) else {
-                        continue;
-                    };
-                    if c.pts <= 0 {
-                        continue;
-                    }
-                    gl.bind_buffer(glow::ARRAY_BUFFER, Some(b.pts));
-                    gl.vertex_attrib_pointer_f32(p.attr, 2, glow::FLOAT, false, 8, 0);
-                    gl.uniform_matrix_2_f32_slice(p.u_lin.as_ref(), false, &c.lin);
-                    gl.uniform_2_f32(p.u_origin.as_ref(), c.origin[0], c.origin[1]);
-                    gl.uniform_4_f32(
-                        p.u_color.as_ref(),
-                        c.color[0],
-                        c.color[1],
-                        c.color[2],
-                        c.color[3],
-                    );
-                    gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 4, c.pts.min(b.n_pts));
-                }
-                gl.vertex_attrib_divisor(p.attr, 0);
-                gl.disable_vertex_attrib_array(p.attr);
-                gl.disable_vertex_attrib_array(p.attr_corner);
-            }
-            gl.bind_buffer(glow::ARRAY_BUFFER, None);
-            gl.bind_vertex_array(None);
-        }
+    pub fn first_stitches() -> Option<Duration> {
+        FIRST.get().copied()
     }
 }

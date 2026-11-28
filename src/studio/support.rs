@@ -8,8 +8,10 @@ use crate::share::Api;
 use eframe::egui;
 use serde_json::json;
 use std::sync::mpsc;
+use zigzag::i18n::{tr, trc};
 
-/// What a message can be about: the server's name for it, and the menu's.
+/// What a message can be about: the server's name for it, and the menu's
+/// (translated where it's shown).
 pub const TOPICS: [(&str, &str); 4] = [
     ("bug", "Bug"),
     ("feature", "Feature request"),
@@ -129,7 +131,10 @@ pub fn details(studio: &Studio, ctx: Option<&egui::Context>) -> Vec<(&'static st
     }
     d.push((
         "Stitches drawn by",
-        if studio.gpu.is_some() { "GPU" } else { "CPU" }.to_string(),
+        match &studio.gpu {
+            Some(g) => format!("GPU ({})", g.borrow().backend_name()),
+            None => "CPU".to_string(),
+        },
     ));
     if let Some(m) = &studio.doc.settings.machine {
         d.push(("Machine", m.clone()));
@@ -229,7 +234,7 @@ impl Studio {
                 Ok(()) => {
                     self.support.sent = true;
                     self.support.message.clear();
-                    self.status = "Your message is on its way to ZigZag's support.".into();
+                    self.status = tr("Your message is on its way to ZigZag's support.").into();
                 }
                 Err(e) => self.support.error = Some(e),
             }
@@ -249,51 +254,52 @@ impl Studio {
             |ui| {
                 let p = crate::theme::pal_ui(ui);
                 if s.sent {
-                    dialog::heading(ui, "Thanks for writing");
+                    dialog::heading(ui, tr("Thanks for writing"));
                     dialog::body(
                         ui,
                         if s.email.trim().is_empty() {
-                            "Your message is on its way."
+                            tr("Your message is on its way.")
                         } else {
-                            "Your message is on its way. We'll reply by email."
+                            tr("Your message is on its way. We'll reply by email.")
                         },
                     );
                     dialog::buttons(ui, |ui| {
-                        close = dialog::primary(ui, "OK", true).clicked()
+                        close = dialog::primary(ui, tr("OK"), true).clicked()
                             || ui.input(|i| {
                                 i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)
                             });
                     });
                     return;
                 }
-                dialog::heading(ui, "Contact Support");
+                dialog::heading(ui, tr("Contact Support"));
                 dialog::body(
                     ui,
-                    "A message to the people who make ZigZag. Which version you have, and on what, goes with it.",
+                    tr("A message to the people who make ZigZag. Which version you have, and on what, goes with it."),
                 );
                 ui.add_space(crate::theme::space::M);
                 let w = ui.available_width().max(dialog::MIN_W);
                 let label = |ui: &mut egui::Ui, t: &str| {
                     ui.label(egui::RichText::new(t).size(12.0).color(p.secondary))
                 };
-                let about = label(ui, "About");
+                // (What the message is about: not "About ZigZag".)
+                let about = label(ui, trc("message", "About"));
                 egui::ComboBox::from_id_salt("support-topic")
-                    .selected_text(TOPICS[s.topic].1)
+                    .selected_text(tr(TOPICS[s.topic].1))
                     .width(w)
                     .show_ui(ui, |ui| {
                         for (k, (_, name)) in TOPICS.iter().enumerate() {
-                            ui.selectable_value(&mut s.topic, k, *name);
+                            ui.selectable_value(&mut s.topic, k, tr(name));
                         }
                     })
                     .response
                     .labelled_by(about.id);
                 ui.add_space(crate::theme::space::S);
-                let msg = label(ui, "Message");
+                let msg = label(ui, tr("Message"));
                 let r = ui
                     .add_enabled(
                         !busy,
                         egui::TextEdit::multiline(&mut s.message)
-                            .hint_text("What happened, or what's on your mind")
+                            .hint_text(tr("What happened, or what's on your mind"))
                             .char_limit(MAX_MESSAGE)
                             .desired_rows(7)
                             .desired_width(w),
@@ -303,23 +309,25 @@ impl Studio {
                     r.request_focus();
                 }
                 ui.add_space(crate::theme::space::S);
-                let mail = label(ui, "Your email, to reply to");
+                let mail = label(ui, tr("Your email, to reply to"));
                 ui.add_enabled(
                     !busy,
                     egui::TextEdit::singleline(&mut s.email)
-                        .hint_text("Optional")
+                        .hint_text(tr("Optional"))
                         .desired_width(w),
                 )
                 .labelled_by(mail.id);
                 // What goes with it, to see before it does.
                 ui.add_space(crate::theme::space::S);
                 egui::CollapsingHeader::new(
-                    egui::RichText::new("Sent with it: about this computer").size(12.0).color(p.secondary),
+                    egui::RichText::new(tr("Sent with it: about this computer")).size(12.0).color(p.secondary),
                 )
                 .id_salt("support-details")
                 .show(ui, |ui| {
+                    // (The names are sent in English; here they're in the
+                    // reader's language.)
                     for (k, v) in &s.details {
-                        ui.label(egui::RichText::new(format!("{k}: {v}")).size(12.0).color(p.secondary));
+                        ui.label(egui::RichText::new(format!("{}: {v}", tr(k))).size(12.0).color(p.secondary));
                     }
                 });
                 if let Some(e) = &s.error {
@@ -328,10 +336,10 @@ impl Studio {
                 }
                 let ready = !busy && !s.message.trim().is_empty();
                 dialog::buttons(ui, |ui| {
-                    send = dialog::primary(ui, if busy { "Sending…" } else { "Send" }, ready)
+                    send = dialog::primary(ui, if busy { tr("Sending…") } else { tr("Send") }, ready)
                         .clicked()
                         && ready;
-                    close = dialog::secondary(ui, "Cancel").clicked()
+                    close = dialog::secondary(ui, tr("Cancel")).clicked()
                         || ui.input(|i| i.key_pressed(egui::Key::Escape));
                 });
             },

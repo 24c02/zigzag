@@ -281,20 +281,16 @@ impl Studio {
             [(i, Part::Points(points))] => {
                 self.path_edit.points_of = Some(self.doc.shapes[*i].uid);
                 self.path_edit.selected = points.clone();
-                self.status = format!(
-                    "{} point{} of {} selected.",
-                    points.len(),
-                    if points.len() == 1 { "" } else { "s" },
-                    self.doc.shapes[*i].label
+                self.status = zigzag::trn!(
+                    "{n} point of {object} selected.",
+                    "{n} points of {object} selected.",
+                    n = points.len(),
+                    object = self.doc.shapes[*i].label
                 );
             }
-            [] => self.status = "Nothing selected.".into(),
+            [] => self.status = zigzag::i18n::tr("Nothing selected.").into(),
             all => {
-                self.status = format!(
-                    "{} object{} selected.",
-                    all.len(),
-                    if all.len() == 1 { "" } else { "s" }
-                )
+                self.status = zigzag::trn!("{n} object selected.", "{n} objects selected.", n = all.len())
             }
         }
     }

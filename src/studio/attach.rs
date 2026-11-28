@@ -8,6 +8,7 @@ use crate::app::Studio;
 use eframe::egui::{self, Vec2};
 use std::path::{Path, PathBuf};
 use zigzag::trace::Image;
+use zigzag::{i18n::tr, tr};
 
 /// The longest side an image is given to the agent at.
 const MOST: f32 = 2048.0;
@@ -68,7 +69,7 @@ pub fn show(ui: &mut egui::Ui, path: &Path, side: f32) -> egui::Response {
                     .corner_radius(6),
             )
         }
-        None => ui.label("(image)"),
+        None => ui.label(tr("(image)")),
     }
 }
 
@@ -96,16 +97,23 @@ impl Studio {
                 From::File(p) => {
                     let what = p.display().to_string();
                     let bytes = std::fs::read(&p).map_err(|e| format!("{what}: {e}"))?;
-                    (as_png(&bytes), what)
+                    (as_png(&bytes), Some(what))
                 }
-                From::Pasted(img) => (png_of(&img).and_then(|b| as_png(&b)), "that".to_string()),
+                From::Pasted(img) => (png_of(&img).and_then(|b| as_png(&b)), None),
             };
-            let png = png.ok_or(format!(
-                "Couldn't attach {what}: it isn't an image that can be read."
-            ))?;
+            let png = png.ok_or_else(|| match &what {
+                Some(file) => tr!(
+                    "Couldn't attach {file}: it isn't an image that can be read.",
+                    file = file
+                ),
+                None => tr("Couldn't attach that: it isn't an image that can be read.").to_string(),
+            })?;
             let _ = std::fs::create_dir_all(&dir);
             let path = dir.join(format!("{}.png", crate::history::new_id()));
-            std::fs::write(&path, png).map_err(|e| format!("Couldn't attach {what}: {e}"))?;
+            std::fs::write(&path, png).map_err(|e| match &what {
+                Some(file) => tr!("Couldn't attach {file}: {error}", file = file, error = e),
+                None => tr!("Couldn't attach that: {error}", error = e),
+            })?;
             Ok(path)
         };
         let (tx, rx) = std::sync::mpsc::channel();

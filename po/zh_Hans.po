@@ -1,0 +1,8188 @@
+# ZigZag in 简体中文 (Simplified Chinese).
+# First drafted by Claude, to be checked by someone whose language it is:
+# a translation that's been checked can lose this line.
+msgid ""
+msgstr ""
+"Language: zh_Hans\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+#: src/studio/commands.rs
+msgid "File"
+msgstr "文件"
+
+#: src/studio/commands.rs
+msgid "New"
+msgstr "新建"
+
+#: src/studio/commands.rs
+msgid "Open…"
+msgstr "打开…"
+
+#: src/studio/commands.rs
+msgid "Open Recent"
+msgstr "最近使用"
+
+#: src/studio/commands.rs
+msgid "Clear Menu"
+msgstr "清除菜单"
+
+#: src/studio/app.rs src/studio/commands.rs src/studio/dock.rs
+msgid "Place…"
+msgstr "置入…"
+
+#: src/studio/commands.rs src/studio/library.rs src/studio/share.rs src/studio/threads.rs src/studio/update.rs
+msgid "Close"
+msgstr "关闭"
+
+#: src/studio/account.rs src/studio/commands.rs src/studio/tabs.rs
+msgid "Save"
+msgstr "存储"
+
+#: src/studio/commands.rs
+msgid "Save As…"
+msgstr "存储为…"
+
+#: src/studio/commands.rs
+msgid "Open from Cloud…"
+msgstr "从云端打开…"
+
+#: src/studio/commands.rs
+msgid "Save to Cloud"
+msgstr "存储到云端"
+
+#: src/studio/commands.rs
+msgid "Share…"
+msgstr "共享…"
+
+#: src/studio/commands.rs src/studio/share.rs
+msgid "Export"
+msgstr "导出"
+
+#: src/studio/commands.rs
+msgid "PES (Brother, Baby Lock: PE800, PE900, Skitch USB)"
+msgstr "PES（Brother、Baby Lock：PE800、PE900、Skitch USB）"
+
+#: src/studio/commands.rs
+msgid "DST (Tajima: most commercial machines)"
+msgstr "DST（Tajima：多数商用机）"
+
+#: src/studio/commands.rs
+msgid "EXP (Melco, Bernina)"
+msgstr "EXP（Melco、Bernina）"
+
+#: src/studio/commands.rs
+msgid "JEF (Janome, Elna)"
+msgstr "JEF（Janome、Elna）"
+
+#: src/studio/commands.rs
+msgid "VP3 (Husqvarna Viking, Pfaff)"
+msgstr "VP3（Husqvarna Viking、Pfaff）"
+
+#: src/studio/commands.rs
+msgid "PEC (Brother, stitches only)"
+msgstr "PEC（Brother，仅针迹）"
+
+#: src/studio/commands.rs
+msgid "PEN (Brother Skitch over Bluetooth)"
+msgstr "PEN（Brother Skitch，经蓝牙）"
+
+#: src/studio/commands.rs
+msgid "Production Worksheet (HTML)…"
+msgstr "生产工单（HTML）…"
+
+#: src/studio/commands.rs
+msgid "Print Worksheet…"
+msgstr "打印工单…"
+
+#: src/studio/commands.rs
+msgid "Send to Machine…"
+msgstr "发送到机器…"
+
+#: src/studio/commands.rs
+msgid "Edit"
+msgstr "编辑"
+
+#: src/studio/commands.rs
+msgid "Undo"
+msgstr "撤销"
+
+#: src/studio/commands.rs
+msgid "Redo"
+msgstr "重做"
+
+#: src/studio/commands.rs src/studio/dock.rs src/studio/mcp_chip.rs src/studio/share.rs
+msgid "Copy"
+msgstr "拷贝"
+
+#: src/studio/app.rs src/studio/commands.rs src/studio/dock.rs
+msgid "Paste"
+msgstr "粘贴"
+
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs src/studio/taskbar.rs
+msgid "Duplicate"
+msgstr "复制"
+
+#: src/studio/commands.rs src/studio/dock.rs src/studio/library.rs src/studio/share.rs
+msgid "Delete"
+msgstr "删除"
+
+#: src/studio/commands.rs
+msgid "Copy Stitch Settings"
+msgstr "拷贝针迹设置"
+
+#: src/studio/commands.rs
+msgid "Paste Stitch Settings"
+msgstr "粘贴针迹设置"
+
+#: src/studio/app.rs src/studio/commands.rs
+msgid "Select All"
+msgstr "全选"
+
+#: src/studio/commands.rs
+msgid "Deselect All"
+msgstr "取消全选"
+
+#: src/studio/commands.rs
+msgid "Select Same Stitch Type"
+msgstr "选择相同针迹类型"
+
+#: src/studio/commands.rs
+msgid "Object"
+msgstr "对象"
+
+#: src/studio/commands.rs src/studio/dock.rs
+msgid "Stitch Type"
+msgstr "针迹类型"
+
+#: src/studio/commands.rs src/studio/lettering.rs src/studio/widgets.rs
+msgid "Fill"
+msgstr "填充"
+
+#: src/studio/brush.rs src/studio/commands.rs src/studio/dock.rs src/studio/lettering.rs src/studio/widgets.rs
+msgid "Satin"
+msgstr "缎纹"
+
+#: src/studio/brush.rs src/studio/commands.rs src/studio/lettering.rs src/studio/widgets.rs
+msgid "Run"
+msgstr "平针"
+
+#: src/studio/commands.rs
+msgid "Contour Fill"
+msgstr "轮廓填充"
+
+#: src/studio/commands.rs src/studio/widgets.rs
+msgid "Blanket"
+msgstr "毛毯边"
+
+#: src/studio/commands.rs src/studio/widgets.rs
+msgid "Appliqué"
+msgstr "贴布绣"
+
+#: src/studio/commands.rs
+msgid "Meander Fill"
+msgstr "曲径填充"
+
+#: src/studio/commands.rs
+msgid "Ripple Fill"
+msgstr "波纹填充"
+
+#: src/studio/commands.rs
+msgid "Cross-Stitch"
+msgstr "十字绣"
+
+#: src/studio/commands.rs src/studio/widgets.rs
+msgid "Tartan"
+msgstr "格纹"
+
+#: src/studio/commands.rs
+msgid "Motif Fill"
+msgstr "花纹填充"
+
+#: src/studio/commands.rs src/studio/view_tools.rs
+msgid "Manual Stitches"
+msgstr "手动针迹"
+
+#: src/studio/commands.rs
+msgid "Don't Stitch"
+msgstr "不绣"
+
+#: src/studio/commands.rs
+msgid "Transform Again"
+msgstr "再次变换"
+
+#: src/studio/commands.rs
+msgid "Rotate Tool"
+msgstr "旋转工具"
+
+#: src/studio/commands.rs
+msgid "Rotate…"
+msgstr "旋转…"
+
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs
+msgid "Flip Horizontal"
+msgstr "水平翻转"
+
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs
+msgid "Flip Vertical"
+msgstr "垂直翻转"
+
+#: src/studio/commands.rs src/studio/layout.rs
+msgid "Rotate Left 90°"
+msgstr "向左旋转 90°"
+
+#: src/studio/commands.rs src/studio/layout.rs
+msgid "Rotate Right 90°"
+msgstr "向右旋转 90°"
+
+#: src/studio/commands.rs src/studio/layout.rs
+msgid "Center in Hoop"
+msgstr "在绣框中居中"
+
+#: src/studio/commands.rs src/studio/layout.rs
+msgid "Fit to Hoop"
+msgstr "适合绣框"
+
+#: src/studio/commands.rs
+msgid "Lock"
+msgstr "锁定"
+
+#: src/studio/commands.rs
+msgid "Unlock All"
+msgstr "全部解锁"
+
+#: src/studio/commands.rs
+msgid "Hide"
+msgstr "隐藏"
+
+#: src/studio/commands.rs src/studio/native_menu.rs
+msgid "Show All"
+msgstr "全部显示"
+
+#: src/studio/commands.rs
+msgid "Break into Columns"
+msgstr "拆分为列"
+
+#: src/studio/commands.rs
+msgid "Use as Motif"
+msgstr "用作花纹"
+
+#: src/studio/commands.rs
+msgid "Path"
+msgstr "路径"
+
+#: src/studio/commands.rs
+msgid "Offset Path…"
+msgstr "偏移路径…"
+
+#: src/studio/commands.rs src/studio/dock.rs
+msgid "Add Outline"
+msgstr "添加轮廓"
+
+#: src/studio/commands.rs src/studio/dock.rs
+msgid "Remove Outline"
+msgstr "移除轮廓"
+
+#: src/studio/commands.rs
+msgid "Outline Stroke"
+msgstr "轮廓化描边"
+
+#: src/studio/commands.rs src/studio/dock.rs
+msgid "Release Compound Path"
+msgstr "释放复合路径"
+
+#: src/studio/commands.rs src/studio/threads.rs
+msgid "Simplify…"
+msgstr "简化…"
+
+#: src/studio/commands.rs src/studio/taskbar.rs
+msgid "Round Corners…"
+msgstr "圆角…"
+
+#: src/studio/commands.rs
+msgid "Reverse Direction"
+msgstr "反转方向"
+
+#: src/studio/commands.rs
+msgid "Clean Up…"
+msgstr "清理…"
+
+#: src/studio/commands.rs
+msgid "Pathfinder"
+msgstr "路径查找器"
+
+#: src/document/pathfinder.rs src/studio/commands.rs src/studio/simplify.rs src/studio/taskbar.rs
+msgid "Unite"
+msgstr "联集"
+
+#: src/document/pathfinder.rs src/studio/commands.rs
+msgid "Minus Front"
+msgstr "减去顶层"
+
+#: src/document/pathfinder.rs src/studio/commands.rs
+msgid "Intersect"
+msgstr "交集"
+
+#: src/document/pathfinder.rs src/studio/commands.rs
+msgid "Exclude"
+msgstr "差集"
+
+#: src/document/pathfinder.rs src/studio/commands.rs
+msgid "Divide"
+msgstr "分割"
+
+#: src/document/pathfinder.rs src/studio/commands.rs
+msgid "Trim"
+msgstr "修边"
+
+#: src/document/pathfinder.rs src/studio/commands.rs
+msgid "Merge"
+msgstr "合并"
+
+#: src/document/pathfinder.rs src/studio/commands.rs
+msgid "Crop"
+msgstr "裁剪"
+
+#: src/document/pathfinder.rs src/studio/commands.rs
+msgid "Outline"
+msgstr "轮廓"
+
+#: src/document/pathfinder.rs src/studio/commands.rs
+msgid "Minus Back"
+msgstr "减去后方对象"
+
+#: src/studio/commands.rs
+msgid "Repeat Pathfinder"
+msgstr "重复路径查找器"
+
+#: src/studio/commands.rs src/studio/dock.rs
+msgid "Group"
+msgstr "编组"
+
+#: src/studio/commands.rs src/studio/dock.rs
+msgid "Ungroup"
+msgstr "取消编组"
+
+#: src/studio/commands.rs src/studio/threads.rs
+msgid "Sewing Order"
+msgstr "刺绣顺序"
+
+#: src/studio/commands.rs
+msgid "Sew Last (on Top)"
+msgstr "最后绣（在顶层）"
+
+#: src/studio/commands.rs
+msgid "Sew Later"
+msgstr "延后绣"
+
+#: src/studio/commands.rs
+msgid "Sew Earlier"
+msgstr "提前绣"
+
+#: src/studio/commands.rs src/studio/dock.rs
+msgid "Sew First"
+msgstr "最先绣"
+
+#: src/studio/commands.rs src/studio/threads.rs
+msgid "Group Colors"
+msgstr "按颜色归组"
+
+#: src/studio/commands.rs
+msgid "Thread Route"
+msgstr "走线路线"
+
+#: src/studio/commands.rs
+msgid "Route Thread Along Path"
+msgstr "沿路径走线"
+
+#: src/studio/commands.rs
+msgid "Edit Thread Route as Path"
+msgstr "将走线路线编辑为路径"
+
+#: src/studio/commands.rs
+msgid "Clear Thread Route"
+msgstr "清除走线路线"
+
+#: src/studio/commands.rs
+msgid "Simplify Design…"
+msgstr "简化图案…"
+
+#: src/studio/commands.rs
+msgid "Test Swatches…"
+msgstr "测试样片…"
+
+#: src/studio/commands.rs
+msgid "Type"
+msgstr "文字"
+
+#: src/studio/app.rs src/studio/commands.rs src/studio/dock.rs
+msgid "Add Text…"
+msgstr "添加文字…"
+
+#: src/studio/commands.rs
+msgid "Type on a Path"
+msgstr "路径文字"
+
+#: src/studio/commands.rs
+msgid "Change Case"
+msgstr "更改大小写"
+
+#: src/studio/commands.rs
+msgid "UPPERCASE"
+msgstr "大写"
+
+#: src/studio/commands.rs
+msgid "lowercase"
+msgstr "小写"
+
+#: src/studio/commands.rs
+msgid "Title Case"
+msgstr "首字母大写"
+
+#: src/studio/commands.rs
+msgid "As Typed"
+msgstr "按输入"
+
+#: src/studio/commands.rs src/studio/lettering.rs
+msgid "Align"
+msgstr "对齐"
+
+#: src/studio/commands.rs
+msgid "Left"
+msgstr "左"
+
+#: src/studio/commands.rs
+msgid "Center"
+msgstr "居中"
+
+#: src/studio/commands.rs
+msgid "Right"
+msgstr "右"
+
+#: src/studio/commands.rs
+msgid "Create Outlines"
+msgstr "创建轮廓"
+
+#: src/studio/commands.rs
+msgid "Convert to Text"
+msgstr "转换为文字"
+
+#: src/studio/commands.rs
+msgid "View"
+msgstr "显示"
+
+#: src/studio/commands.rs
+msgid "Zoom In"
+msgstr "放大"
+
+#: src/studio/commands.rs
+msgid "Zoom Out"
+msgstr "缩小"
+
+#: src/studio/app.rs src/studio/chrome.rs src/studio/commands.rs
+msgid "Zoom to Fit"
+msgstr "缩放以适合"
+
+#: src/studio/chrome.rs src/studio/commands.rs
+msgid "Stitch Lines"
+msgstr "针迹线"
+
+#: src/stitch/motif.rs src/studio/chrome.rs src/studio/commands.rs
+msgid "Grid"
+msgstr "网格"
+
+#: src/studio/commands.rs
+msgid "Smart Guides"
+msgstr "智能参考线"
+
+#: src/studio/commands.rs src/studio/settings.rs
+msgid "Units"
+msgstr "单位"
+
+#: src/studio/commands.rs
+msgid "Millimeters"
+msgstr "毫米"
+
+#: src/studio/commands.rs
+msgid "Centimeters"
+msgstr "厘米"
+
+#: src/studio/commands.rs
+msgid "Inches"
+msgstr "英寸"
+
+#: src/studio/commands.rs
+msgid "Points"
+msgstr "点"
+
+#: src/studio/commands.rs
+msgid "Pixels"
+msgstr "像素"
+
+#: src/studio/commands.rs
+msgid "Contextual Task Bar"
+msgstr "上下文任务栏"
+
+#: src/studio/commands.rs
+msgid "Needle Points"
+msgstr "针点"
+
+#: src/studio/commands.rs
+msgid "Jump Stitches"
+msgstr "跳针"
+
+#: src/studio/commands.rs
+msgid "Density Map"
+msgstr "密度图"
+
+#: src/studio/commands.rs
+msgid "Play Stitch-Out"
+msgstr "播放刺绣过程"
+
+#: src/studio/commands.rs
+msgid "Window"
+msgstr "窗口"
+
+#: src/studio/commands.rs
+msgid "Left Dock"
+msgstr "左侧停靠栏"
+
+#: src/studio/commands.rs src/studio/settings.rs
+msgid "Panels"
+msgstr "面板"
+
+#: src/studio/commands.rs
+msgid "Collapse Panels to Icons"
+msgstr "将面板折叠为图标"
+
+#: src/studio/commands.rs
+msgid "Reset Panels"
+msgstr "重置面板"
+
+#: src/studio/commands.rs
+msgid "Ask Agent…"
+msgstr "询问智能体…"
+
+#: src/studio/commands.rs
+msgid "Next Document"
+msgstr "下一个文稿"
+
+#: src/studio/commands.rs
+msgid "Previous Document"
+msgstr "上一个文稿"
+
+#: src/studio/commands.rs src/studio/dock.rs
+msgid "Layers"
+msgstr "图层"
+
+#: src/studio/chrome.rs src/studio/commands.rs
+msgid "Issues"
+msgstr "问题"
+
+#: src/studio/commands.rs src/studio/dock.rs src/studio/lettering.rs
+msgid "Stitch"
+msgstr "针迹"
+
+#: src/studio/commands.rs src/studio/dock.rs
+msgid "Transform"
+msgstr "变换"
+
+#: src/studio/commands.rs src/studio/dock.rs
+msgid "Lettering"
+msgstr "文字"
+
+#: src/studio/commands.rs src/studio/dock.rs src/studio/sew.rs src/studio/simplify.rs
+msgid "Threads"
+msgstr "绣线"
+
+#: src/studio/app.rs src/studio/commands.rs src/studio/dock.rs
+msgid "Document"
+msgstr "文稿"
+
+#: src/studio/chrome.rs src/studio/commands.rs src/studio/dock.rs src/studio/settings.rs
+msgid "Agent"
+msgstr "智能体"
+
+#: src/studio/agent.rs src/studio/commands.rs
+msgid "Help"
+msgstr "帮助"
+
+#: src/studio/commands.rs
+msgid "Getting Started"
+msgstr "入门"
+
+#: src/studio/commands.rs
+msgid "Tools Glossary"
+msgstr "工具词汇表"
+
+#: src/studio/commands.rs
+msgid "ZigZag on GitHub"
+msgstr "GitHub 上的 ZigZag"
+
+#: src/studio/commands.rs
+msgid "Report an Issue…"
+msgstr "报告问题…"
+
+#: src/studio/commands.rs
+msgid "Contact Support…"
+msgstr "联系支持…"
+
+#: src/studio/commands.rs
+msgid "Show Crash Logs"
+msgstr "显示崩溃日志"
+
+#: src/studio/commands.rs
+msgid "About ZigZag"
+msgstr "关于 ZigZag"
+
+#: src/studio/commands.rs
+msgid "Check for Updates…"
+msgstr "检查更新…"
+
+#: src/studio/commands.rs
+msgid "Settings…"
+msgstr "设置…"
+
+#: src/studio/commands.rs
+msgid "Quit ZigZag"
+msgstr "退出 ZigZag"
+
+#: src/machine/profile.rs
+msgid "Bluetooth (Brother Skitch)"
+msgstr "蓝牙（Brother Skitch）"
+
+#: src/machine/profile.rs
+msgid "Wi-Fi and USB cable (Brother, Baby Lock Wireless LAN)"
+msgstr "Wi-Fi 和 USB 线（Brother、Baby Lock 无线局域网）"
+
+#: src/machine/profile.rs
+msgid "USB cable (Brother, Baby Lock)"
+msgstr "USB 线（Brother、Baby Lock）"
+
+#: src/machine/protocol.rs
+msgid "Needs homing"
+msgstr "需要归位"
+
+#: src/machine/protocol.rs
+msgid "The needle is down"
+msgstr "针在下方"
+
+#: src/machine/protocol.rs
+msgid "The needle needs to be up before the machine can go on."
+msgstr "机器继续之前，针需要先抬起。"
+
+#: src/machine/protocol.rs
+msgid "Press the needle position button to raise the needle."
+msgstr "按下针位按钮抬起针。"
+
+#: src/machine/protocol.rs
+msgid "Winding the bobbin"
+msgstr "正在绕底线"
+
+#: src/machine/protocol.rs
+msgid "Safety error"
+msgstr "安全错误"
+
+#: src/machine/protocol.rs
+msgid "The machine sensed something wrong where it sews."
+msgstr "机器在缝制区域检测到异常。"
+
+#: src/machine/protocol.rs
+msgid "Remove the thread from the top of the fabric, then remove the needle."
+msgstr "清除面料上方的线，然后取下针。"
+
+#: src/machine/protocol.rs
+msgid "Remove the thread from under the fabric and clean any thread out of the bobbin case."
+msgstr "清除面料下方的线，并清理梭壳中的线头。"
+
+#: src/machine/protocol.rs
+msgid "Check the bobbin case for scratches or dirt."
+msgstr "检查梭壳是否有划痕或污垢。"
+
+#: src/machine/protocol.rs
+msgid "Put the embroidery needle back in."
+msgstr "重新装上刺绣针。"
+
+#: src/machine/protocol.rs
+msgid "Check that the bobbin is in the right way round."
+msgstr "检查梭芯是否装反。"
+
+#: src/machine/protocol.rs
+msgid "Busy"
+msgstr "忙碌"
+
+#: src/machine/protocol.rs
+msgid "Bobbin winder safety stop"
+msgstr "绕线器安全停止"
+
+#: src/machine/protocol.rs
+msgid "The bobbin winder's safety device stopped it."
+msgstr "绕线器的安全装置使其停止。"
+
+#: src/machine/protocol.rs
+msgid "Check whether the thread is tangled."
+msgstr "检查线是否缠绕。"
+
+#: src/machine/protocol.rs
+msgid "Bobbin winder"
+msgstr "绕线器"
+
+#: src/machine/protocol.rs
+msgid "There's a problem with the bobbin thread."
+msgstr "底线有问题。"
+
+#: src/machine/protocol.rs
+msgid "Slide the bobbin winder shaft toward the front."
+msgstr "将绕线器轴推向前方。"
+
+#: src/machine/protocol.rs
+msgid "Machine error"
+msgstr "机器错误"
+
+#: src/machine/protocol.rs
+msgid "The machine reported a problem ZigZag doesn't know."
+msgstr "机器报告了 ZigZag 无法识别的问题。"
+
+#: src/machine/protocol.rs
+msgid "Check the machine's lights and the error code."
+msgstr "查看机器的指示灯和错误代码。"
+
+#: src/machine/protocol.rs
+msgid "Turn the machine off and on again if it won't clear."
+msgstr "如果无法清除，请关闭机器再重新打开。"
+
+#: src/machine/protocol.rs
+msgid "Ready"
+msgstr "就绪"
+
+#: src/machine/protocol.rs
+msgid "Restart the machine"
+msgstr "重新启动机器"
+
+#: src/machine/protocol.rs
+msgid "Something went wrong inside the machine."
+msgstr "机器内部出了问题。"
+
+#: src/machine/protocol.rs
+msgid "Turn the machine off, then on again."
+msgstr "关闭机器，然后再打开。"
+
+#: src/machine/protocol.rs
+msgid "If it keeps happening, note the error code and contact Brother support."
+msgstr "如果反复出现，请记下错误代码并联系 Brother 支持。"
+
+#: src/machine/protocol.rs
+msgid "Ready to sew"
+msgstr "准备刺绣"
+
+#: src/machine/protocol.rs
+msgid "Receiving the design"
+msgstr "正在接收图案"
+
+#: src/machine/protocol.rs
+msgid "Waiting to start the trial run"
+msgstr "等待开始试运行"
+
+#: src/machine/protocol.rs
+msgid "Needle plate cover"
+msgstr "针板盖"
+
+#: src/machine/protocol.rs
+msgid "The needle plate cover isn't on properly."
+msgstr "针板盖没有装好。"
+
+#: src/machine/protocol.rs
+msgid "Put the needle plate cover back on."
+msgstr "重新装上针板盖。"
+
+#: src/machine/protocol.rs
+msgid "Check the bobbin case (seated right, no scratches), then put the cover back on."
+msgstr "检查梭壳（安装到位、无划痕），然后装回盖子。"
+
+#: src/machine/protocol.rs src/studio/sew.rs
+msgid "Trial run"
+msgstr "试运行"
+
+#: src/machine/protocol.rs
+msgid "Threading lever"
+msgstr "穿线杆"
+
+#: src/machine/protocol.rs
+msgid "The needle threading lever isn't back in place."
+msgstr "穿针杆没有复位。"
+
+#: src/machine/protocol.rs
+msgid "Push the needle threading lever back up to where it rests."
+msgstr "将穿针杆推回原位。"
+
+#: src/machine/protocol.rs
+msgid "Trial run done"
+msgstr "试运行完成"
+
+#: src/machine/protocol.rs src/studio/dock.rs
+msgid "Sewing"
+msgstr "正在刺绣"
+
+#: src/machine/protocol.rs src/studio/sew.rs
+msgid "Finished"
+msgstr "已完成"
+
+#: src/machine/protocol.rs
+msgid "Interrupted"
+msgstr "已中断"
+
+#: src/machine/protocol.rs
+msgid "Waiting for a thread change"
+msgstr "等待换线"
+
+#: src/machine/protocol.rs src/studio/sew.rs
+msgid "Paused"
+msgstr "已暂停"
+
+#: src/machine/protocol.rs src/studio/sew.rs
+msgid "Stopped"
+msgstr "已停止"
+
+#: src/machine/protocol.rs
+msgid "Moving the hoop clear"
+msgstr "正在移开绣框"
+
+#: src/machine/protocol.rs
+msgid "Receiving"
+msgstr "正在接收"
+
+#: src/machine/protocol.rs
+msgid "Upper thread"
+msgstr "面线"
+
+#: src/machine/protocol.rs
+msgid "The top thread broke or came out."
+msgstr "面线断了或脱出。"
+
+#: src/machine/protocol.rs
+msgid "Rethread the top thread."
+msgstr "重新穿面线。"
+
+#: src/machine/protocol.rs
+msgid "If it keeps happening, change the embroidery needle and rethread."
+msgstr "如果反复出现，请更换刺绣针并重新穿线。"
+
+#: src/machine/protocol.rs
+msgid "Bobbin thread"
+msgstr "底线"
+
+#: src/machine/protocol.rs
+msgid "The bobbin is almost empty."
+msgstr "梭芯快用完了。"
+
+#: src/machine/protocol.rs
+msgid "Wind a bobbin and put it in."
+msgstr "绕好梭芯并装入。"
+
+#: src/machine/protocol.rs
+msgid "Pull the bobbin thread up before you go on."
+msgstr "继续之前先把底线拉上来。"
+
+#: src/machine/protocol.rs
+msgid "Upper thread at the start"
+msgstr "起绣时的面线"
+
+#: src/machine/protocol.rs
+msgid "The top thread wasn't caught when sewing started."
+msgstr "开始刺绣时面线没有被勾住。"
+
+#: src/machine/protocol.rs
+msgid "Press the Accept button on the machine."
+msgstr "按下机器上的“确认”按钮。"
+
+#: src/machine/protocol.rs
+msgid "Thread wiper"
+msgstr "拨线器"
+
+#: src/machine/protocol.rs
+msgid "The thread wiper reported a problem."
+msgstr "拨线器报告了问题。"
+
+#: src/machine/protocol.rs
+msgid "Wrong frame"
+msgstr "绣框不对"
+
+#: src/machine/protocol.rs
+msgid "This embroidery frame can't sew this design."
+msgstr "此绣框无法绣这个图案。"
+
+#: src/machine/protocol.rs
+msgid "Use a frame the design fits in."
+msgstr "请使用能容纳此图案的绣框。"
+
+#: src/machine/protocol.rs
+msgid "No frame"
+msgstr "无绣框"
+
+#: src/machine/protocol.rs
+msgid "There's no embroidery frame on the machine."
+msgstr "机器上没有安装绣框。"
+
+#: src/machine/protocol.rs
+msgid "Attach the embroidery frame."
+msgstr "装上绣框。"
+
+#: src/machine/protocol.rs src/studio/sew.rs
+msgid "Home the machine"
+msgstr "机器归位"
+
+#: src/machine/protocol.rs
+msgid "The machine needs to find its starting position."
+msgstr "机器需要找到起始位置。"
+
+#: src/machine/protocol.rs
+msgid "Take the embroidery frame off the machine."
+msgstr "从机器上取下绣框。"
+
+#: src/machine/protocol.rs
+msgid "Wait while the arm moves to its starting position."
+msgstr "等待机臂移动到起始位置。"
+
+#: src/machine/protocol.rs
+msgid "Attach the frame again."
+msgstr "重新装上绣框。"
+
+#: src/machine/protocol.rs
+msgid "Maintenance due"
+msgstr "需要保养"
+
+#: src/machine/protocol.rs
+msgid "The machine has sewn enough that a service is recommended."
+msgstr "机器已绣了足够多，建议进行保养。"
+
+#: src/machine/protocol.rs
+msgid "Contact a Brother service center when you can; you can keep sewing."
+msgstr "方便时联系 Brother 维修中心；你可以继续刺绣。"
+
+#: src/machine/protocol.rs
+msgid "Can't change that now"
+msgstr "现在无法更改"
+
+#: src/machine/protocol.rs
+msgid "The machine refused a change to the stitch position."
+msgstr "机器拒绝更改针迹位置。"
+
+#: src/machine/protocol.rs
+msgid "Try again once the machine is paused."
+msgstr "机器暂停后再试一次。"
+
+#: src/trace.rs
+msgid "flat logo"
+msgstr "扁平标志"
+
+#: src/trace.rs
+msgid "posterized"
+msgstr "色调分离"
+
+#: src/studio/dock.rs src/studio/widgets.rs
+msgid "Contour"
+msgstr "轮廓"
+
+#: src/studio/widgets.rs
+msgid "Meander"
+msgstr "曲径"
+
+#: src/studio/widgets.rs
+msgid "Ripple"
+msgstr "波纹"
+
+#: src/studio/widgets.rs
+msgid "Cross-stitch"
+msgstr "十字绣"
+
+#: src/studio/dock.rs src/studio/widgets.rs
+msgid "Motif"
+msgstr "花纹"
+
+#: src/studio/widgets.rs
+msgid "Manual"
+msgstr "手动"
+
+#: src/studio/mcp_chip.rs src/studio/settings.rs src/studio/simplify.rs src/studio/widgets.rs
+msgid "Off"
+msgstr "关"
+
+#: src/studio/shapes.rs
+msgid "Rectangle"
+msgstr "矩形"
+
+#: src/studio/shapes.rs
+msgid "Ellipse"
+msgstr "椭圆"
+
+#: src/studio/shapes.rs
+msgid "Polygon"
+msgstr "多边形"
+
+#: src/studio/shapes.rs
+msgid "Star"
+msgstr "星形"
+
+#: src/studio/shapes.rs
+msgid "Line"
+msgstr "直线"
+
+#: src/studio/app.rs
+msgid "1×2.5 in (20 × 60 mm)"
+msgstr "1×2.5 英寸（20 × 60 毫米）"
+
+#: src/studio/app.rs
+msgid "70 × 70 mm · Skitch small frame"
+msgstr "70 × 70 毫米 · Skitch 小绣框"
+
+#: src/studio/app.rs
+msgid "4×4 in (100 × 100 mm) · Skitch / PE"
+msgstr "4×4 英寸（100 × 100 毫米）· Skitch / PE"
+
+#: src/studio/app.rs
+msgid "110 × 110 mm · Janome A"
+msgstr "110 × 110 毫米 · Janome A"
+
+#: src/studio/app.rs
+msgid "5×7 in (130 × 180 mm) · PE800"
+msgstr "5×7 英寸（130 × 180 毫米）· PE800"
+
+#: src/studio/app.rs
+msgid "140 × 200 mm · Janome B"
+msgstr "140 × 200 毫米 · Janome B"
+
+#: src/studio/app.rs
+msgid "6×10 in (160 × 260 mm)"
+msgstr "6×10 英寸（160 × 260 毫米）"
+
+#: src/studio/app.rs
+msgid "8×8 in (200 × 200 mm)"
+msgstr "8×8 英寸（200 × 200 毫米）"
+
+#: src/studio/app.rs
+msgid "8×12 in (200 × 300 mm)"
+msgstr "8×12 英寸（200 × 300 毫米）"
+
+#: src/studio/app.rs
+msgid "9.5×14 in (240 × 360 mm)"
+msgstr "9.5×14 英寸（240 × 360 毫米）"
+
+#: src/studio/kits.rs
+msgid "Brother 12 Colors"
+msgstr "Brother 12 色"
+
+#: src/studio/kits.rs
+msgid "Brother Embroidery thread, 12-spool starter set"
+msgstr "Brother 刺绣线，12 轴入门套装"
+
+#: src/studio/kits.rs
+msgid "Brother 40 Colors"
+msgstr "Brother 40 色"
+
+#: src/studio/kits.rs
+msgid "Brother Embroidery thread, 40-spool set"
+msgstr "Brother 刺绣线，40 轴套装"
+
+#: src/studio/kits.rs
+msgid "Brother 22 Colors"
+msgstr "Brother 22 色"
+
+#: src/studio/kits.rs
+msgid "Brother Embroidery thread, 22-spool set (adds to the 40)"
+msgstr "Brother 刺绣线，22 轴套装（补充 40 色套装）"
+
+#: src/studio/kits.rs
+msgid "Brother 40 + 22 Colors"
+msgstr "Brother 40 + 22 色"
+
+#: src/studio/kits.rs
+msgid "Both Brother sets: all 61 Brother Embroidery colors"
+msgstr "两套 Brother 套装：全部 61 种 Brother 刺绣线颜色"
+
+#: src/studio/slash.rs
+msgid "Choose the model the agent runs on"
+msgstr "选择智能体使用的模型"
+
+#: src/studio/slash.rs
+msgid "name"
+msgstr "名称"
+
+#: src/studio/slash.rs
+msgid "How hard the agent thinks before it acts"
+msgstr "智能体行动前思考的程度"
+
+#: src/studio/slash.rs
+msgid "level"
+msgstr "级别"
+
+#: src/studio/slash.rs
+msgid "Switch between Codex and Claude Code (a new chat)"
+msgstr "在 Codex 和 Claude Code 之间切换（新对话）"
+
+#: src/studio/slash.rs
+msgid "codex or claude"
+msgstr "codex 或 claude"
+
+#: src/studio/slash.rs
+msgid "Start a new chat: the agent forgets this one"
+msgstr "开始新对话：智能体会忘记这次对话"
+
+#: src/studio/slash.rs
+msgid "Open an earlier chat about this design"
+msgstr "打开关于此图案的早先对话"
+
+#: src/studio/slash.rs
+msgid "chat"
+msgstr "对话"
+
+#: src/studio/slash.rs
+msgid "Stop the agent"
+msgstr "停止智能体"
+
+#: src/studio/slash.rs
+msgid "Ask the agent to fix the design's problems"
+msgstr "让智能体修复图案的问题"
+
+#: src/studio/slash.rs
+msgid "List these commands"
+msgstr "列出这些命令"
+
+#: src/studio/agent.rs
+msgid "A round camp badge with a pine tree"
+msgstr "一枚带松树的圆形营地徽章"
+
+#: src/studio/agent.rs
+msgid "A cat curled up asleep, for a pocket"
+msgstr "一只蜷着睡觉的猫，用于口袋"
+
+#: src/studio/agent.rs
+msgid "A wildflower bouquet tied with a ribbon"
+msgstr "一束用丝带系着的野花"
+
+#: src/studio/agent.rs
+msgid "A mountain sunset patch with a stitched border"
+msgstr "一块带绣边的山间日落贴布"
+
+#: src/studio/agent.rs
+msgid "My initials in a monogram with a laurel wreath"
+msgstr "我的姓名首字母组合，配月桂花环"
+
+#: src/studio/agent.rs
+msgid "A bee on a honeycomb"
+msgstr "蜂巢上的一只蜜蜂"
+
+#: src/studio/agent.rs
+msgid "A retro surf patch: “Catch a Wave”"
+msgstr "一块复古冲浪贴布：“Catch a Wave”"
+
+#: src/studio/agent.rs
+msgid "A little whale for a baby's onesie"
+msgstr "一头小鲸鱼，用于婴儿连体衣"
+
+#: src/studio/agent.rs
+msgid "A coffee cup with steam swirls"
+msgstr "一杯冒着热气的咖啡"
+
+#: src/studio/agent.rs
+msgid "A crescent moon with stars"
+msgstr "一弯新月和星星"
+
+#: src/studio/agent.rs
+msgid "A cactus in a terracotta pot"
+msgstr "陶土盆里的仙人掌"
+
+#: src/studio/agent.rs
+msgid "A mushroom cluster with tiny leaves"
+msgstr "一丛带小叶子的蘑菇"
+
+#: src/studio/agent.rs
+msgid "A lemon slice with leaves"
+msgstr "一片带叶子的柠檬"
+
+#: src/studio/agent.rs
+msgid "A paper airplane with a dashed trail"
+msgstr "一架拖着虚线尾迹的纸飞机"
+
+#: src/studio/agent.rs
+msgid "A strawberry with a smiling face"
+msgstr "一颗笑脸草莓"
+
+#: src/studio/agent.rs
+msgid "A lighthouse on rocks, for a hat"
+msgstr "礁石上的灯塔，用于帽子"
+
+#: src/studio/agent.rs
+msgid "A dog's name in a bone-shaped badge"
+msgstr "骨头形徽章里的狗名"
+
+#: src/studio/agent.rs
+msgid "A rainbow over two clouds"
+msgstr "两朵云上的彩虹"
+
+#: src/studio/agent.rs
+msgid "A fox sitting in tall grass"
+msgstr "坐在高草中的狐狸"
+
+#: src/studio/agent.rs
+msgid "A bicycle with a basket of flowers"
+msgstr "一辆载着一篮花的自行车"
+
+#: src/studio/agent.rs
+msgid "Make the lettering satin"
+msgstr "把文字改为缎纹"
+
+#: src/studio/agent.rs
+msgid "Simplify this for a 4x4 hoop"
+msgstr "简化以适合 4x4 绣框"
+
+#: src/studio/agent.rs
+msgid "Cut down the thread changes"
+msgstr "减少换线次数"
+
+#: src/studio/agent.rs
+msgid "Add a satin border around it"
+msgstr "在周围加一圈缎纹边"
+
+#: src/studio/agent.rs
+msgid "Make it sew faster"
+msgstr "让它绣得更快"
+
+#: src/studio/agent.rs
+msgid "Try a warmer color palette"
+msgstr "试试更暖的配色"
+
+#: src/studio/agent.rs
+msgid "Fewer trims, please"
+msgstr "请减少剪线"
+
+#: src/studio/agent.rs
+msgid "Make it work on a stretchy T-shirt"
+msgstr "让它适合有弹性的 T 恤"
+
+#: src/studio/agent.rs
+msgid "Make it half the size"
+msgstr "缩小到一半"
+
+#: src/studio/agent.rs
+msgid "Check it for problems before I sew"
+msgstr "刺绣前帮我检查问题"
+
+#: src/studio/agent.rs
+msgid "The latest Fable model"
+msgstr "最新的 Fable 模型"
+
+#: src/studio/agent.rs
+msgid "The latest Opus model"
+msgstr "最新的 Opus 模型"
+
+#: src/studio/agent.rs
+msgid "The latest Sonnet model"
+msgstr "最新的 Sonnet 模型"
+
+#: src/studio/agent.rs
+msgid "The latest Haiku model: the quickest"
+msgstr "最新的 Haiku 模型：最快"
+
+#: src/studio/agent.rs src/studio/share.rs
+msgid "Recommended"
+msgstr "推荐"
+
+#: src/studio/agent.rs
+msgid "Or with Homebrew"
+msgstr "或使用 Homebrew"
+
+#: src/studio/agent.rs
+msgid "Then run `codex` once in Terminal and choose Sign in with ChatGPT."
+msgstr "然后在“终端”中运行一次 `codex`，并选择“Sign in with ChatGPT”。"
+
+#: src/studio/agent.rs
+msgid "Then run `claude` once in Terminal to sign in."
+msgstr "然后在“终端”中运行一次 `claude` 进行登录。"
+
+#: src/studio/agent.rs
+msgid "Then run `agy` once in Terminal to sign in with your Google account."
+msgstr "然后在“终端”中运行一次 `agy`，用你的 Google 账户登录。"
+
+#: src/studio/agent.rs
+msgid "Recommended (PowerShell)"
+msgstr "推荐（PowerShell）"
+
+#: src/studio/agent.rs
+msgid "Or with npm"
+msgstr "或使用 npm"
+
+#: src/studio/agent.rs
+msgid "Then run `codex` once in a terminal and choose Sign in with ChatGPT."
+msgstr "然后在终端中运行一次 `codex`，并选择“Sign in with ChatGPT”。"
+
+#: src/studio/agent.rs
+msgid "Or with WinGet"
+msgstr "或使用 WinGet"
+
+#: src/studio/agent.rs
+msgid "Then run `claude` once in a terminal to sign in."
+msgstr "然后在终端中运行一次 `claude` 进行登录。"
+
+#: src/studio/agent.rs
+msgid "Then run `agy` once in a terminal to sign in with your Google account."
+msgstr "然后在终端中运行一次 `agy`，用你的 Google 账户登录。"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Select"
+msgstr "选择"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Direct Selection"
+msgstr "直接选择"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Hand"
+msgstr "抓手"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Pen"
+msgstr "钢笔"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Brush"
+msgstr "画笔"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Shape"
+msgstr "形状"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Fill Angle"
+msgstr "填充角度"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Measure"
+msgstr "度量"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Type"
+msgstr "文字"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Lasso"
+msgstr "套索"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Knife"
+msgstr "刻刀"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Eyedropper"
+msgstr "吸管"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Curvature"
+msgstr "曲率"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Add Anchor Point"
+msgstr "添加锚点"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Delete Anchor Point"
+msgstr "删除锚点"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Anchor Point"
+msgstr "锚点"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Blob Brush"
+msgstr "斑点画笔"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Smooth"
+msgstr "平滑"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Path Eraser"
+msgstr "路径橡皮擦"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Join"
+msgstr "连接"
+
+#: src/studio/commands.rs
+msgctxt "tool"
+msgid "Shape Builder"
+msgstr "形状生成器"
+
+#: src/document/pathfinder.rs
+msgid "Unite: one shape of them all, nothing sewn twice"
+msgstr "联集：合成一个形状，不重复刺绣"
+
+#: src/document/pathfinder.rs
+msgid "Minus Front: the one sewn first, less what's sewn after it"
+msgstr "减去顶层：最先绣的那个，减去之后绣的部分"
+
+#: src/document/pathfinder.rs
+msgid "Intersect: only where they all overlap"
+msgstr "交集：只保留全部重叠的地方"
+
+#: src/document/pathfinder.rs
+msgid "Exclude: where an odd number of them overlap"
+msgstr "差集：保留奇数个重叠的地方"
+
+#: src/document/pathfinder.rs
+msgid "Divide: a shape of every part they cut each other into (lines selected cut them too, and stay)"
+msgstr "分割：按彼此切开的每个部分生成形状（选中的线条也会参与切割，并保留）"
+
+#: src/document/pathfinder.rs
+msgid "Trim: cut away what's hidden under shapes sewn later"
+msgstr "修边：剪掉被之后绣的形状遮住的部分"
+
+#: src/document/pathfinder.rs
+msgid "Merge: trim, then join touching shapes in the same thread and stitch"
+msgstr "合并：先修边，再把相互接触、绣线和针迹相同的形状合并"
+
+#: src/document/pathfinder.rs
+msgid "Crop: keep what's inside the shape sewn last, and drop that shape"
+msgstr "裁剪：保留最后绣的形状内部的内容，并去掉该形状"
+
+#: src/document/pathfinder.rs
+msgid "Outline: a running stitch along every edge, sewn once"
+msgstr "轮廓：沿每条边绣一道平针，只绣一次"
+
+#: src/document/pathfinder.rs
+msgid "Minus Back: the one sewn last, less what's sewn before it"
+msgstr "减去后方对象：最后绣的那个，减去之前绣的部分"
+
+#: src/params.rs
+msgid "Standard (twill, denim, patches)"
+msgstr "标准（斜纹布、牛仔布、贴布）"
+
+#: src/params.rs
+msgid "Stable woven fabric. Classic densities."
+msgstr "稳定的梭织面料。经典密度。"
+
+#: src/params.rs
+msgid "Thin cotton cap (unstructured)"
+msgstr "薄棉帽（无衬）"
+
+#: src/params.rs
+msgid "Light, flexible crown. Lighter fill, more pull compensation, edge walk to keep shapes flat."
+msgstr "轻薄、柔软的帽冠。填充更稀，拉力补偿更大，加边缘走线让形状保持平整。"
+
+#: src/params.rs
+msgid "Structured cap (buckram front)"
+msgstr "硬顶帽（硬衬前片）"
+
+#: src/params.rs
+msgid "Stiff front panel. Medium density."
+msgstr "硬挺的前片。中等密度。"
+
+#: src/params.rs
+msgid "Knit (beanie, jersey, fleece)"
+msgstr "针织（毛线帽、平纹针织、抓绒）"
+
+#: src/params.rs
+msgid "Stretchy or lofty. Strong underlay (a center walk under satins from 1 mm) and pull compensation so stitches don't sink."
+msgstr "有弹性或蓬松。强打底（1 毫米以上的缎纹下加中心走线）和拉力补偿，让针迹不下陷。"
+
+#: src/stitch/motif.rs
+msgid "Brick"
+msgstr "砖形"
+
+#: src/stitch/motif.rs
+msgid "Brick (columns)"
+msgstr "砖形（列）"
+
+#: src/stitch/motif.rs src/studio/widgets.rs
+msgid "Hex"
+msgstr "六边形"
+
+#: src/stitch/motif.rs
+msgid "Hex (columns)"
+msgstr "六边形（列）"
+
+#: src/studio/share.rs
+msgid "Forever"
+msgstr "永久"
+
+#: src/studio/share.rs
+msgid "forever"
+msgstr "永久"
+
+#: src/studio/share.rs
+msgid "1 year"
+msgstr "1 年"
+
+#: src/studio/share.rs
+msgid "for 1 year"
+msgstr "1 年"
+
+#: src/studio/share.rs
+msgid "1 month"
+msgstr "1 个月"
+
+#: src/studio/share.rs
+msgid "for 1 month"
+msgstr "1 个月"
+
+#: src/studio/share.rs
+msgid "1 week"
+msgstr "1 周"
+
+#: src/studio/share.rs
+msgid "for 1 week"
+msgstr "1 周"
+
+#: src/studio/share.rs
+msgid "1 day"
+msgstr "1 天"
+
+#: src/studio/share.rs
+msgid "for 1 day"
+msgstr "1 天"
+
+#: src/studio/share.rs
+msgid "1 hour"
+msgstr "1 小时"
+
+#: src/studio/share.rs
+msgid "for 1 hour"
+msgstr "1 小时"
+
+#: src/studio/share.rs
+msgid "CC BY 4.0"
+msgstr "CC BY 4.0"
+
+#: src/studio/share.rs
+msgid "Others may sew, change and share it, crediting you."
+msgstr "他人可以绣、修改和分享，但需注明你是作者。"
+
+#: src/studio/share.rs
+msgid "CC BY-SA 4.0"
+msgstr "CC BY-SA 4.0"
+
+#: src/studio/share.rs
+msgid "As CC BY, and what they make from it is shared the same way."
+msgstr "同 CC BY，且他们据此创作的作品须以相同方式分享。"
+
+#: src/studio/share.rs
+msgid "CC BY-NC 4.0"
+msgstr "CC BY-NC 4.0"
+
+#: src/studio/share.rs
+msgid "As CC BY, but not to sell."
+msgstr "同 CC BY，但不得出售。"
+
+#: src/studio/share.rs
+msgid "CC BY-NC-SA 4.0"
+msgstr "CC BY-NC-SA 4.0"
+
+#: src/studio/share.rs
+msgid "Not to sell, and shared the same way."
+msgstr "不得出售，且以相同方式分享。"
+
+#: src/studio/share.rs
+msgid "CC0 (public domain)"
+msgstr "CC0（公有领域）"
+
+#: src/studio/share.rs
+msgid "Anyone may do anything with it, no credit needed."
+msgstr "任何人都可以随意使用，无需注明作者。"
+
+#: src/studio/share.rs
+msgid "All rights reserved"
+msgstr "保留所有权利"
+
+#: src/studio/share.rs
+msgid "Others may look and sew it for themselves, nothing more."
+msgstr "他人可以查看并自己绣，仅此而已。"
+
+#: src/studio/support.rs
+msgid "Bug"
+msgstr "错误"
+
+#: src/studio/support.rs
+msgid "Feature request"
+msgstr "功能请求"
+
+#: src/studio/support.rs
+msgid "Business opportunity"
+msgstr "商务合作"
+
+#: src/studio/support.rs
+msgid "Something else"
+msgstr "其他"
+
+#: src/studio/support.rs
+msgid "ZigZag"
+msgstr "ZigZag"
+
+#: src/studio/support.rs
+msgid "System"
+msgstr "系统"
+
+#: src/studio/support.rs
+msgid "Chip"
+msgstr "芯片"
+
+#: src/studio/settings.rs src/studio/sew.rs src/studio/support.rs
+msgid "Model"
+msgstr "型号"
+
+#: src/studio/support.rs
+msgid "Memory"
+msgstr "内存"
+
+#: src/studio/support.rs
+msgid "Cores"
+msgstr "核心"
+
+#: src/studio/support.rs
+msgid "Screen scale"
+msgstr "屏幕缩放"
+
+#: src/studio/support.rs
+msgid "Stitches drawn by"
+msgstr "针迹绘制方式"
+
+#: src/studio/about.rs
+msgid "Version {version} · SVG to machine embroidery"
+msgstr "版本 {version} · SVG 转机器刺绣"
+
+#: src/studio/about.rs src/studio/fonts.rs src/studio/layout.rs src/studio/path_tools.rs src/studio/rotate.rs src/studio/shapes.rs src/studio/simplify.rs src/studio/support.rs src/studio/update.rs
+msgid "OK"
+msgstr "好"
+
+#: src/studio/account.rs
+msgid "Signed in as {email}."
+msgstr "已以 {email} 登录。"
+
+#: src/studio/account.rs
+msgid "Signed out of zigzag.diy."
+msgstr "已退出 zigzag.diy。"
+
+#: src/studio/account.rs src/studio/settings.rs
+msgid "Account"
+msgstr "账户"
+
+#: src/studio/account.rs
+msgid "Signed in as"
+msgstr "登录身份"
+
+#: src/studio/account.rs
+msgid "Screen name"
+msgstr "昵称"
+
+#: src/studio/account.rs src/studio/agent.rs src/studio/layout.rs src/studio/lettering.rs src/studio/library.rs src/studio/path_tools.rs src/studio/rotate.rs src/studio/shapes.rs src/studio/simplify.rs src/studio/support.rs src/studio/swatches.rs src/studio/tabs.rs src/studio/trace_ui.rs src/studio/update.rs
+msgid "Cancel"
+msgstr "取消"
+
+#: src/studio/account.rs
+msgid "Change"
+msgstr "更改"
+
+#: src/studio/account.rs
+msgid "We picked a screen name for you; change it to any that's free. It's how others see you on your shared designs."
+msgstr "我们为你选了一个昵称；你可以改成任何未被占用的昵称。他人在你共享的图案上看到的就是它。"
+
+#: src/studio/account.rs
+msgid "How others see you on your shared designs."
+msgstr "他人在你共享的图案上看到的名称。"
+
+#: src/studio/account.rs
+msgid "Sign Out"
+msgstr "退出登录"
+
+#: src/studio/account.rs
+msgid "Email"
+msgstr "电子邮件"
+
+#: src/studio/account.rs src/studio/agent.rs
+msgid "Sign In"
+msgstr "登录"
+
+#: src/studio/account.rs
+msgid "Sign in to save designs to the cloud and open them on any computer or iPad, and to change the designs you've shared. We'll email you a code; no password."
+msgstr "登录即可将图案存储到云端，并在任何电脑或 iPad 上打开，还能更改你共享过的图案。我们会通过电子邮件发送验证码，无需密码。"
+
+#: src/studio/account.rs
+msgid "Code"
+msgstr "验证码"
+
+#: src/studio/account.rs
+msgid "Continue"
+msgstr "继续"
+
+#: src/studio/account.rs
+msgid "Use Another Email"
+msgstr "使用其他电子邮件"
+
+#: src/studio/account.rs
+msgid "We sent a 6-digit code to {email}. It works for 10 minutes."
+msgstr "我们已向 {email} 发送了 6 位验证码，10 分钟内有效。"
+
+#: src/studio/account.rs
+msgid "Talking to zigzag.diy…"
+msgstr "正在连接 zigzag.diy…"
+
+#: src/studio/agent.rs
+msgid "in Terminal"
+msgstr "在“终端”中"
+
+#: src/studio/agent.rs
+msgid "in a terminal"
+msgstr "在终端中"
+
+#: src/studio/agent.rs
+msgid "{agent} isn't installed (no `{program}` command found). Click Install {agent} below, or install it {place} with `{command}`{or}. {sign_in} Then try again."
+msgstr "{agent} 未安装（找不到 `{program}` 命令）。点按下方的“安装 {agent}”，或{place}用 `{command}`{or} 安装。{sign_in}然后再试一次。"
+
+#: src/studio/agent.rs
+msgid "(or `{command}`)"
+msgstr "（或 `{command}`）"
+
+#: src/studio/agent.rs
+msgid "Offered earlier."
+msgstr "之前已提供。"
+
+#: src/studio/agent.rs
+msgid "Kept it as it is."
+msgstr "保持原样。"
+
+#: src/studio/agent.rs
+msgid "Done: {changes}."
+msgstr "已完成：{changes}。"
+
+#: src/studio/agent.rs
+msgid "Once the agent is done"
+msgstr "智能体完成后"
+
+#: src/studio/agent.rs
+msgid "Not now"
+msgstr "以后再说"
+
+#: src/studio/agent.rs
+msgid "This model doesn't take effort {effort}: back to its default."
+msgstr "此模型不支持思考程度 {effort}：已恢复默认。"
+
+#: src/studio/agent.rs
+msgid "Thinking"
+msgstr "思考中"
+
+#: src/studio/agent.rs
+msgid "Stopped."
+msgstr "已停止。"
+
+#: src/studio/agent.rs
+msgid "Stopped to send your message now."
+msgstr "已停止，以便立即发送你的消息。"
+
+#: src/studio/agent.rs
+msgid "The agent works through the studio's MCP server, which {why}."
+msgstr "智能体通过工作室的 MCP 服务器工作，该服务器{why}。"
+
+#: src/studio/agent.rs
+msgid "isn't running"
+msgstr "未运行"
+
+#: src/studio/agent.rs
+msgid "That prompt is too long to give Antigravity on Windows. Shorten it, or use another agent."
+msgstr "该提示太长，无法在 Windows 上交给 Antigravity。请缩短，或使用其他智能体。"
+
+#: src/studio/agent.rs src/studio/agent_setup.rs
+msgid "Couldn't start {agent}: {error}"
+msgstr "无法启动 {agent}：{error}"
+
+#: src/studio/agent.rs
+msgid "{agent} stopped (exit code {code})."
+msgstr "{agent} 已停止（退出代码 {code}）。"
+
+#: src/studio/agent.rs
+msgid "{agent} can't pick up the earlier session (it's no longer there). Send your message again to go on in a new one; it won't remember what was said before."
+msgstr "{agent} 无法接续早先的会话（它已不存在）。再次发送你的消息，即可在新会话中继续；它不会记得之前说过的内容。"
+
+#: src/studio/agent.rs
+msgid "Stopped: {why}"
+msgstr "已停止：{why}"
+
+#: src/studio/agent.rs
+msgid "{server} {tool} failed."
+msgstr "{server} {tool} 失败。"
+
+#: src/studio/agent.rs
+msgid "Codex cancelled the edit: it wanted approval for ZigZag's tools, which it can't ask for when run from here. Updating Codex (`npm i -g @openai/codex`) should fix it."
+msgstr "Codex 取消了编辑：它需要 ZigZag 工具的批准，但从这里运行时无法请求。更新 Codex（`npm i -g @openai/codex`）应能解决。"
+
+#: src/studio/agent.rs
+msgid "{tool} failed."
+msgstr "{tool} 失败。"
+
+#: src/studio/agent.rs
+msgid "Codex is still finishing an earlier run of this chat, so it can't carry on yet. Wait a moment and send again, or start a new chat with /new."
+msgstr "Codex 仍在完成此对话的上一次运行，暂时无法继续。请稍候再发送，或用 /new 开始新对话。"
+
+#: src/studio/agent.rs
+msgid "The turn failed."
+msgstr "这一轮失败了。"
+
+#: src/studio/agent.rs
+msgid "{n} turn · {secs} s"
+msgid_plural "{n} turns · {secs} s"
+msgstr[0] "{n} 轮 · {secs} 秒"
+
+#: src/studio/agent.rs
+msgid "Antigravity isn't signed in. Sign in to it with your Google account, then send again."
+msgstr "Antigravity 未登录。请用你的 Google 账户登录，然后再发送。"
+
+#: src/studio/agent.rs
+msgid "Drawing"
+msgstr "正在绘制"
+
+#: src/studio/agent.rs
+msgctxt "agent activity"
+msgid "Lettering"
+msgstr "正在排字"
+
+#: src/studio/agent.rs
+msgid "Restyling"
+msgstr "正在改样式"
+
+#: src/studio/agent.rs
+msgid "Placing"
+msgstr "正在放置"
+
+#: src/studio/agent.rs
+msgid "Combining shapes"
+msgstr "正在合并形状"
+
+#: src/studio/agent.rs
+msgid "Naming"
+msgstr "正在命名"
+
+#: src/studio/agent.rs
+msgid "Grouping"
+msgstr "正在编组"
+
+#: src/studio/agent.rs
+msgid "Tidying"
+msgstr "正在整理"
+
+#: src/studio/agent.rs
+msgid "Opening"
+msgstr "正在打开"
+
+#: src/studio/agent.rs
+msgid "Checking the machine"
+msgstr "正在检查机器"
+
+#: src/studio/agent.rs
+msgid "Sending to the machine"
+msgstr "正在发送到机器"
+
+#: src/studio/agent.rs
+msgid "Redoing"
+msgstr "正在重做"
+
+#: src/studio/agent.rs
+msgid "Duplicating"
+msgstr "正在复制"
+
+#: src/studio/agent.rs
+msgid "Removing"
+msgstr "正在移除"
+
+#: src/studio/agent.rs
+msgid "Rounding corners"
+msgstr "正在圆角"
+
+#: src/studio/agent.rs
+msgid "Breaking into parts"
+msgstr "正在拆分"
+
+#: src/studio/agent.rs
+msgid "Reading"
+msgstr "正在读取"
+
+#: src/studio/agent.rs
+msgid "Reshaping"
+msgstr "正在调整形状"
+
+#: src/studio/agent.rs
+msgid "Outlining"
+msgstr "正在描轮廓"
+
+#: src/studio/agent.rs
+msgid "Simplifying"
+msgstr "正在简化"
+
+#: src/studio/agent.rs
+msgid "Tracing"
+msgstr "正在描摹"
+
+#: src/studio/agent.rs
+msgid "Looking"
+msgstr "正在查看"
+
+#: src/studio/agent.rs
+msgid "Checking"
+msgstr "正在检查"
+
+#: src/studio/agent.rs
+msgid "Offering choices"
+msgstr "正在提供选项"
+
+#: src/studio/agent.rs
+msgid "Reviewing"
+msgstr "正在审查"
+
+#: src/studio/agent.rs
+msgid "Selecting"
+msgstr "正在选择"
+
+#: src/studio/agent.rs
+msgid "Setting up"
+msgstr "正在设置"
+
+#: src/studio/agent.rs
+msgid "Making changes"
+msgstr "正在修改"
+
+#: src/studio/agent.rs
+msgid "Undoing"
+msgstr "正在撤销"
+
+#: src/studio/agent.rs
+msgid "Reading notes"
+msgstr "正在读取批注"
+
+#: src/studio/agent.rs
+msgid "Resolving a note"
+msgstr "正在解决批注"
+
+#: src/studio/agent.rs
+msgid "Setting up versions"
+msgstr "正在设置版本"
+
+#: src/studio/agent.rs
+msgid "Keeping a version"
+msgstr "正在保留版本"
+
+#: src/studio/agent.rs
+msgid "Comparing"
+msgstr "正在比较"
+
+#: src/studio/agent.rs
+msgid "Saving"
+msgstr "正在存储"
+
+#: src/studio/agent.rs src/studio/mcp_chip.rs
+msgid "Working"
+msgstr "正在工作"
+
+#: src/studio/agent.rs
+msgid "Ask {agent} for a design, or a change to this one. It works on the canvas as you watch."
+msgstr "让 {agent} 设计一个图案，或修改这个图案。它会在画布上操作，你可以看着它做。"
+
+#: src/studio/agent.rs
+msgid "Earlier chat · {ago} · “{title}”"
+msgstr "早先的对话 · {ago} · “{title}”"
+
+#: src/studio/agent.rs
+msgid "Open it, to read it or carry on"
+msgstr "打开它，查看或继续"
+
+#: src/studio/agent.rs
+msgid "{n} earlier turn"
+msgid_plural "{n} earlier turns"
+msgstr[0] "{n} 轮早先的对话"
+
+#: src/studio/agent.rs
+msgid "Show the whole chat"
+msgstr "显示整个对话"
+
+#: src/studio/agent.rs
+msgid "{status}… {secs} s"
+msgstr "{status}… {secs} 秒"
+
+#: src/studio/agent.rs
+msgid "Couldn't attach that image."
+msgstr "无法附加该图片。"
+
+#: src/studio/agent.rs
+msgid "Remove Image"
+msgstr "移除图片"
+
+#: src/studio/agent.rs
+msgid "Remove image"
+msgstr "移除图片"
+
+#: src/studio/agent.rs
+msgid "Describe a design, or a change…"
+msgstr "描述一个图案，或一处修改…"
+
+#: src/studio/agent.rs
+msgid "Prompt"
+msgstr "提示"
+
+#: src/studio/agent.rs
+msgid "Enter sends · Shift-Enter for a new line"
+msgstr "按 Return 发送 · Shift-Return 换行"
+
+#: src/studio/agent.rs
+msgid "Annotate: click the canvas to pin a comment for the agent, or drag a box round an area (N)"
+msgstr "批注：点按画布为智能体钉一条批注，或拖一个框圈出区域（N）"
+
+#: src/studio/agent.rs
+msgid "{agent} is working on {name}: it works on one document at a time. Send this when it's done, or type /stop to stop it."
+msgstr "{agent} 正在处理 {name}：它一次只处理一个文稿。等它完成后再发送，或输入 /stop 让它停止。"
+
+#: src/studio/agent.rs
+msgid "couldn't start on port {port} ({error}): another copy of ZigZag may be using it. Quit that one, or pick another port in Settings and reopen ZigZag"
+msgstr "无法在端口 {port} 上启动（{error}）：可能有另一个 ZigZag 正在使用它。退出那个 ZigZag，或在“设置”中选择其他端口并重新打开 ZigZag"
+
+#: src/studio/agent.rs
+msgid "couldn't start ({error})"
+msgstr "无法启动（{error}）"
+
+#: src/studio/agent.rs
+msgid "is off (in Settings, or started with --no-mcp)"
+msgstr "已关闭（在“设置”中，或以 --no-mcp 启动）"
+
+#: src/studio/agent.rs
+msgid "Remove Queued Message"
+msgstr "移除排队的消息"
+
+#: src/studio/agent.rs
+msgid "Don't send this"
+msgstr "不发送这条"
+
+#: src/studio/agent.rs
+msgid "Send Queued Message Now"
+msgstr "立即发送排队的消息"
+
+#: src/studio/agent.rs
+msgid "Send now: stops what it's doing"
+msgstr "立即发送：会中止它正在做的事"
+
+#: src/studio/agent.rs
+msgid "{n} more"
+msgstr "还有 {n} 个"
+
+#: src/studio/agent.rs
+msgid "Done · {summary}"
+msgstr "已完成 · {summary}"
+
+#: src/studio/agent.rs src/studio/mcp_chip.rs
+msgid "{n} failed"
+msgstr "{n} 个失败"
+
+#: src/studio/agent.rs
+msgid "{n} step"
+msgid_plural "{n} steps"
+msgstr[0] "{n} 步"
+
+#: src/studio/agent.rs
+msgid "Hide {steps}: {what}"
+msgstr "隐藏 {steps}：{what}"
+
+#: src/studio/agent.rs
+msgid "Show {steps}: {what}"
+msgstr "显示 {steps}：{what}"
+
+#: src/studio/agent.rs
+msgid "New to AI assistants?"
+msgstr "初次使用 AI 助手？"
+
+#: src/studio/agent.rs
+msgid "Read the guide to get started"
+msgstr "阅读入门指南"
+
+#: src/studio/agent.rs
+msgid "Read the guide"
+msgstr "阅读指南"
+
+#: src/studio/agent.rs
+msgid "Set up an AI assistant"
+msgstr "设置 AI 助手"
+
+#: src/studio/agent.rs
+msgid "It works on your design while you watch."
+msgstr "它会在你的图案上操作，你可以看着它做。"
+
+#: src/studio/agent.rs
+msgid "The installer finished, but ZigZag can't find `{program}` yet. Quit ZigZag and open it again."
+msgstr "安装程序已完成，但 ZigZag 还找不到 `{program}`。请退出 ZigZag 再重新打开。"
+
+#: src/studio/agent.rs
+msgid "Install from a terminal instead"
+msgstr "改为从终端安装"
+
+#: src/studio/agent.rs
+msgid "Check Again"
+msgstr "再次检查"
+
+#: src/studio/agent.rs
+msgid "Look for them again, after installing one"
+msgstr "安装一个之后，再查找一次"
+
+#: src/studio/agent.rs
+msgid "Install"
+msgstr "安装"
+
+#: src/studio/agent.rs
+msgid "Use"
+msgstr "使用"
+
+#: src/studio/agent.rs
+msgid "Use {agent} in this panel"
+msgstr "在此面板中使用 {agent}"
+
+#: src/studio/agent.rs
+msgid "Install {agent} with {maker}'s own installer"
+msgstr "用 {maker} 自己的安装程序安装 {agent}"
+
+#: src/studio/agent.rs
+msgid "Downloading. This takes a minute or two."
+msgstr "正在下载，需要一两分钟。"
+
+#: src/studio/agent.rs
+msgid "Installed"
+msgstr "已安装"
+
+#: src/studio/agent.rs
+msgid "{maker} · {account} account"
+msgstr "{maker} · {account} 账户"
+
+#: src/studio/agent.rs
+msgid "Checking the code…"
+msgstr "正在检查验证码…"
+
+#: src/studio/agent.rs
+msgid "Waiting for you in the sign-in window…"
+msgstr "正在登录窗口中等你…"
+
+#: src/studio/agent.rs
+msgid "Waiting for you in your browser…"
+msgstr "正在浏览器中等你…"
+
+#: src/studio/agent.rs
+msgid "Sign in to {agent}"
+msgstr "登录 {agent}"
+
+#: src/studio/agent.rs
+msgid "Sign in with your Google account in that window, within a minute."
+msgstr "请在一分钟内于该窗口中用你的 Google 账户登录。"
+
+#: src/studio/agent.rs
+msgid "Sign in with your Google account, then paste the code here within a minute."
+msgstr "用你的 Google 账户登录，然后在一分钟内把代码粘贴到这里。"
+
+#: src/studio/agent.rs
+msgid "Sign in, then come back here."
+msgstr "登录后回到这里。"
+
+#: src/studio/agent.rs
+msgid "Paste the code"
+msgstr "粘贴代码"
+
+#: src/studio/agent.rs
+msgid "Paste a code, if the page shows one"
+msgstr "如果页面显示了代码，请粘贴"
+
+#: src/studio/agent.rs
+msgid "Open sign-in page"
+msgstr "打开登录页面"
+
+#: src/studio/agent.rs
+msgid "If your browser didn't open, or you closed it"
+msgstr "如果浏览器没有打开，或你把它关了"
+
+#: src/studio/agent.rs
+msgid "{agent} is installed. Sign in with your {account} account in your browser."
+msgstr "{agent} 已安装。请在浏览器中用你的 {account} 账户登录。"
+
+#: src/studio/agent.rs
+msgid "Installing"
+msgstr "正在安装"
+
+#: src/studio/agent.rs src/studio/review.rs src/studio/sew.rs src/studio/support.rs src/studio/wlan.rs
+msgid "Send"
+msgstr "发送"
+
+#: src/studio/agent_setup.rs
+msgid "Couldn't start the installer: {error}"
+msgstr "无法启动安装程序：{error}"
+
+#: src/studio/agent_setup.rs
+msgid "Google didn't accept that code. Click Sign In to try again, and paste the new code it shows."
+msgstr "Google 没有接受该代码。点按“登录”重试，并粘贴它显示的新代码。"
+
+#: src/studio/agent_setup.rs
+msgid "Signing in took longer than a minute, so Antigravity gave up. Click Sign In to try again."
+msgstr "登录超过一分钟，Antigravity 已放弃。点按“登录”重试。"
+
+#: src/studio/agent_setup.rs
+msgid "Signing in didn't finish: {why}."
+msgstr "登录未完成：{why}。"
+
+#: src/studio/agent_setup.rs
+msgid "The {agent} installer stopped."
+msgstr "{agent} 安装程序已停止。"
+
+#: src/studio/agent_setup.rs
+msgid "The {agent} installer stopped: {why}."
+msgstr "{agent} 安装程序已停止：{why}。"
+
+#: src/studio/agent_setup.rs
+msgid "it stopped"
+msgstr "它停止了"
+
+#: src/studio/agent_setup.rs
+msgid "You signed in, but your Mac's keychain wouldn't save it. Unlock the keychain (Keychain Access, or restart your Mac), then click Sign In again."
+msgstr "你已登录，但 Mac 的钥匙串无法存储登录信息。请解锁钥匙串（用“钥匙串访问”，或重新启动 Mac），然后再次点按“登录”。"
+
+#: src/studio/agent_setup.rs
+msgid "Signing in didn't finish. Click Sign In to try again."
+msgstr "登录未完成。点按“登录”重试。"
+
+#: src/studio/agent_setup.rs
+msgid "Signing in didn't finish: {why}"
+msgstr "登录未完成：{why}"
+
+#: src/studio/app.rs
+msgid "Stitches drawn by the CPU ({error})."
+msgstr "针迹由 CPU 绘制（{error}）。"
+
+#: src/studio/app.rs
+msgid "Picking up the job on the Skitch: {name}."
+msgstr "正在 Skitch 上接续任务：{name}。"
+
+#: src/studio/app.rs
+msgid "Menu bar unavailable: {error}"
+msgstr "菜单栏不可用：{error}"
+
+#: src/studio/app.rs
+msgid "MCP server couldn't start on port {port}: {error}"
+msgstr "MCP 服务器无法在端口 {port} 上启动：{error}"
+
+#: src/studio/app.rs
+msgid "Open an SVG (or drop one on the window)."
+msgstr "打开一个 SVG（或把它拖到窗口上）。"
+
+#: src/studio/app.rs
+msgid "{file} is open in this tab."
+msgstr "{file} 已在此标签页中打开。"
+
+#: src/studio/app.rs
+msgid "{file} is already open, with unsaved changes (kept)."
+msgstr "{file} 已打开，且有未存储的更改（已保留）。"
+
+#: src/studio/app.rs
+msgid "Opened {file} ({n} object)."
+msgid_plural "Opened {file} ({n} objects)."
+msgstr[0] "已打开 {file}（{n} 个对象）。"
+
+#: src/studio/app.rs
+msgid "Opened {file}. It was bigger than the hoop, so it's scaled to {percent}%. Undo puts it back to full size."
+msgstr "已打开 {file}。它比绣框大，所以已缩放到 {percent}%。撤销可恢复原尺寸。"
+
+#: src/studio/app.rs src/studio/trace_ui.rs
+msgid "Couldn't open {file}: {error}"
+msgstr "无法打开 {file}：{error}"
+
+#: src/studio/app.rs src/studio/planner.rs
+msgid "Couldn't update the stitches ({error}); showing the last plan."
+msgstr "无法更新针迹（{error}）；显示的是上一次的规划。"
+
+#: src/studio/app.rs
+msgid "Undone."
+msgstr "已撤销。"
+
+#: src/studio/app.rs
+msgid "Redone."
+msgstr "已重做。"
+
+#: src/studio/app.rs
+msgid "Showing lengths in {unit}."
+msgstr "长度以{unit}显示。"
+
+#: src/studio/app.rs
+msgid "Custom"
+msgstr "自定"
+
+#: src/studio/app.rs
+msgid "Saved {file} (settings are stored in the object names)"
+msgstr "已存储 {file}（设置保存在对象名称中）"
+
+#: src/studio/app.rs
+msgid "Couldn't save: {error}"
+msgstr "无法存储：{error}"
+
+#: src/studio/app.rs
+msgid "Opened the worksheet in your browser to print"
+msgstr "已在浏览器中打开工单以便打印"
+
+#: src/studio/app.rs
+msgid "Couldn't make the worksheet: {error}"
+msgstr "无法生成工单：{error}"
+
+#: src/studio/app.rs
+msgid "Pasted stitch settings onto {n} object."
+msgid_plural "Pasted stitch settings onto {n} objects."
+msgstr[0] "已将针迹设置粘贴到 {n} 个对象。"
+
+#: src/studio/app.rs
+msgid "{n} object selected: {kind}."
+msgid_plural "{n} objects selected: {kind}."
+msgstr[0] "已选择 {n} 个对象：{kind}。"
+
+#: src/studio/app.rs
+msgid "Reversed: it sews from the other end now."
+msgstr "已反转：现在从另一端开始绣。"
+
+#: src/studio/app.rs
+msgid "Couldn't reverse: {error}"
+msgstr "无法反转：{error}"
+
+#: src/studio/app.rs src/studio/dock.rs
+msgid "{n} layer"
+msgid_plural "{n} layers"
+msgstr[0] "{n} 个图层"
+
+#: src/studio/app.rs
+msgid "Moved {what} into {group}."
+msgstr "已将{what}移入{group}。"
+
+#: src/studio/app.rs
+msgid "Moved {what} out of its group."
+msgstr "已将{what}移出其编组。"
+
+#: src/studio/app.rs
+msgid "Couldn't move {what}: {error}"
+msgstr "无法移动{what}：{error}"
+
+#: src/studio/app.rs
+msgid "Select two or more layers to group."
+msgstr "选择两个或以上图层进行编组。"
+
+#: src/studio/app.rs
+msgid "Grouped {n} layer."
+msgid_plural "Grouped {n} layers."
+msgstr[0] "已将 {n} 个图层编组。"
+
+#: src/studio/app.rs
+msgid "Couldn't group: {error}"
+msgstr "无法编组：{error}"
+
+#: src/studio/app.rs
+msgid "nothing selected is in a group"
+msgstr "所选内容都不在编组中"
+
+#: src/studio/app.rs
+msgid "Took {n} layer out of its group."
+msgid_plural "Took {n} layers out of their group."
+msgstr[0] "已将 {n} 个图层移出编组。"
+
+#: src/studio/app.rs
+msgid "Couldn't ungroup: {error}"
+msgstr "无法取消编组：{error}"
+
+#: src/studio/app.rs
+msgid "Moved {what} in the sewing order."
+msgstr "已在刺绣顺序中移动{what}。"
+
+#: src/studio/app.rs src/studio/trace_ui.rs
+msgid "Couldn't read {file}: {error}"
+msgstr "无法读取 {file}：{error}"
+
+#: src/studio/app.rs
+msgid "Placed {file} ({n} object)."
+msgid_plural "Placed {file} ({n} objects)."
+msgstr[0] "已置入 {file}（{n} 个对象）。"
+
+#: src/studio/app.rs
+msgid "Placed {file}. It was bigger than the hoop, so it's scaled to {percent}%. Undo puts it back to full size."
+msgstr "已置入 {file}。它比绣框大，所以已缩放到 {percent}%。撤销可恢复原尺寸。"
+
+#: src/studio/app.rs
+msgid "Couldn't place {file}: {error}"
+msgstr "无法置入 {file}：{error}"
+
+#: src/studio/app.rs
+msgid "Downloading {name}…"
+msgstr "正在下载 {name}…"
+
+#: src/studio/app.rs
+msgid "Couldn't attach {file}."
+msgstr "无法附加 {file}。"
+
+#: src/studio/app.rs
+msgid "untitled"
+msgstr "未命名"
+
+#: src/studio/app.rs src/studio/trace_ui.rs
+msgid "Trace canceled."
+msgstr "已取消描摹。"
+
+#: src/studio/app.rs
+msgid "Click to reshape how the thread gets here"
+msgstr "点按以调整线到达这里的路线"
+
+#: src/studio/app.rs
+msgid "Reshape this connection"
+msgstr "调整这段连接"
+
+#: src/studio/app.rs
+msgid "Thread route point {n}"
+msgstr "走线路线点 {n}"
+
+#: src/studio/app.rs
+msgid "Drag to add a point to the thread's route"
+msgstr "拖移以在线的路线上添加一个点"
+
+#: src/studio/app.rs
+msgid "Exit Group"
+msgstr "退出编组"
+
+#: src/studio/app.rs
+msgid "Leave this group (Esc)"
+msgstr "离开此编组（Esc）"
+
+#: src/studio/app.rs
+msgid "Click a path's outline to add a point · Option deletes points instead"
+msgstr "点按路径的轮廓添加点 · 按住 Option 改为删除点"
+
+#: src/studio/app.rs
+msgid "Click a point to delete it · Option adds points instead"
+msgstr "点按一个点将其删除 · 按住 Option 改为添加点"
+
+#: src/studio/app.rs
+msgid "Click a shape to edit its points"
+msgstr "点按一个形状以编辑其锚点"
+
+#: src/studio/app.rs
+msgid "Click a smooth point for a corner · drag from a point for smooth handles · drag a handle to move it alone, click its end to take it in · drag a curve to bend it"
+msgstr "点按平滑点变为角点 · 从点拖出平滑手柄 · 拖移手柄可单独移动它，点按其末端可收回 · 拖移曲线使其弯曲"
+
+#: src/studio/app.rs
+msgid "Lettering is edited with its text settings, not point by point."
+msgstr "文字通过文字设置编辑，而不是逐点编辑。"
+
+#: src/studio/app.rs
+msgid "Drag across the fill to set the stitch direction · Shift snaps to 15° · Esc to finish"
+msgstr "在填充上拖移以设定针迹方向 · Shift 以 15° 为步进 · Esc 完成"
+
+#: src/studio/app.rs
+msgid "Select a Fill object, then drag to set its stitch direction"
+msgstr "选择一个填充对象，然后拖移以设定其针迹方向"
+
+#: src/studio/app.rs
+msgid "{agent} is working here, from the chat in “{document}”."
+msgstr "{agent} 正在这里工作，来自“{document}”中的对话。"
+
+#: src/studio/attach.rs
+msgid "(image)"
+msgstr "（图片）"
+
+#: src/studio/attach.rs
+msgid "Couldn't attach {file}: it isn't an image that can be read."
+msgstr "无法附加 {file}：它不是可读取的图片。"
+
+#: src/studio/attach.rs
+msgid "Couldn't attach that: it isn't an image that can be read."
+msgstr "无法附加：它不是可读取的图片。"
+
+#: src/studio/attach.rs
+msgid "Couldn't attach {file}: {error}"
+msgstr "无法附加 {file}：{error}"
+
+#: src/studio/attach.rs
+msgid "Couldn't attach that: {error}"
+msgstr "无法附加：{error}"
+
+#: src/studio/brush.rs
+msgid "Paint a line: it's smoothed and sewn as satin (or a run) · end where you began to close it · Smoothness and width in the bar above"
+msgstr "画一条线：它会被平滑并以缎纹（或平针）绣出 · 在起点结束可将其闭合 · 平滑度和宽度在上方栏中"
+
+#: src/studio/brush.rs
+msgid "Painted a satin line {width} mm wide ({n} points)."
+msgstr "已画出一条 {width} 毫米宽的缎纹线（{n} 个点）。"
+
+#: src/studio/brush.rs
+msgid "Painted a closed satin line {width} mm wide ({n} points)."
+msgstr "已画出一条 {width} 毫米宽的闭合缎纹线（{n} 个点）。"
+
+#: src/studio/brush.rs
+msgid "Painted a running-stitch line ({n} points)."
+msgstr "已画出一条平针线（{n} 个点）。"
+
+#: src/studio/brush.rs
+msgid "Painted a closed running-stitch line ({n} points)."
+msgstr "已画出一条闭合平针线（{n} 个点）。"
+
+#: src/studio/brush.rs
+msgid "Couldn't add the line: {error}"
+msgstr "无法添加线条：{error}"
+
+#: src/studio/brush.rs src/studio/dock.rs src/studio/shapes.rs src/studio/trace_ui.rs
+msgid "Width"
+msgstr "宽度"
+
+#: src/studio/brush.rs
+msgid "Satin column width. Keep it under 7 mm."
+msgstr "缎纹列宽度。保持在 7 毫米以下。"
+
+#: src/studio/brush.rs src/studio/build_tools.rs src/studio/path_tools.rs
+msgid "Smoothness"
+msgstr "平滑度"
+
+#: src/studio/brush.rs src/studio/build_tools.rs
+msgid "How much of the hand's wobble is taken out"
+msgstr "去除多少手抖"
+
+#: src/studio/build_tools.rs
+msgid "Draw a cut right across a filled shape · Alt for a straight cut (Shift: 45° steps)"
+msgstr "在填充形状上横向画一道切口 · Alt 画直线切口（Shift：45° 步进）"
+
+#: src/studio/build_tools.rs
+msgid "Draw a cut right across the selected shapes · Alt for a straight cut (Shift: 45° steps)"
+msgstr "在所选形状上横向画一道切口 · Alt 画直线切口（Shift：45° 步进）"
+
+#: src/studio/build_tools.rs
+msgid "Cut into {n} piece."
+msgid_plural "Cut into {n} pieces."
+msgstr[0] "已切成 {n} 块。"
+
+#: src/studio/build_tools.rs
+msgid "Nothing cut: {error}."
+msgstr "未切开：{error}。"
+
+#: src/studio/build_tools.rs
+msgid "Paint a filled shape: it joins the fills in the same thread that it touches · [ and ] size the brush"
+msgstr "画一个填充形状：它会与所接触的相同绣线的填充合并 · [ 和 ] 调整画笔大小"
+
+#: src/studio/build_tools.rs
+msgid "Painted onto the fill it touched."
+msgstr "已画到所接触的填充上。"
+
+#: src/studio/build_tools.rs
+msgid "Painted a new fill."
+msgstr "已画出新的填充。"
+
+#: src/studio/build_tools.rs
+msgid "Couldn't paint that: {error}"
+msgstr "无法画出：{error}"
+
+#: src/studio/build_tools.rs src/studio/dock.rs src/studio/layout.rs
+msgid "Size"
+msgstr "大小"
+
+#: src/studio/build_tools.rs
+msgid "How wide the brush paints. [ and ] change it too."
+msgstr "画笔绘画的宽度。也可以用 [ 和 ] 更改。"
+
+#: src/studio/build_tools.rs
+msgid "Select overlapping shapes first (V), then drag across their parts here"
+msgstr "先选择重叠的形状（V），然后在这里拖过它们的各部分"
+
+#: src/studio/build_tools.rs
+msgid "Drag across parts to make one shape of them · click a part to make it a shape of its own · Alt takes parts away"
+msgstr "拖过各部分将其合成一个形状 · 点按一个部分使其成为独立形状 · 按住 Alt 去除部分"
+
+#: src/studio/build_tools.rs
+msgid "Took those parts away."
+msgstr "已去除这些部分。"
+
+#: src/studio/build_tools.rs
+msgid "Made one shape of those parts."
+msgstr "已将这些部分合成一个形状。"
+
+#: src/studio/chrome.rs
+msgid "Show or Hide Layers"
+msgstr "显示或隐藏图层"
+
+#: src/studio/chrome.rs
+msgid "Show or Hide Panels"
+msgstr "显示或隐藏面板"
+
+#: src/studio/chrome.rs
+msgid "Share and Export"
+msgstr "共享和导出"
+
+#: src/studio/chrome.rs
+msgid "View Options"
+msgstr "显示选项"
+
+#: src/studio/chrome.rs
+msgid "Needle points"
+msgstr "针点"
+
+#: src/studio/chrome.rs
+msgid "Jump stitches"
+msgstr "跳针"
+
+#: src/studio/chrome.rs
+msgid "Fabric color"
+msgstr "面料颜色"
+
+#: src/studio/chrome.rs
+msgid "Your machine"
+msgstr "你的机器"
+
+#: src/studio/chrome.rs src/studio/commands.rs
+msgid "Machine files"
+msgstr "机器文件"
+
+#: src/studio/chrome.rs
+msgid "Production worksheet"
+msgstr "生产工单"
+
+#: src/studio/chrome.rs src/studio/wlan.rs
+msgid "Send to Machine"
+msgstr "发送到机器"
+
+#: src/studio/chrome.rs
+msgid "Send it to your machine: over the network, or by its USB cable"
+msgstr "发送到你的机器：通过网络或 USB 线"
+
+#: src/studio/chrome.rs
+msgid "Send to Skitch"
+msgstr "发送到 Skitch"
+
+#: src/studio/chrome.rs
+msgid "Sew it on your Skitch"
+msgstr "在你的 Skitch 上绣"
+
+#: src/studio/chrome.rs
+msgctxt "tool"
+msgid "Rotate"
+msgstr "旋转"
+
+#: src/studio/chrome.rs
+msgid "Type ({key}): click to place text, click text to edit it, click a selected path to put text on it"
+msgstr "文字（{key}）：点按放置文字，点按文字进行编辑，点按所选路径将文字放在其上"
+
+#: src/studio/chrome.rs
+msgid "Thread Color: several"
+msgstr "绣线颜色：多种"
+
+#: src/studio/chrome.rs src/studio/threads.rs
+msgid "Thread Color"
+msgstr "绣线颜色"
+
+#: src/studio/chrome.rs
+msgid "Thread: {name} · click to change"
+msgstr "绣线：{name} · 点按以更改"
+
+#: src/studio/chrome.rs src/studio/taskbar.rs
+msgid "Several threads · click to pick one for all the selected layers"
+msgstr "多种绣线 · 点按为所有所选图层选一种"
+
+#: src/studio/chrome.rs
+msgid "Select layers to set their thread color"
+msgstr "选择图层以设定其绣线颜色"
+
+#: src/studio/chrome.rs
+msgid "{agent} (Cmd+K) · working"
+msgstr "{agent}（Cmd+K）· 工作中"
+
+#: src/studio/chrome.rs src/studio/sew.rs
+msgid "Pause"
+msgstr "暂停"
+
+#: src/studio/chrome.rs
+msgid "Play"
+msgstr "播放"
+
+#: src/studio/chrome.rs
+msgid "Play the stitch-out (Space)"
+msgstr "播放刺绣过程（空格键）"
+
+#: src/studio/chrome.rs
+msgid "Scrub through the sewing order"
+msgstr "拖动浏览刺绣顺序"
+
+#: src/studio/chrome.rs
+msgid "Stitch position"
+msgstr "针迹位置"
+
+#: src/studio/chrome.rs
+msgid "Playback speed"
+msgstr "播放速度"
+
+#: src/studio/chrome.rs
+msgid "Thread"
+msgstr "绣线"
+
+#: src/studio/chrome.rs src/studio/review.rs src/studio/trace_ui.rs src/studio/wlan.rs
+msgid "{n} color"
+msgid_plural "{n} colors"
+msgstr[0] "{n} 种颜色"
+
+#: src/studio/chrome.rs src/studio/threads.rs
+msgid "{n} trim"
+msgid_plural "{n} trims"
+msgstr[0] "{n} 次剪线"
+
+#: src/studio/chrome.rs
+msgid "~{minutes} min"
+msgstr "约 {minutes} 分钟"
+
+#: src/studio/chrome.rs
+msgid "Updating stitches…"
+msgstr "正在更新针迹…"
+
+#: src/studio/chrome.rs
+msgid "Estimate at {spm} stitches/min. Planned in {ms} ms."
+msgstr "按每分钟 {spm} 针估算。规划用时 {ms} 毫秒。"
+
+#: src/studio/chrome.rs
+msgid "Units for sizes, positions, the grid and measuring"
+msgstr "尺寸、位置、网格和度量所用的单位"
+
+#: src/studio/chrome.rs
+msgid "No problems found"
+msgstr "未发现问题"
+
+#: src/studio/chrome.rs
+msgid "{n} issue"
+msgid_plural "{n} issues"
+msgstr[0] "{n} 个问题"
+
+#: src/studio/chrome.rs
+msgid "Fix"
+msgstr "修复"
+
+#: src/studio/chrome.rs
+msgid "Ask {agent} to fix these in the design"
+msgstr "让 {agent} 在图案中修复这些问题"
+
+#: src/studio/chrome.rs
+msgid "The agent is working"
+msgstr "智能体正在工作"
+
+#: src/studio/commands.rs src/studio/tabs.rs
+msgid "New document."
+msgstr "新文稿。"
+
+#: src/studio/commands.rs
+msgid "Designs"
+msgstr "图案"
+
+#: src/studio/commands.rs
+msgid "SVG artwork"
+msgstr "SVG 图稿"
+
+#: src/studio/commands.rs
+msgid "Images to trace"
+msgstr "要描摹的图像"
+
+#: src/studio/commands.rs
+msgid "{file} isn't there any more."
+msgstr "{file} 已不存在。"
+
+#: src/studio/commands.rs
+msgid "Artwork and machine files"
+msgstr "图稿和机器文件"
+
+#: src/studio/commands.rs
+msgid "Artwork"
+msgstr "图稿"
+
+#: src/studio/commands.rs
+msgid "Stitch settings copied. Select other objects and Paste Stitch Settings."
+msgstr "已拷贝针迹设置。选择其他对象，然后选择“粘贴针迹设置”。"
+
+#: src/studio/commands.rs
+msgid "No heavy spots: at most {peak} stitches per mm²."
+msgstr "没有过密的地方：每平方毫米最多 {peak} 针。"
+
+#: src/studio/commands.rs
+msgid "Yellow to red: {heavy} to {too_heavy} stitches per mm² and up (peak {peak}). Two fills on top of each other, or dense satin over fill, get there."
+msgstr "黄到红：每平方毫米 {heavy} 到 {too_heavy} 针及以上（峰值 {peak}）。两层填充叠在一起，或在填充上绣密集缎纹，就会到这个程度。"
+
+#: src/studio/crash.rs
+msgid "Crash logs are kept in {folder}."
+msgstr "崩溃日志存放在 {folder}。"
+
+#: src/studio/crash.rs
+msgid "There's no settings folder to keep crash logs in."
+msgstr "没有可存放崩溃日志的设置文件夹。"
+
+#: src/studio/crash.rs
+msgid "ZigZag stopped unexpectedly last time"
+msgstr "ZigZag 上次意外退出"
+
+#: src/studio/crash.rs
+msgid "It kept a short log of what went wrong. Reporting it helps get the problem fixed: a GitHub issue opens with the gist of the log already in it, and the log file is shown so you can attach it. Nothing is sent unless you post it."
+msgstr "它保留了一份简短的出错日志。报告它有助于修复问题：会打开一个已填好日志要点的 GitHub 问题，并显示日志文件以便你附上。除非你发布，否则不会发送任何内容。"
+
+#: src/studio/crash.rs
+msgid "Report on GitHub…"
+msgstr "在 GitHub 上报告…"
+
+#: src/studio/crash.rs
+msgid "Not Now"
+msgstr "以后再说"
+
+#: src/studio/crash.rs src/studio/mcp_chip.rs src/studio/settings.rs
+msgid "Show Log"
+msgstr "显示日志"
+
+#: src/studio/curvature.rs
+msgid "Drew a shape through {n} point."
+msgid_plural "Drew a shape through {n} points."
+msgstr[0] "已画出经过 {n} 个点的形状。"
+
+#: src/studio/curvature.rs
+msgid "Drew a line through {n} point."
+msgid_plural "Drew a line through {n} points."
+msgstr[0] "已画出经过 {n} 个点的线条。"
+
+#: src/studio/curvature.rs src/studio/pen.rs
+msgid "Couldn't add the drawing: {error}"
+msgstr "无法添加绘图：{error}"
+
+#: src/studio/dock.rs
+msgid "Setup"
+msgstr "设置"
+
+#: src/studio/dock.rs
+msgid "{panel} panel"
+msgstr "{panel}面板"
+
+#: src/studio/dock.rs
+msgid "Agent:"
+msgstr "智能体："
+
+#: src/studio/dock.rs
+msgid "{panel} tab"
+msgstr "{panel}标签页"
+
+#: src/studio/dock.rs
+msgid "Choose Agent"
+msgstr "选择智能体"
+
+#: src/studio/dock.rs
+msgid "Collapse to Icons"
+msgstr "折叠为图标"
+
+#: src/studio/dock.rs
+msgid "Collapse to icons"
+msgstr "折叠为图标"
+
+#: src/studio/dock.rs
+msgid "{panel} menu"
+msgstr "{panel}菜单"
+
+#: src/studio/dock.rs
+msgid "New Chat"
+msgstr "新对话"
+
+#: src/studio/dock.rs
+msgid "New chat: the agent forgets this conversation"
+msgstr "新对话：智能体会忘记这次对话"
+
+#: src/studio/dock.rs
+msgid "Chat History"
+msgstr "对话历史"
+
+#: src/studio/dock.rs
+msgid "Earlier chats about this design"
+msgstr "关于此图案的早先对话"
+
+#: src/studio/dock.rs src/studio/slash.rs
+msgid "No earlier chats about this design yet."
+msgstr "还没有关于此图案的早先对话。"
+
+#: src/studio/dock.rs src/studio/slash.rs
+msgid "Untitled chat"
+msgstr "未命名对话"
+
+#: src/studio/dock.rs
+msgid "{agent} · {n} line"
+msgid_plural "{agent} · {n} lines"
+msgstr[0] "{agent} · {n} 行"
+
+#: src/studio/dock.rs
+msgid "Auto-Hide"
+msgstr "自动隐藏"
+
+#: src/studio/dock.rs
+msgid "Put the panel away when you click the canvas or pick another tool. The Agent button brings it back, with a dot when there's a reply."
+msgstr "点按画布或选择其他工具时收起面板。“智能体”按钮可将其调出，有回复时会显示一个圆点。"
+
+#: src/studio/dock.rs
+msgid "List in Sewing Order"
+msgstr "按刺绣顺序列出"
+
+#: src/studio/dock.rs
+msgid "List the layers as they sew, the first at the top. Off: what's on top is at the top, as in Illustrator."
+msgstr "按刺绣顺序列出图层，最先绣的在最上面。关闭时：位于顶层的在最上面，与 Illustrator 相同。"
+
+#: src/studio/dock.rs
+msgid "Auto-Adjust"
+msgstr "自动调整"
+
+#: src/studio/dock.rs
+msgid "Keep the stitch types to one row: those that don't fit are behind …. Off: they all show, on more rows."
+msgstr "将针迹类型保持在一行：放不下的收在 … 中。关闭：全部显示，分多行。"
+
+#: src/studio/dock.rs
+msgid "Show Palette"
+msgstr "显示色板"
+
+#: src/studio/dock.rs
+msgid "Match All to {palette}"
+msgstr "全部匹配到{palette}"
+
+#: src/studio/dock.rs src/studio/threads.rs
+msgid "Change every color in the design to the nearest one in this palette"
+msgstr "将图案中的每种颜色改为此色板中最接近的颜色"
+
+#: src/studio/dock.rs
+msgid "Expand"
+msgstr "展开"
+
+#: src/studio/dock.rs
+msgid "Collapse"
+msgstr "折叠"
+
+#: src/studio/dock.rs
+msgid "Dock Left"
+msgstr "停靠到左侧"
+
+#: src/studio/dock.rs
+msgid "Dock Right"
+msgstr "停靠到右侧"
+
+#: src/studio/dock.rs
+msgid "Float"
+msgstr "浮动"
+
+#: src/studio/dock.rs
+msgid "Separate {panel}"
+msgstr "分离{panel}"
+
+#: src/studio/dock.rs
+msgid "Hide Panel"
+msgstr "隐藏面板"
+
+#: src/studio/dock.rs
+msgid "{panel} panel height"
+msgstr "{panel}面板高度"
+
+#: src/studio/dock.rs
+msgid "Drag to set this panel's height; double-click to fit what's in it"
+msgstr "拖移以设定此面板的高度；连按两次以适合其内容"
+
+#: src/studio/dock.rs
+msgid "Expand Panels"
+msgstr "展开面板"
+
+#: src/studio/dock.rs
+msgid "Expand the panels"
+msgstr "展开面板"
+
+#: src/studio/dock.rs
+msgid "Agent panel divider"
+msgstr "智能体面板分隔条"
+
+#: src/studio/dock.rs
+msgid "No layers yet. Open or drop an SVG, add text, or draw with the pen."
+msgstr "还没有图层。打开或拖入一个 SVG、添加文字，或用钢笔绘制。"
+
+#: src/studio/dock.rs
+msgid "{label}: {n} layer, {stitches} stitches. Click to select them. (In the file they're grouped with {more} more, listed apart: other layers are sewn between.)"
+msgid_plural "{label}: {n} layers, {stitches} stitches. Click to select them. (In the file they're grouped with {more} more, listed apart: other layers are sewn between.)"
+msgstr[0] "{label}：{n} 个图层，{stitches} 针。点按以选择它们。（在文件中它们与另外 {more} 个编组在一起，分开列出：中间夹着其他图层。）"
+
+#: src/studio/dock.rs
+msgid "{label}: {n} layer, {stitches} stitches. Click to select the group."
+msgid_plural "{label}: {n} layers, {stitches} stitches. Click to select the group."
+msgstr[0] "{label}：{n} 个图层，{stitches} 针。点按以选择该编组。"
+
+#: src/studio/dock.rs
+msgid "hidden"
+msgstr "已隐藏"
+
+#: src/studio/dock.rs
+msgid "off"
+msgstr "关"
+
+#: src/studio/dock.rs
+msgid "Layer name"
+msgstr "图层名称"
+
+#: src/studio/dock.rs src/studio/settings.rs
+msgid "Add"
+msgstr "添加"
+
+#: src/studio/dock.rs
+msgid "Draw with Pen"
+msgstr "用钢笔绘制"
+
+#: src/studio/dock.rs
+msgid "Sew earlier"
+msgstr "提前绣"
+
+#: src/studio/dock.rs
+msgid "Sew later"
+msgstr "延后绣"
+
+#: src/studio/dock.rs
+msgid "Renamed to {name}."
+msgstr "已重命名为 {name}。"
+
+#: src/studio/dock.rs
+msgid "Couldn't rename it: {error}."
+msgstr "无法重命名：{error}。"
+
+#: src/studio/dock.rs
+msgid "Nothing selected"
+msgstr "未选择"
+
+#: src/studio/dock.rs
+msgid "Sew Last"
+msgstr "最后绣"
+
+#: src/studio/dock.rs
+msgid "No problems found."
+msgstr "未发现问题。"
+
+#: src/studio/dock.rs
+msgid "Issue: {name}"
+msgstr "问题：{name}"
+
+#: src/studio/dock.rs
+msgid "{group} · {n} object"
+msgid_plural "{group} · {n} objects"
+msgstr[0] "{group} · {n} 个对象"
+
+#: src/studio/dock.rs src/studio/layout.rs src/studio/trace_ui.rs
+msgid "{n} object"
+msgid_plural "{n} objects"
+msgstr[0] "{n} 个对象"
+
+#: src/studio/dock.rs src/studio/review.rs src/studio/sew.rs src/studio/wlan.rs
+msgid "{count} stitch"
+msgid_plural "{count} stitches"
+msgstr[0] "{count} 针"
+
+#: src/studio/dock.rs
+msgid "Showing {name}'s settings. Stitch types apply to all."
+msgstr "显示的是 {name} 的设置。针迹类型应用于全部。"
+
+#: src/studio/dock.rs
+msgid "Click again to turn its stitching off."
+msgstr "再次点按可关闭其刺绣。"
+
+#: src/studio/dock.rs
+msgid "Off: not stitched. Pick a stitch type to stitch it."
+msgstr "关闭：不刺绣。选择一种针迹类型即可刺绣。"
+
+#: src/studio/dock.rs src/studio/rotate.rs src/studio/shapes.rs
+msgid "Angle"
+msgstr "角度"
+
+#: src/studio/dock.rs
+msgid "Draw"
+msgstr "绘制"
+
+#: src/studio/dock.rs
+msgid "Drag across the shape to set the angle (G)"
+msgstr "在形状上拖移以设定角度（G）"
+
+#: src/studio/dock.rs src/studio/swatches.rs
+msgid "Spacing"
+msgstr "间距"
+
+#: src/studio/dock.rs
+msgid "Row spacing: smaller is denser"
+msgstr "行距：越小越密"
+
+#: src/studio/dock.rs src/studio/shapes.rs
+msgid "Length"
+msgstr "长度"
+
+#: src/studio/dock.rs
+msgid "Longest stitch in a row"
+msgstr "一行中最长的针迹"
+
+#: src/studio/dock.rs
+msgid "Pull comp."
+msgstr "拉力补偿"
+
+#: src/studio/dock.rs
+msgid "Extends rows at the edges to counter fabric pulling in"
+msgstr "在边缘延长各行，抵消面料向内收缩"
+
+#: src/studio/dock.rs
+msgid "Underlay"
+msgstr "打底"
+
+#: src/studio/dock.rs
+msgid "Edge walk + rows"
+msgstr "边缘走线 + 行"
+
+#: src/studio/dock.rs
+msgid "Stabilizing rows"
+msgstr "稳定行"
+
+#: src/studio/dock.rs
+msgid "Longest stitch along the motif"
+msgstr "沿花纹的最长针迹"
+
+#: src/studio/dock.rs
+msgid "Shape"
+msgstr "形状"
+
+#: src/studio/dock.rs
+msgid "Column"
+msgstr "列"
+
+#: src/studio/dock.rs
+msgid "Border"
+msgstr "边框"
+
+#: src/studio/dock.rs
+msgctxt "satin"
+msgid "Columns"
+msgstr "列"
+
+#: src/studio/dock.rs
+msgid "Strokes"
+msgstr "笔画"
+
+#: src/studio/dock.rs
+msgid "Overlapping"
+msgstr "重叠"
+
+#: src/studio/dock.rs
+msgid "This text is set to overlapping strokes, which are no longer offered: they leave more seams and piled satin than columns. Strokes puts it back."
+msgstr "此文字设为重叠笔画，该选项已不再提供：它比列产生更多接缝和堆叠的缎纹。选择“笔画”可将其恢复。"
+
+#: src/studio/dock.rs src/studio/layout.rs src/studio/shapes.rs
+msgid "Corners"
+msgstr "拐角"
+
+#: src/studio/dock.rs src/studio/trace_ui.rs
+msgid "Auto"
+msgstr "自动"
+
+#: src/studio/dock.rs
+msgctxt "corners"
+msgid "Mitred"
+msgstr "斜接"
+
+#: src/studio/dock.rs
+msgctxt "corners"
+msgid "Cut"
+msgstr "切开"
+
+#: src/studio/dock.rs
+msgid "Mitred: each stroke of a letter is its own column, and where two meet at a corner both end on the line between them. Cut: the shape is cut into columns where its strokes part, corners squared, one stroke running on and the other ending against it. Auto: mitred, unless a corner is too sharp for a mitre to sew cleanly (the point of a V) or a join can't be read clearly, when it's cut. Cut is the default."
+msgstr "斜接：字母的每一笔都是单独的一列，两笔在拐角相遇时都止于它们之间的分界线。切开：在笔画分开处把形状切成列，拐角为方角，一笔继续延伸，另一笔抵着它结束。自动：采用斜接，但若拐角太尖而无法干净地斜接（如 V 的尖端），或无法清楚识别连接处，则切开。默认为“切开”。"
+
+#: src/studio/dock.rs
+msgid "S-stitch"
+msgstr "S 形针"
+
+#: src/studio/dock.rs
+msgid "Zig-zag"
+msgstr "之字形"
+
+#: src/studio/dock.rs
+msgid "Add a thread: the column is split across its width, one strip per thread"
+msgstr "添加一种绣线：列沿宽度拆分，每种绣线一条"
+
+#: src/studio/dock.rs
+msgid "Remove the last thread"
+msgstr "移除最后一种绣线"
+
+#: src/studio/dock.rs
+msgid "one"
+msgstr "一种"
+
+#: src/studio/dock.rs
+msgid "Density"
+msgstr "密度"
+
+#: src/studio/dock.rs
+msgid "Distance between zigzags (auto-adjusted for width unless set)"
+msgstr "之字之间的距离（未设定时随宽度自动调整）"
+
+#: src/studio/dock.rs
+msgid "Extra width per side; satins pull in narrower than drawn"
+msgstr "每侧额外的宽度；缎纹绣出来会比绘制的窄"
+
+#: src/studio/dock.rs src/studio/settings.rs
+msgid "Automatic"
+msgstr "自动"
+
+#: src/studio/dock.rs
+msgid "None under {width} mm on this fabric, center walk to 4 mm, contour + zigzag above"
+msgstr "在此面料上，{width} 毫米以下无打底，4 毫米以下中心走线，以上用轮廓 + 之字形"
+
+#: src/studio/dock.rs
+msgctxt "underlay"
+msgid "Center"
+msgstr "中心"
+
+#: src/studio/dock.rs
+msgid "A run down the middle: anchors narrow columns"
+msgstr "沿中间走一道平针：固定窄列"
+
+#: src/studio/dock.rs
+msgid "Runs just inside both edges: crisp edges on wide columns"
+msgstr "紧贴两侧边缘内走线：让宽列边缘清晰"
+
+#: src/studio/dock.rs
+msgid "Zigzag"
+msgstr "之字形"
+
+#: src/studio/dock.rs
+msgid "Sparse zigzag: lifts and supports wide columns"
+msgstr "稀疏之字形：托起并支撑宽列"
+
+#: src/studio/dock.rs
+msgid "Curves"
+msgstr "曲线"
+
+#: src/studio/dock.rs
+msgid "Short stitches"
+msgstr "短针"
+
+#: src/studio/dock.rs
+msgid "Shortens every other stitch on the inside of tight curves"
+msgstr "在急弯内侧每隔一针缩短一针"
+
+#: src/studio/dock.rs
+msgid "Even"
+msgstr "均匀"
+
+#: src/studio/dock.rs
+msgid "Each step along the column is shared between the stitch over and the stitch back, so both slant the same. Off: one stitch goes straight across and the next takes the whole step."
+msgstr "沿列的每一步由去针和回针平分，使两者倾斜相同。关闭时：一针直接横过，下一针走完整一步。"
+
+#: src/studio/dock.rs
+msgid "Lean"
+msgstr "倾斜"
+
+#: src/studio/dock.rs
+msgid "How far the stitches lean from square across the column. A few degrees stops them sinking between a knit's rows; more shows a slant, like a leaf's veins."
+msgstr "针迹相对于列横向方向的倾斜程度。倾斜几度可防止针迹陷入针织面料的线圈之间；更大则显出斜纹，像叶脉一样。"
+
+#: src/studio/dock.rs
+msgid "Auto split"
+msgstr "自动分割"
+
+#: src/studio/dock.rs
+msgid "Split stitches longer than this so wide columns don't snag"
+msgstr "将比此值长的针迹分割，以免宽列勾线"
+
+#: src/studio/dock.rs
+msgid "Split length"
+msgstr "分割长度"
+
+#: src/studio/dock.rs src/studio/lettering.rs
+msgid "Style"
+msgstr "样式"
+
+#: src/studio/dock.rs
+msgid "Rings"
+msgstr "环形"
+
+#: src/studio/dock.rs
+msgid "Spiral"
+msgstr "螺旋"
+
+#: src/studio/dock.rs
+msgid "Distance between the outline-following rows"
+msgstr "沿轮廓各行之间的距离"
+
+#: src/studio/dock.rs
+msgid "Distance between prongs"
+msgstr "齿之间的距离"
+
+#: src/studio/dock.rs
+msgid "Prong"
+msgstr "齿"
+
+#: src/studio/dock.rs
+msgid "Prong length"
+msgstr "齿长"
+
+#: src/studio/dock.rs
+msgid "Cover"
+msgstr "覆盖"
+
+#: src/studio/dock.rs
+msgid "Satin cover width"
+msgstr "缎纹覆盖宽度"
+
+#: src/studio/dock.rs
+msgid "Under the cover"
+msgstr "覆盖下方"
+
+#: src/studio/dock.rs
+msgid "How close the wandering line comes to itself"
+msgstr "蜿蜒线与自身的最近距离"
+
+#: src/studio/dock.rs
+msgid "Distance between the rows"
+msgstr "行之间的距离"
+
+#: src/studio/dock.rs
+msgid "Cell"
+msgstr "格"
+
+#: src/studio/dock.rs
+msgid "Size of each X"
+msgstr "每个 X 的大小"
+
+#: src/studio/dock.rs
+msgid "Stripes"
+msgstr "条纹"
+
+#: src/studio/dock.rs
+msgid "Remove this stripe"
+msgstr "移除此条纹"
+
+#: src/studio/dock.rs
+msgid "+ Stripe"
+msgstr "+ 条纹"
+
+#: src/studio/dock.rs
+msgid "The stripes repeat mirrored: a b c b a b c…"
+msgstr "条纹镜像重复：a b c b a b c…"
+
+#: src/studio/dock.rs
+msgid "Row spacing within each stripe"
+msgstr "每条条纹内的行距"
+
+#: src/studio/dock.rs
+msgid "Passes"
+msgstr "遍数"
+
+#: src/studio/dock.rs src/studio/taskbar.rs
+msgid "Single"
+msgstr "单遍"
+
+#: src/studio/dock.rs src/studio/taskbar.rs
+msgid "Triple"
+msgstr "三遍"
+
+#: src/studio/dock.rs
+msgid "This object won't be stitched."
+msgstr "此对象不会被绣出。"
+
+#: src/studio/dock.rs
+msgid "Reset to Defaults"
+msgstr "恢复默认"
+
+#: src/studio/dock.rs
+msgid "Back to the fabric's defaults for this stitch type"
+msgstr "恢复此面料对该针迹类型的默认值"
+
+#: src/studio/dock.rs
+msgctxt "marker"
+msgid "Start"
+msgstr "起点"
+
+#: src/studio/dock.rs
+msgid "End"
+msgstr "终点"
+
+#: src/studio/dock.rs
+msgid "Click on the outline where this object should start sewing (drag the marker to move it)"
+msgstr "点按轮廓上此对象开始刺绣的位置（拖移标记可移动它）"
+
+#: src/studio/dock.rs
+msgid "Click on the outline where this object should finish (the thread goes on from there)"
+msgstr "点按轮廓上此对象结束的位置（线从那里继续）"
+
+#: src/studio/dock.rs
+msgid "Clear"
+msgstr "清除"
+
+#: src/studio/dock.rs
+msgid "Let the planner choose where to start and end"
+msgstr "让规划器选择起点和终点"
+
+#: src/studio/dock.rs
+msgid "Trim Before"
+msgstr "之前剪线"
+
+#: src/studio/dock.rs
+msgid "Cut before this object if a thread is running; turn off to let the planner decide"
+msgstr "如果有线正在走，在此对象之前剪线；关闭则由规划器决定"
+
+#: src/studio/dock.rs
+msgid "Trim After"
+msgstr "之后剪线"
+
+#: src/studio/dock.rs
+msgid "Cut the thread after this object, even if the next one is close"
+msgstr "在此对象之后剪线，即使下一个很近"
+
+#: src/studio/dock.rs src/studio/review.rs src/studio/sew.rs
+msgid "Stop"
+msgstr "停止"
+
+#: src/studio/dock.rs
+msgid "Pause the machine after this object (to lay foam, or trim appliqué fabric)"
+msgstr "在此对象之后暂停机器（以便铺泡棉或修剪贴布）"
+
+#: src/studio/dock.rs
+msgid "Click on the object's outline where it should start sewing. Esc cancels."
+msgstr "点按对象轮廓上开始刺绣的位置。按 Esc 取消。"
+
+#: src/studio/dock.rs
+msgid "Click on the object's outline where it should finish. Esc cancels."
+msgstr "点按对象轮廓上结束的位置。按 Esc 取消。"
+
+#: src/studio/dock.rs
+msgid "Nothing to sew yet."
+msgstr "还没有可绣的内容。"
+
+#: src/studio/dock.rs
+msgid "{thread} · stop"
+msgstr "{thread} · 停止"
+
+#: src/studio/dock.rs
+msgid "Change this block's thread"
+msgstr "更改此块的绣线"
+
+#: src/studio/dock.rs
+msgid "Sews: {objects}"
+msgstr "绣：{objects}"
+
+#: src/studio/dock.rs
+msgid "Fabric"
+msgstr "面料"
+
+#: src/studio/dock.rs
+msgid "Hoop"
+msgstr "绣框"
+
+#: src/studio/dock.rs
+msgctxt "hoop"
+msgid "Custom"
+msgstr "自定"
+
+#: src/studio/dock.rs
+msgid "Any other frame: type its sewing field's width and height"
+msgstr "其他任何绣框：输入其刺绣区域的宽度和高度"
+
+#: src/studio/dock.rs src/studio/settings.rs
+msgid "Width of the hoop's sewing field"
+msgstr "绣框刺绣区域的宽度"
+
+#: src/studio/dock.rs src/studio/settings.rs
+msgid "Height of the hoop's sewing field"
+msgstr "绣框刺绣区域的高度"
+
+#: src/studio/dock.rs
+msgid "Hoop height"
+msgstr "绣框高度"
+
+#: src/studio/dock.rs
+msgid "Remove overlaps"
+msgstr "去除重叠"
+
+#: src/studio/dock.rs
+msgid "Don't fill areas that objects on top will cover (keeps 0.5 mm of overlap)"
+msgstr "不填充会被上层对象覆盖的区域（保留 0.5 毫米重叠）"
+
+#: src/studio/dock.rs src/studio/simplify.rs
+msgid "Order"
+msgstr "顺序"
+
+#: src/studio/dock.rs
+msgid "Cap order"
+msgstr "帽子顺序"
+
+#: src/studio/dock.rs
+msgid "Sew from the center out and the bottom up, grouping colors, so puckering is pushed away"
+msgstr "从中心向外、从下往上绣，并按颜色归组，把起皱推向外侧"
+
+#: src/studio/dock.rs
+msgid "Travel"
+msgstr "走线"
+
+#: src/studio/dock.rs
+msgid "Sew over fill"
+msgstr "在填充上走线"
+
+#: src/studio/dock.rs
+msgid "Where the thread can't get from one part of an object to the next out of sight (under stitches still to come, or under what's sewn on top): off, it's cut; on, it's sewn over the fill already there. On saves cuts, and the running stitch shows on top of the fill."
+msgstr "当线无法在看不见的地方（尚未绣的针迹下方，或上层所绣内容下方）从对象的一部分走到下一部分时：关闭则剪线；打开则在已绣的填充上走线。打开可减少剪线，但平针会露在填充上面。"
+
+#: src/studio/dock.rs src/studio/mcp_chip.rs src/studio/sew.rs src/studio/wlan.rs
+msgid "Connect"
+msgstr "连接"
+
+#: src/studio/dock.rs
+msgid "Sew across gaps up to this long with running stitches instead of cutting the thread, between objects or the parts of one. These stitches show: they light up on the canvas as you drag. (Travel that's out of sight, under a fill or what's sewn on top, is made anyway.)"
+msgstr "对象之间或同一对象各部分之间不超过此长度的间隙，用平针跨过而不剪线。这些针迹会露出：拖移时它们会在画布上高亮。（看不见的走线，即在填充或上层所绣内容下方的，无论如何都会走。）"
+
+#: src/studio/dock.rs
+msgid "Connect gaps"
+msgstr "连接间隙"
+
+#: src/studio/dock.rs
+msgid "Blend"
+msgstr "融合"
+
+#: src/studio/dock.rs
+msgid "Sew across gaps up to this long where the thread is close in color to what it crosses: the same thread, a lighter or darker one, or cloth of its own color. The plainer it would show, the less far it goes (light red on red a bit over half this; white on black not at all). Judged against Preview on for bare cloth, so set that to the cloth's color."
+msgstr "当线的颜色与所跨过的内容相近时（同一种绣线、更浅或更深的绣线，或同色的面料），跨过不超过此长度的间隙。越显眼，跨得越短（红底上的浅红约为此值的一半多一点；黑底上的白色则完全不跨）。以“预览底色”作为裸面料的颜色来判断，所以请把它设为面料的颜色。"
+
+#: src/studio/dock.rs
+msgid "Blend gaps"
+msgstr "融合间隙"
+
+#: src/studio/dock.rs
+msgid "No gaps where the thread blends in"
+msgstr "没有线能融入的间隙"
+
+#: src/studio/dock.rs
+msgid "{n} more cut saved where the thread blends in"
+msgid_plural "{n} more cuts saved where the thread blends in"
+msgstr[0] "在线能融入的地方又省去 {n} 次剪线"
+
+#: src/studio/dock.rs
+msgid "Preview on"
+msgstr "预览底色"
+
+#: src/studio/dock.rs
+msgid "Your hat's color, for the preview (saved with the design; doesn't change the stitches)"
+msgstr "你帽子的颜色，用于预览（随图案存储；不会改变针迹）"
+
+#: src/studio/dock.rs
+msgid "{n} more setting: Show advanced settings, in Settings › General."
+msgid_plural "{n} more settings: Show advanced settings, in Settings › General."
+msgstr[0] "另有 {n} 项设置：在“设置 › 通用”中打开“显示高级设置”。"
+
+#: src/studio/dock.rs src/studio/lasso.rs
+msgid "Nothing selected."
+msgstr "未选择。"
+
+#: src/studio/dock.rs
+msgid "{n} cut down to {cuts}"
+msgid_plural "{n} cuts down to {cuts}"
+msgstr[0] "{n} 次剪线减少到 {cuts} 次"
+
+#: src/studio/dock.rs
+msgid "{n} cut: none this short"
+msgid_plural "{n} cuts: none this short"
+msgstr[0] "{n} 次剪线：没有这么短的"
+
+#: src/studio/dock.rs
+msgid "{n} cut: drag to sew across the short ones"
+msgid_plural "{n} cuts: drag to sew across the short ones"
+msgstr[0] "{n} 次剪线：拖移以跨过较短的"
+
+#: src/studio/dock.rs
+msgid "No cuts"
+msgstr "无剪线"
+
+#: src/studio/dock.rs
+msgid "Pattern"
+msgstr "图样"
+
+#: src/studio/dock.rs
+msgid "None. Draw a small line, select it with this shape, and choose Object › Use as Motif."
+msgstr "无。画一条小线条，与此形状一起选中，然后选择“对象 › 用作花纹”。"
+
+#: src/studio/dock.rs src/studio/wlan.rs
+msgid "Remove"
+msgstr "移除"
+
+#: src/studio/dock.rs
+msgid "Back to a plain fill"
+msgstr "恢复为普通填充"
+
+#: src/studio/dock.rs
+msgid "Take the motif off (it stops sewing)"
+msgstr "去掉花纹（它将不再绣出）"
+
+#: src/studio/dock.rs
+msgid "How big the motif is (its longer side)"
+msgstr "花纹的大小（较长的一边）"
+
+#: src/studio/dock.rs
+msgid "Tile"
+msgstr "拼贴"
+
+#: src/studio/dock.rs
+msgid "How far apart the copies are, across"
+msgstr "副本之间的横向间距"
+
+#: src/studio/dock.rs
+msgid "How far apart the rows of copies are"
+msgstr "副本各行之间的间距"
+
+#: src/studio/dock.rs
+msgid "Fit"
+msgstr "适合"
+
+#: src/studio/dock.rs
+msgid "Copies touching: the tile the motif's own size"
+msgstr "副本相接：拼贴与花纹本身大小相同"
+
+#: src/studio/dock.rs src/studio/settings.rs
+msgid "Layout"
+msgstr "布局"
+
+#: src/studio/eyedropper.rs
+msgid "Click an object first, to read its thread and settings."
+msgstr "先点按一个对象，读取它的线和设置。"
+
+#: src/studio/eyedropper.rs
+msgid "Read {object}: Alt-click an object to give it this thread and these settings."
+msgstr "已读取 {object}：按住 Alt 点按对象，赋予它这条线和这些设置。"
+
+#: src/studio/eyedropper.rs
+msgid "Nothing to change: it's sewn that way already."
+msgstr "无需更改：已经是这样缝的。"
+
+#: src/studio/eyedropper.rs
+msgid "Eyedropper: {n} object given the thread."
+msgid_plural "Eyedropper: {n} objects given the thread."
+msgstr[0] "吸管：已将线赋予 {n} 个对象。"
+
+#: src/studio/eyedropper.rs
+msgid "Eyedropper: {n} object given the thread and stitch settings."
+msgid_plural "Eyedropper: {n} objects given the thread and stitch settings."
+msgstr[0] "吸管：已将线和针迹设置赋予 {n} 个对象。"
+
+#: src/studio/file_dialog.rs
+msgid "Exported {file}"
+msgstr "已导出 {file}"
+
+#: src/studio/file_dialog.rs
+msgid "Couldn't export {file}: {error}"
+msgstr "无法导出 {file}：{error}"
+
+#: src/studio/flyout.rs
+msgid "Direct Selection Tools"
+msgstr "直接选择工具"
+
+#: src/studio/flyout.rs
+msgid "Pen Tools"
+msgstr "钢笔工具"
+
+#: src/studio/flyout.rs
+msgid "Shape Tools"
+msgstr "形状工具"
+
+#: src/studio/flyout.rs
+msgid "Brush Tools"
+msgstr "画笔工具"
+
+#: src/studio/flyout.rs
+msgid "Shape Builder Tools"
+msgstr "形状生成器工具"
+
+#: src/studio/flyout.rs
+msgid "Eyedropper Tools"
+msgstr "吸管工具"
+
+#: src/studio/flyout.rs
+msgid "{tool} Tool"
+msgstr "{tool}工具"
+
+#: src/studio/flyout.rs
+msgid "{tool} · hold or right-click for the group"
+msgstr "{tool} · 按住或右键点按以显示工具组"
+
+#: src/studio/flyout.rs
+msgid "{tool} ({key}) · hold or right-click for the group"
+msgstr "{tool}（{key}）· 按住或右键点按以显示工具组"
+
+#: src/studio/flyout.rs
+msgid "Tear Off"
+msgstr "拖出"
+
+#: src/studio/flyout.rs
+msgid "Tear off: the group as a toolbar of its own"
+msgstr "拖出：将工具组作为单独的工具栏"
+
+#: src/studio/flyout.rs
+msgid "Close {group}"
+msgstr "关闭{group}"
+
+#: src/studio/fonts.rs
+msgid "the download of {font} didn't match the catalogue (it may have been cut short)"
+msgstr "{font} 的下载与目录不符（可能未下载完整）"
+
+#: src/studio/fonts.rs
+msgid "there's no settings folder to keep it in"
+msgstr "没有可存放它的设置文件夹"
+
+#: src/studio/fonts.rs src/studio/sew.rs
+msgid "{list} and {last}"
+msgstr "{list}和{last}"
+
+#: src/studio/fonts.rs
+msgid "The lettering is in a font only this computer has ({names}). Elsewhere it's shown in a font like it until that one's installed. The machine files sew the same either way."
+msgid_plural "The lettering is in fonts only this computer has ({names}). Elsewhere it's shown in fonts like them until they're installed. The machine files sew the same either way."
+msgstr[0] "文字使用的字体只有这台电脑上有（{names}）。在其他地方，安装该字体之前会以相似字体显示。无论哪种情况，机器文件绣出来都一样。"
+
+#: src/studio/fonts.rs
+msgid "Downloading the font {font}…"
+msgstr "正在下载字体 {font}…"
+
+#: src/studio/fonts.rs
+msgid "{font} has no {list}: it's left blank, or as the font's empty box."
+msgstr "{font} 没有 {list}：留空，或显示为该字体的空框。"
+
+#: src/studio/fonts.rs
+msgid "The font {font} isn't on this computer: a stand-in is shown."
+msgstr "这台电脑上没有字体 {font}：显示的是替代字体。"
+
+#: src/studio/fonts.rs
+msgid "{font} isn't on this computer"
+msgstr "这台电脑上没有 {font}"
+
+#: src/studio/fonts.rs
+msgid "This design's lettering is set in {font}, which isn't installed here and isn't one ZigZag can download. It's shown, and would sew, in a stand-in font. Install {font} and open the design again to see it as it was made."
+msgstr "此图案的文字使用 {font}，这里未安装，ZigZag 也无法下载。它以替代字体显示，绣出来也会是替代字体。安装 {font} 后重新打开此图案，即可看到原貌。"
+
+#: src/studio/fonts.rs
+msgid "Couldn't redraw the lettering: {error}"
+msgstr "无法重绘文字：{error}"
+
+#: src/studio/fonts.rs
+msgid "Downloaded {fonts}."
+msgstr "已下载 {fonts}。"
+
+#: src/studio/fonts.rs
+msgid "Couldn't download the font {font}: a stand-in is shown."
+msgstr "无法下载字体 {font}：显示的是替代字体。"
+
+#: src/studio/fonts.rs
+msgid "Couldn't download {font}"
+msgstr "无法下载 {font}"
+
+#: src/studio/fonts.rs
+msgid "This lettering is set in {font}, which ZigZag couldn't download ({why}). It's shown, and would sew, in a stand-in font until {font} is here."
+msgstr "此文字使用 {font}，ZigZag 无法下载它（{why}）。在 {font} 可用之前，它以替代字体显示，绣出来也会是替代字体。"
+
+#: src/studio/fonts.rs src/studio/sew.rs src/studio/update.rs
+msgid "Try Again"
+msgstr "重试"
+
+#: src/studio/history.rs src/studio/mcp_chip.rs
+msgid "just now"
+msgstr "刚刚"
+
+#: src/studio/history.rs src/studio/mcp_chip.rs
+msgid "{min} min ago"
+msgstr "{min} 分钟前"
+
+#: src/studio/history.rs src/studio/mcp_chip.rs
+msgid "{h} h ago"
+msgstr "{h} 小时前"
+
+#: src/studio/history.rs
+msgid "yesterday"
+msgstr "昨天"
+
+#: src/studio/history.rs
+msgid "{n} day ago"
+msgid_plural "{n} days ago"
+msgstr[0] "{n} 天前"
+
+#: src/studio/history.rs
+msgid "Image"
+msgstr "图片"
+
+#: src/studio/history.rs
+msgid "The agent is working: open an earlier chat once it's done."
+msgstr "智能体正在工作：等它完成后再打开早先的对话。"
+
+#: src/studio/history.rs
+msgid "This chat was with {agent}: {now} will start a new session from here."
+msgstr "此对话是与 {agent} 进行的：{now} 将从这里开始新的会话。"
+
+#: src/studio/lasso.rs
+msgid "{n} point of {object} selected."
+msgid_plural "{n} points of {object} selected."
+msgstr[0] "已选择 {object} 的 {n} 个点。"
+
+#: src/studio/lasso.rs
+msgid "{n} object selected."
+msgid_plural "{n} objects selected."
+msgstr[0] "已选择 {n} 个对象。"
+
+#: src/studio/layout.rs
+msgid "Reference point"
+msgstr "参考点"
+
+#: src/studio/layout.rs
+msgid "Reference point: X and Y show this point; resizing keeps it in place"
+msgstr "参考点：X 和 Y 显示此点的位置；调整大小时它保持不动"
+
+#: src/studio/layout.rs
+msgid "Editing group \"{group}\". Press Esc or double-click empty canvas to leave it."
+msgstr "正在编辑编组“{group}”。按 Esc 或连按两次画布空白处可离开。"
+
+#: src/studio/layout.rs
+msgid "Editing group \"{group}\"."
+msgstr "正在编辑编组“{group}”。"
+
+#: src/studio/layout.rs
+msgid "Scaled the selection to {percent}% ({size}) to fit the {hoop} hoop."
+msgstr "已将所选内容缩放到 {percent}%（{size}），以适合 {hoop} 绣框。"
+
+#: src/studio/layout.rs
+msgid "Scaled the design to {percent}% ({size}) to fit the {hoop} hoop."
+msgstr "已将图案缩放到 {percent}%（{size}），以适合 {hoop} 绣框。"
+
+#: src/studio/layout.rs
+msgid "Couldn't change it: {error}"
+msgstr "无法更改：{error}"
+
+#: src/studio/layout.rs
+msgid "object"
+msgstr "对象"
+
+#: src/studio/layout.rs
+msgid "Couldn't duplicate: {error}"
+msgstr "无法复制：{error}"
+
+#: src/studio/layout.rs
+msgid "Couldn't copy: {error}"
+msgstr "无法拷贝：{error}"
+
+#: src/studio/layout.rs
+msgid "{operation}: {objects} into one shape."
+msgstr "{operation}：将{objects}合成一个形状。"
+
+#: src/studio/layout.rs
+msgid "{operation}: {made} from {objects}."
+msgstr "{operation}：由{objects}生成{made}。"
+
+#: src/studio/layout.rs
+msgid "Couldn't {operation}: {error}"
+msgstr "无法{operation}：{error}"
+
+#: src/studio/layout.rs
+msgid "Offset by {distance} mm (the new shape is behind)."
+msgstr "已偏移 {distance} 毫米（新形状在后方）。"
+
+#: src/studio/layout.rs
+msgid "Couldn't offset: {error}"
+msgstr "无法偏移：{error}"
+
+#: src/studio/layout.rs
+msgid "Released into {n} object, grouped. Each one has its own stitch settings now."
+msgid_plural "Released into {n} objects, grouped. Each one has its own stitch settings now."
+msgstr[0] "已释放为 {n} 个对象并编组。现在每个对象都有自己的针迹设置。"
+
+#: src/studio/layout.rs
+msgid "Couldn't release: {error}"
+msgstr "无法释放：{error}"
+
+#: src/studio/layout.rs
+msgid "Outlined {n} line into shapes."
+msgid_plural "Outlined {n} lines into shapes."
+msgstr[0] "已将 {n} 条线条轮廓化为形状。"
+
+#: src/studio/layout.rs
+msgid "Couldn't outline: {error}"
+msgstr "无法轮廓化：{error}"
+
+#: src/studio/layout.rs
+msgid "Broke it into {n} satin column, sewn as before. Reorder them in Layers or reshape their rails; they stay one piece of thread while they're in one group with the same settings."
+msgid_plural "Broke it into {n} satin columns, sewn as before. Reorder them in Layers or reshape their rails; they stay one piece of thread while they're in one group with the same settings."
+msgstr[0] "已拆分为 {n} 个缎纹列，绣法与之前相同。可在“图层”中重新排序或调整其边轨；只要它们在同一编组中且设置相同，就仍是一根连续的线。"
+
+#: src/studio/layout.rs
+msgid "Couldn't break into columns: {error}"
+msgstr "无法拆分为列：{error}"
+
+#: src/studio/layout.rs
+msgid "No outline to remove."
+msgstr "没有可移除的轮廓。"
+
+#: src/studio/layout.rs
+msgid "Removed the outline."
+msgstr "已移除轮廓。"
+
+#: src/studio/layout.rs
+msgid "Removed {n} outline."
+msgid_plural "Removed {n} outlines."
+msgstr[0] "已移除 {n} 个轮廓。"
+
+#: src/studio/layout.rs
+msgid "Couldn't remove the outline: {error}"
+msgstr "无法移除轮廓：{error}"
+
+#: src/studio/layout.rs
+msgid "Added an outline: a running stitch round the edge. Its stitch, thread and width are in the task bar's second row."
+msgstr "已添加轮廓：沿边缘绣一圈平针。其针迹、绣线和宽度在任务栏的第二行。"
+
+#: src/studio/layout.rs
+msgid "Added {n} outline: a running stitch round the edge. Its stitch, thread and width are in the task bar's second row."
+msgid_plural "Added {n} outlines: a running stitch round the edge. Its stitch, thread and width are in the task bar's second row."
+msgstr[0] "已添加 {n} 个轮廓：沿边缘绣一圈平针。其针迹、绣线和宽度在任务栏的第二行。"
+
+#: src/studio/layout.rs src/studio/taskbar.rs
+msgid "Couldn't add an outline: {error}"
+msgstr "无法添加轮廓：{error}"
+
+#: src/studio/layout.rs src/studio/taskbar.rs
+msgid "Round Corners"
+msgstr "圆角"
+
+#: src/studio/layout.rs src/studio/lettering.rs src/studio/shapes.rs
+msgid "Radius"
+msgstr "半径"
+
+#: src/studio/layout.rs
+msgid "Round"
+msgstr "圆角"
+
+#: src/studio/layout.rs
+msgid "Inverted"
+msgstr "反向圆角"
+
+#: src/studio/layout.rs
+msgid "Chamfer"
+msgstr "倒角"
+
+#: src/studio/layout.rs
+msgid "No corners to round here."
+msgstr "这里没有可圆角的拐角。"
+
+#: src/studio/layout.rs
+msgid "{n} corner. Each rounds as far as its sides allow."
+msgid_plural "{n} corners. Each rounds as far as its sides allow."
+msgstr[0] "{n} 个拐角。每个都会在其边长允许的范围内尽量圆角。"
+
+#: src/studio/layout.rs
+msgid "{n} selected corner. Each rounds as far as its sides allow."
+msgid_plural "{n} selected corners. Each rounds as far as its sides allow."
+msgstr[0] "{n} 个所选拐角。每个都会在其边长允许的范围内尽量圆角。"
+
+#: src/studio/layout.rs
+msgid "Rounded {n} corner."
+msgid_plural "Rounded {n} corners."
+msgstr[0] "已将 {n} 个拐角圆角化。"
+
+#: src/studio/layout.rs
+msgid "Made {n} corner sharp."
+msgid_plural "Made {n} corners sharp."
+msgstr[0] "已将 {n} 个拐角变为尖角。"
+
+#: src/studio/layout.rs
+msgid "Offset Path"
+msgstr "偏移路径"
+
+#: src/studio/layout.rs src/studio/lettering.rs
+msgid "Offset"
+msgstr "偏移"
+
+#: src/studio/layout.rs
+msgid "Offset distance"
+msgstr "偏移距离"
+
+#: src/studio/layout.rs
+msgid "A new shape around each selected object (inside, if negative), sewn just before it."
+msgstr "在每个所选对象周围生成一个新形状（为负值时在内侧），紧接在它之前绣。"
+
+#: src/studio/layout.rs
+msgid "Pasted {n} object."
+msgid_plural "Pasted {n} objects."
+msgstr[0] "已粘贴 {n} 个对象。"
+
+#: src/studio/layout.rs
+msgid "Couldn't paste: {error}"
+msgstr "无法粘贴：{error}"
+
+#: src/studio/layout.rs
+msgid "Deleted {object}."
+msgstr "已删除{object}。"
+
+#: src/studio/layout.rs
+msgid "Couldn't delete: {error}"
+msgstr "无法删除：{error}"
+
+#: src/studio/layout.rs
+msgid "{angle}° copy"
+msgstr "{angle}° 副本"
+
+#: src/studio/layout.rs
+msgid "Position"
+msgstr "位置"
+
+#: src/studio/layout.rs
+msgid "W"
+msgstr "宽"
+
+#: src/studio/layout.rs
+msgid "H"
+msgstr "高"
+
+#: src/studio/layout.rs
+msgid "Proportions locked"
+msgstr "已锁定比例"
+
+#: src/studio/layout.rs
+msgid "Keep proportions"
+msgstr "保持比例"
+
+#: src/studio/layout.rs src/studio/rotate.rs
+msgid "Rotate"
+msgstr "旋转"
+
+#: src/studio/layout.rs
+msgid "Rotation angle"
+msgstr "旋转角度"
+
+#: src/studio/layout.rs
+msgid "Apply"
+msgstr "应用"
+
+#: src/studio/layout.rs src/studio/lettering.rs
+msgid "Flip"
+msgstr "翻转"
+
+#: src/studio/layout.rs
+msgid "Shape Modes"
+msgstr "形状模式"
+
+#: src/studio/layout.rs
+msgid "Pathfinders"
+msgstr "路径查找器"
+
+#: src/studio/layout.rs
+msgid "Moved {object}."
+msgstr "已移动{object}。"
+
+#: src/studio/layout.rs
+msgid "Nudged {object}."
+msgstr "已微移{object}。"
+
+#: src/studio/layout.rs
+msgid "Resized {object}."
+msgstr "已调整{object}的大小。"
+
+#: src/studio/layout.rs
+msgid "Rotated {object}."
+msgstr "已旋转{object}。"
+
+#: src/studio/layout.rs
+msgid "Flipped {object}."
+msgstr "已翻转{object}。"
+
+#: src/studio/layout.rs
+msgid "Centered {object}."
+msgstr "已居中{object}。"
+
+#: src/studio/layout.rs
+msgid "Fitted {object}."
+msgstr "已适合{object}。"
+
+#: src/studio/layout.rs
+msgid "Transformed {object}."
+msgstr "已变换{object}。"
+
+#: src/studio/layout.rs
+msgid "Transformed again: {object}."
+msgstr "已再次变换：{object}。"
+
+#: src/studio/layout.rs
+msgid "Copied {object}."
+msgstr "已拷贝{object}。"
+
+#: src/studio/layout.rs
+msgid "Duplicated {object}."
+msgstr "已复制{object}。"
+
+#: src/studio/lettering.rs
+msgid "Search fonts"
+msgstr "搜索字体"
+
+#: src/studio/lettering.rs
+msgid "Made for embroidery"
+msgstr "专为刺绣设计"
+
+#: src/studio/lettering.rs
+msgid "Made for embroidery. Downloads from zigzag.diy when picked"
+msgstr "专为刺绣设计。选择时从 zigzag.diy 下载"
+
+#: src/studio/lettering.rs
+msgid "Downloads from zigzag.diy when picked"
+msgstr "选择时从 zigzag.diy 下载"
+
+#: src/studio/lettering.rs
+msgid "Text"
+msgstr "文字"
+
+#: src/studio/lettering.rs
+msgid "Your text"
+msgstr "你的文字"
+
+#: src/studio/lettering.rs src/studio/taskbar.rs
+msgid "Font"
+msgstr "字体"
+
+#: src/studio/lettering.rs src/studio/taskbar.rs
+msgid "Bold"
+msgstr "粗体"
+
+#: src/studio/lettering.rs src/studio/taskbar.rs
+msgid "Italic"
+msgstr "斜体"
+
+#: src/studio/lettering.rs src/studio/taskbar.rs
+msgid "Thread color"
+msgstr "绣线颜色"
+
+#: src/studio/lettering.rs src/studio/shapes.rs
+msgid "Height"
+msgstr "高度"
+
+#: src/studio/lettering.rs src/studio/taskbar.rs
+msgid "Letter height"
+msgstr "字母高度"
+
+#: src/studio/lettering.rs
+msgid "Tracking"
+msgstr "字距"
+
+#: src/studio/lettering.rs
+msgid "Letter spacing"
+msgstr "字母间距"
+
+#: src/studio/lettering.rs
+msgid "Kern"
+msgstr "字偶间距"
+
+#: src/studio/lettering.rs
+msgid "The pair of letters to adjust (pairs already kerned are bold)"
+msgstr "要调整的字母对（已调整的字母对以粗体显示）"
+
+#: src/studio/lettering.rs
+msgid "Leading"
+msgstr "行距"
+
+#: src/studio/lettering.rs
+msgid "Line spacing, as a multiple of the letter height"
+msgstr "行间距，以字母高度的倍数表示"
+
+#: src/studio/lettering.rs
+msgid "Scale"
+msgstr "缩放"
+
+#: src/studio/lettering.rs
+msgctxt "width, one letter"
+msgid "W"
+msgstr "宽"
+
+#: src/studio/lettering.rs
+msgid "Horizontal scale"
+msgstr "水平缩放"
+
+#: src/studio/lettering.rs
+msgctxt "height, one letter"
+msgid "H"
+msgstr "高"
+
+#: src/studio/lettering.rs
+msgid "Vertical scale"
+msgstr "垂直缩放"
+
+#: src/studio/lettering.rs
+msgid "Case"
+msgstr "大小写"
+
+#: src/studio/lettering.rs src/studio/taskbar.rs
+msgid "Align Left"
+msgstr "左对齐"
+
+#: src/studio/lettering.rs src/studio/taskbar.rs
+msgid "Align Center"
+msgstr "居中对齐"
+
+#: src/studio/lettering.rs src/studio/taskbar.rs
+msgid "Align Right"
+msgstr "右对齐"
+
+#: src/studio/lettering.rs
+msgid "Baseline"
+msgstr "基线"
+
+#: src/studio/lettering.rs
+msgid "On a path"
+msgstr "路径上"
+
+#: src/studio/lettering.rs
+msgid "Straighten"
+msgstr "拉直"
+
+#: src/studio/lettering.rs
+msgid "Take the text off its path"
+msgstr "将文字从路径上取下"
+
+#: src/studio/lettering.rs
+msgid "Straight"
+msgstr "直线"
+
+#: src/studio/lettering.rs
+msgid "Over"
+msgstr "上方"
+
+#: src/studio/lettering.rs
+msgid "Under"
+msgstr "下方"
+
+#: src/studio/lettering.rs
+msgid "Arc Over"
+msgstr "上弧"
+
+#: src/studio/lettering.rs
+msgid "Arc Under"
+msgstr "下弧"
+
+#: src/studio/lettering.rs
+msgid "Where along the path the text starts"
+msgstr "文字在路径上的起始位置"
+
+#: src/studio/lettering.rs
+msgid "Letters on the other side of the path"
+msgstr "字母位于路径另一侧"
+
+#: src/studio/lettering.rs
+msgid "Arc radius"
+msgstr "弧半径"
+
+#: src/studio/lettering.rs
+msgid "Back to text: {n} object can be edited as text again (changes made to the outlines' points don't carry over)."
+msgid_plural "Back to text: {n} objects can be edited as text again (changes made to the outlines' points don't carry over)."
+msgstr[0] "已恢复为文字：{n} 个对象可再次作为文字编辑（对轮廓锚点所做的更改不会保留）。"
+
+#: src/studio/lettering.rs
+msgid "Couldn't convert to text: {error}"
+msgstr "无法转换为文字：{error}"
+
+#: src/studio/lettering.rs
+msgid "Outlines made: {n} object can be edited point by point now, not as text."
+msgid_plural "Outlines made: {n} objects can be edited point by point now, not as text."
+msgstr[0] "已创建轮廓：{n} 个对象现在可逐点编辑，而不能作为文字编辑。"
+
+#: src/studio/lettering.rs
+msgid "Couldn't create outlines: {error}"
+msgstr "无法创建轮廓：{error}"
+
+#: src/studio/lettering.rs
+msgid "Couldn't change the text: {error}"
+msgstr "无法更改文字：{error}"
+
+#: src/studio/lettering.rs
+msgid "Select a text object and a path."
+msgstr "选择一个文字对象和一条路径。"
+
+#: src/studio/lettering.rs
+msgid "Select the path the text should follow too."
+msgstr "同时选择文字要沿用的路径。"
+
+#: src/studio/lettering.rs
+msgid "{name} can't be a baseline."
+msgstr "{name} 不能作为基线。"
+
+#: src/studio/lettering.rs
+msgid "The text follows the path now. Offset and Flip are in the Lettering panel."
+msgstr "文字现在沿路径排列。偏移和翻转在“文字”面板中。"
+
+#: src/studio/lettering.rs
+msgid "Couldn't put the text on the path: {error}"
+msgstr "无法将文字放到路径上：{error}"
+
+#: src/studio/lettering.rs
+msgid "Type your text. Enter for a new line, Esc when done."
+msgstr "输入文字。按 Return 换行，完成后按 Esc。"
+
+#: src/studio/lettering.rs
+msgid "Couldn't add text: {error}"
+msgstr "无法添加文字：{error}"
+
+#: src/studio/lettering.rs
+msgid "Kerning {pair}: {value}"
+msgstr "字偶间距 {pair}：{value}"
+
+#: src/studio/lettering.rs
+msgid "Copied."
+msgstr "已拷贝。"
+
+#: src/studio/lettering.rs
+msgid "Nothing typed."
+msgstr "未输入内容。"
+
+#: src/studio/lettering.rs
+msgid "Deleted the text."
+msgstr "已删除文字。"
+
+#: src/studio/lettering.rs
+msgid "Couldn't delete the text: {error}"
+msgstr "无法删除文字：{error}"
+
+#: src/studio/lettering.rs
+msgid "Done. Press T and click to add more text; V to go back to selecting."
+msgstr "完成。按 T 并点按可添加更多文字；按 V 返回选择。"
+
+#: src/studio/lettering.rs
+msgid "Add Text"
+msgstr "添加文字"
+
+#: src/studio/lettering.rs
+msgid "Add to Design"
+msgstr "添加到图案"
+
+#: src/studio/lettering.rs
+msgid "Added \"{text}\"."
+msgstr "已添加“{text}”。"
+
+#: src/studio/lettering.rs
+msgid "Lettering updated."
+msgstr "文字已更新。"
+
+#: src/studio/lettering.rs
+msgid "Couldn't update lettering: {error}"
+msgstr "无法更新文字：{error}"
+
+#: src/studio/library.rs
+msgid "“{name}” isn't in the cloud any more."
+msgstr "“{name}”已不在云端。"
+
+#: src/studio/library.rs
+msgid "Sign in to keep designs in the cloud."
+msgstr "登录以在云端保存图案。"
+
+#: src/studio/library.rs
+msgid "Couldn't find ZigZag's folder to save it in."
+msgstr "找不到用于存储的 ZigZag 文件夹。"
+
+#: src/studio/library.rs
+msgid "Saved here. Sign in to update it in the cloud too."
+msgstr "已存储在这里。登录后也可在云端更新。"
+
+#: src/studio/library.rs
+msgid "Couldn't upload it: {error}"
+msgstr "无法上传：{error}"
+
+#: src/studio/library.rs
+msgid "Cloud: {why}"
+msgstr "云端：{why}"
+
+#: src/studio/library.rs
+msgid "{file} was saved again while it went up: save it once more to put that in the cloud too."
+msgstr "{file} 在上传时又存储了一次：再存储一次，把这些也放到云端。"
+
+#: src/studio/library.rs
+msgid "Saved to the cloud, but not all of it: {why}"
+msgstr "已存储到云端，但不完整：{why}"
+
+#: src/studio/library.rs
+msgid "Saved to the cloud."
+msgstr "已存储到云端。"
+
+#: src/studio/library.rs
+msgid "Opened theirs. Yours is kept beside it as {file}."
+msgstr "已打开对方的版本。你的版本以 {file} 保留在旁边。"
+
+#: src/studio/library.rs
+msgid "This copy has changes that haven't gone up yet: save it to put them in the cloud."
+msgstr "这个副本有尚未上传的更改：存储它，把更改放到云端。"
+
+#: src/studio/library.rs
+msgid "Cloud Designs"
+msgstr "云端图案"
+
+#: src/studio/library.rs src/studio/wlan.rs
+msgid "Refresh"
+msgstr "刷新"
+
+#: src/studio/library.rs
+msgid "Sign in to keep designs in your zigzag.diy account and open them on any computer or iPad signed in to it."
+msgstr "登录以将图案保存在你的 zigzag.diy 账户中，并在任何已登录的电脑或 iPad 上打开。"
+
+#: src/studio/library.rs
+msgid "Sign In…"
+msgstr "登录…"
+
+#: src/studio/library.rs
+msgid "Getting your designs…"
+msgstr "正在获取你的图案…"
+
+#: src/studio/library.rs
+msgid "Nothing here yet. Save to Cloud puts the design in front here, to open anywhere you're signed in."
+msgstr "这里还没有内容。“存储到云端”会把图案放在这里最前面，在任何已登录的地方都能打开。"
+
+#: src/studio/library.rs src/studio/trace_ui.rs
+msgid "Open"
+msgstr "打开"
+
+#: src/studio/library.rs
+msgid "Delete from Cloud…"
+msgstr "从云端删除…"
+
+#: src/studio/library.rs
+msgid "{account} · {used} of {quota} used"
+msgstr "{account} · 已使用 {used}，共 {quota}"
+
+#: src/studio/library.rs
+msgid "Save Changes"
+msgstr "存储更改"
+
+#: src/studio/library.rs
+msgid "Save This Design Here"
+msgstr "将此图案存储到这里"
+
+#: src/studio/library.rs
+msgid "Delete “{name}” from the cloud?"
+msgstr "要从云端删除“{name}”吗？"
+
+#: src/studio/library.rs
+msgid "It's taken off zigzag.diy, with its earlier versions and any page it's shared on. A copy open here stays on this computer."
+msgstr "它会从 zigzag.diy 上移除，连同它的早先版本和所有共享页面。在这里打开的副本仍保留在这台电脑上。"
+
+#: src/studio/library.rs
+msgid "Opening {name}…"
+msgstr "正在打开 {name}…"
+
+#: src/studio/library.rs
+msgid "Delete “{name}” from the cloud…"
+msgstr "从云端删除“{name}”…"
+
+#: src/studio/library.rs
+msgid "{name}: shared from File › Share…"
+msgstr "{name}：已通过 文件 › 共享… 共享"
+
+#: src/studio/library.rs
+msgid "This design was changed on another computer"
+msgstr "此图案已在另一台电脑上更改"
+
+#: src/studio/library.rs
+msgid "It was saved somewhere else since this computer had it, and the copy here has changes of its own. Keep yours to put it in the cloud over theirs (theirs stays among its earlier versions on zigzag.diy), or open theirs (yours is kept beside it, as a copy)."
+msgstr "这台电脑拿到它之后，它在别处被存储过，而这里的副本也有自己的更改。保留你的版本会用它覆盖云端的版本（对方的版本仍保留在 zigzag.diy 的早先版本中），或者打开对方的版本（你的版本作为副本保留在旁边）。"
+
+#: src/studio/library.rs
+msgid "Since you opened it here, it was saved somewhere else. Keep yours to put it in the cloud over theirs (theirs stays among its earlier versions on zigzag.diy), or open theirs (yours is kept beside it, as a copy)."
+msgstr "你在这里打开后，它在别处被存储过。保留你的版本会用它覆盖云端的版本（对方的版本仍保留在 zigzag.diy 的早先版本中），或者打开对方的版本（你的版本作为副本保留在旁边）。"
+
+#: src/studio/library.rs
+msgid "Keep Mine"
+msgstr "保留我的"
+
+#: src/studio/library.rs
+msgid "Open Theirs"
+msgstr "打开对方的"
+
+#: src/studio/library.rs
+msgid "{file} is no longer in front: save it again there to choose."
+msgstr "{file} 已不在最前面：在那里再存储一次以进行选择。"
+
+#: src/studio/link.rs
+msgid "That ZigZag link can't be opened: {why}."
+msgstr "无法打开该 ZigZag 链接：{why}。"
+
+#: src/studio/link.rs
+msgid "it's too long"
+msgstr "它太长了"
+
+#: src/studio/link.rs
+msgid "it has spaces or control characters in it"
+msgstr "它包含空格或控制字符"
+
+#: src/studio/link.rs
+msgid "it isn't a zigzag:// link"
+msgstr "它不是 zigzag:// 链接"
+
+#: src/studio/link.rs
+msgid "ZigZag only knows zigzag://open"
+msgstr "ZigZag 只识别 zigzag://open"
+
+#: src/studio/link.rs
+msgid "it isn't encoded properly"
+msgstr "它的编码不正确"
+
+#: src/studio/link.rs
+msgid "it names more than one file"
+msgstr "它指定了多个文件"
+
+#: src/studio/link.rs
+msgid "it doesn't say which file to open"
+msgstr "它没有说明要打开哪个文件"
+
+#: src/studio/link.rs
+msgid "the file's address has spaces in it"
+msgstr "文件地址中有空格"
+
+#: src/studio/link.rs
+msgid "the file isn't on an https:// address"
+msgstr "文件不在 https:// 地址上"
+
+#: src/studio/link.rs
+msgid "the file's address has a user name in it"
+msgstr "文件地址中包含用户名"
+
+#: src/studio/link.rs
+msgid "the file's address has no host"
+msgstr "文件地址中没有主机"
+
+#: src/studio/link.rs
+msgid "the file isn't an SVG or a stitch file ZigZag reads"
+msgstr "该文件不是 ZigZag 能读取的 SVG 或针迹文件"
+
+#: src/studio/link.rs
+msgid "too many files with that name"
+msgstr "同名文件太多"
+
+#: src/studio/link.rs
+msgid "Couldn't open the shared design: {why}."
+msgstr "无法打开共享的图案：{why}。"
+
+#: src/studio/link.rs
+msgid "Couldn't open the shared design: it isn't a {format} file ZigZag can read."
+msgstr "无法打开共享的图案：它不是 ZigZag 能读取的 {format} 文件。"
+
+#: src/studio/link.rs
+msgid "Couldn't save the shared design in {folder}: {error}"
+msgstr "无法将共享的图案存储到 {folder}：{error}"
+
+#: src/studio/link.rs
+msgid "Couldn't download the shared design (curl: {error})."
+msgstr "无法下载共享的图案（curl：{error}）。"
+
+#: src/studio/link.rs
+msgid "Couldn't download the shared design."
+msgstr "无法下载共享的图案。"
+
+#: src/studio/link.rs
+msgid "Couldn't download the shared design ({why})."
+msgstr "无法下载共享的图案（{why}）。"
+
+#: src/studio/link.rs
+msgid "The shared design came back empty."
+msgstr "共享的图案是空的。"
+
+#: src/studio/link.rs
+msgid "The shared design is too big to open (over {size} MB)."
+msgstr "共享的图案太大，无法打开（超过 {size} MB）。"
+
+#: src/studio/link.rs
+msgid "Too many shared designs are opening at once. Try that one again in a moment."
+msgstr "同时打开的共享图案太多。请稍后再试一次。"
+
+#: src/studio/link.rs
+msgid "the shared design"
+msgstr "共享的图案"
+
+#: src/studio/machine.rs
+msgid "This build has no Bluetooth. Rebuild with --features gui,ble."
+msgstr "此版本没有蓝牙功能。请用 --features gui,ble 重新构建。"
+
+#: src/studio/machine.rs
+msgid "Not connected to the machine."
+msgstr "未连接到机器。"
+
+#: src/studio/machine.rs
+msgctxt "task"
+msgid "Sending"
+msgstr "发送"
+
+#: src/studio/machine.rs
+msgctxt "task"
+msgid "Starting the trial run"
+msgstr "开始试运行"
+
+#: src/studio/machine.rs
+msgctxt "task"
+msgid "Starting"
+msgstr "启动"
+
+#: src/studio/machine.rs
+msgctxt "task"
+msgid "Moving the needle"
+msgstr "移动针"
+
+#: src/studio/machine.rs
+msgctxt "task"
+msgid "Reading the settings"
+msgstr "读取设置"
+
+#: src/studio/machine.rs
+msgctxt "task"
+msgid "Ending the job"
+msgstr "结束任务"
+
+#: src/studio/machine.rs
+msgid "{doing} didn't work: {error}"
+msgstr "{doing}失败：{error}"
+
+#: src/studio/machines.rs
+msgid "Your machines"
+msgstr "你的机器"
+
+#: src/studio/machines.rs
+msgid "Other"
+msgstr "其他"
+
+#: src/studio/machines.rs
+msgid "no stitch under {length} mm"
+msgstr "无短于 {length} 毫米的针迹"
+
+#: src/studio/machines.rs
+msgid "no locks"
+msgstr "无锁针"
+
+#: src/studio/machines.rs
+msgid "{count} × {length} mm locks"
+msgstr "{count} × {length} 毫米锁针"
+
+#: src/studio/machines.rs
+msgid "triangle locks"
+msgstr "三角锁针"
+
+#: src/studio/machines.rs src/studio/settings.rs
+msgid "Machine"
+msgstr "机器"
+
+#: src/studio/machines.rs
+msgid "{source} Sewn from ZigZag."
+msgstr "{source}已从 ZigZag 绣过。"
+
+#: src/studio/machines.rs
+msgid "{source} Not yet sewn from ZigZag."
+msgstr "{source}尚未从 ZigZag 绣过。"
+
+#: src/studio/machines.rs
+msgid "One of your machines."
+msgstr "你的机器之一。"
+
+#: src/studio/machines.rs
+msgid "This design was set up for a machine this computer doesn't have."
+msgstr "此图案是为这台电脑上没有的机器设置的。"
+
+#: src/studio/machines.rs
+msgid "The machine you're making designs for: its hoops, the file it reads and what it asks of the stitches. Every design open is set up for it."
+msgstr "你为之制作图案的机器：它的绣框、它读取的文件以及它对针迹的要求。打开的每个图案都为它设置。"
+
+#: src/studio/machines.rs
+msgid "Any machine"
+msgstr "任何机器"
+
+#: src/studio/machines.rs
+msgid "My Machines"
+msgstr "我的机器"
+
+#: src/studio/machines.rs
+msgid "Machine Settings…"
+msgstr "机器设置…"
+
+#: src/studio/machines.rs
+msgid "Your machines: add one, change one, or take one off"
+msgstr "你的机器：添加、更改或移除"
+
+#: src/studio/machines.rs
+msgid "From the machine. To change it, change the machine in Settings."
+msgstr "来自机器。要更改它，请在“设置”中更改机器。"
+
+#: src/studio/machines.rs
+msgid "Narrow satin"
+msgstr "窄缎纹"
+
+#: src/studio/machines.rs
+msgid "Satins narrower than this on average get a warning suggesting Run. How narrow a column still sews cleanly depends on your fabric and thread: set it to what does for you (0 never warns). It doesn't change the stitches."
+msgstr "平均宽度窄于此值的缎纹会收到警告，建议改用平针。多窄的列仍能绣得干净取决于你的面料和绣线：设为适合你的值（0 表示从不警告）。它不会改变针迹。"
+
+#: src/studio/mcp_chip.rs
+msgid "{s} s ago"
+msgstr "{s} 秒前"
+
+#: src/studio/mcp_chip.rs
+msgid "MCP server off"
+msgstr "MCP 服务器已关闭"
+
+#: src/studio/mcp_chip.rs
+msgid "The MCP server couldn't start"
+msgstr "MCP 服务器无法启动"
+
+#: src/studio/mcp_chip.rs
+msgid "MCP server running — no agents yet"
+msgstr "MCP 服务器正在运行 — 尚无智能体"
+
+#: src/studio/mcp_chip.rs
+msgid "An agent is connected over MCP"
+msgstr "有智能体通过 MCP 连接"
+
+#: src/studio/mcp_chip.rs
+msgid "An agent is working over MCP"
+msgstr "有智能体正在通过 MCP 工作"
+
+#: src/studio/mcp_chip.rs
+msgid "MCP status"
+msgstr "MCP 状态"
+
+#: src/studio/mcp_chip.rs
+msgid "MCP Server"
+msgstr "MCP 服务器"
+
+#: src/studio/mcp_chip.rs
+msgid "Not running"
+msgstr "未运行"
+
+#: src/studio/mcp_chip.rs
+msgid "Running"
+msgstr "正在运行"
+
+#: src/studio/mcp_chip.rs src/studio/sew.rs src/studio/wlan.rs
+msgid "Connected"
+msgstr "已连接"
+
+#: src/studio/mcp_chip.rs
+msgid "Couldn't start on port {port}: {error}"
+msgstr "无法在端口 {port} 上启动：{error}"
+
+#: src/studio/mcp_chip.rs
+msgid "Another copy of the studio may be using the port. Quit it, or start this one with --mcp-port and another number."
+msgstr "可能有另一个工作室正在使用该端口。退出它，或用 --mcp-port 加另一个端口号启动这个。"
+
+#: src/studio/mcp_chip.rs
+msgid "The MCP server is off."
+msgstr "MCP 服务器已关闭。"
+
+#: src/studio/mcp_chip.rs
+msgid "The studio was started with --no-mcp. Start it without that to let agents work on the canvas."
+msgstr "工作室是以 --no-mcp 启动的。不带该参数启动，即可让智能体在画布上工作。"
+
+#: src/studio/mcp_chip.rs
+msgid "Agents can still work headless, on a document no one sees: zigzag-studio --mcp-stdio."
+msgstr "智能体仍可在无界面模式下处理无人查看的文稿：zigzag-studio --mcp-stdio。"
+
+#: src/studio/mcp_chip.rs src/studio/wlan.rs
+msgid "Address"
+msgstr "地址"
+
+#: src/studio/mcp_chip.rs
+msgid "Streamable HTTP, on this Mac only. Agents edit the tab in front; every call is one undo step."
+msgstr "可流式传输的 HTTP，仅限这台 Mac。智能体编辑最前面的标签页；每次调用为一步撤销。"
+
+#: src/studio/mcp_chip.rs
+msgid "Claude Desktop and other stdio clients"
+msgstr "Claude Desktop 和其他 stdio 客户端"
+
+#: src/studio/mcp_chip.rs
+msgid "Clients"
+msgstr "客户端"
+
+#: src/studio/mcp_chip.rs
+msgid "last heard {ago}"
+msgstr "最后联系于 {ago}"
+
+#: src/studio/mcp_chip.rs
+msgid "No agent has connected since the studio opened."
+msgstr "自工作室打开以来，还没有智能体连接过。"
+
+#: src/studio/mcp_chip.rs
+msgid "Connected (initialize) {ago}. Protocol {protocol}."
+msgstr "{ago}已连接（initialize）。协议 {protocol}。"
+
+#: src/studio/mcp_chip.rs
+msgid "Activity"
+msgstr "活动"
+
+#: src/studio/mcp_chip.rs
+msgid "{n} call"
+msgid_plural "{n} calls"
+msgstr[0] "{n} 次调用"
+
+#: src/studio/mcp_chip.rs
+msgid "{n} request"
+msgid_plural "{n} requests"
+msgstr[0] "{n} 次请求"
+
+#: src/studio/mcp_chip.rs
+msgid "No tool calls yet."
+msgstr "还没有工具调用。"
+
+#: src/studio/mcp_chip.rs
+msgid "{ms} ms"
+msgstr "{ms} 毫秒"
+
+#: src/studio/mcp_chip.rs
+msgid "Every tool call agents have made: when, which tool, what it was asked and what it answered. Kept on this computer."
+msgstr "智能体进行过的每次工具调用：时间、工具、请求内容和回应内容。保存在这台电脑上。"
+
+#: src/studio/mcp_chip.rs src/studio/settings.rs
+msgid "Nothing has been logged yet."
+msgstr "还没有任何记录。"
+
+#: src/studio/mcp_chip.rs
+msgid "The log is turned off, in Settings › Agent."
+msgstr "日志已在“设置 › 智能体”中关闭。"
+
+#: src/studio/mcp_chip.rs
+msgid "Tools ({n})"
+msgstr "工具（{n}）"
+
+#: src/studio/mcp_chip.rs
+msgid "Copy: {text}"
+msgstr "拷贝：{text}"
+
+#: src/studio/native_menu.rs
+msgid "Services"
+msgstr "服务"
+
+#: src/studio/native_menu.rs
+msgid "Hide ZigZag"
+msgstr "隐藏 ZigZag"
+
+#: src/studio/native_menu.rs
+msgid "Hide Others"
+msgstr "隐藏其他"
+
+#: src/studio/native_menu.rs src/studio/sew.rs
+msgid "Minimize"
+msgstr "最小化"
+
+#: src/studio/native_menu.rs
+msgid "Zoom"
+msgstr "缩放"
+
+#: src/studio/native_menu.rs
+msgid "Enter Full Screen"
+msgstr "进入全屏幕"
+
+#: src/studio/native_menu.rs
+msgid "Bring All to Front"
+msgstr "前置全部窗口"
+
+#: src/studio/palettes.rs
+msgid "All {brand} Colors"
+msgstr "所有 {brand} 颜色"
+
+#: src/studio/palettes.rs
+msgid "{hex} · near {name}"
+msgstr "{hex} · 接近 {name}"
+
+#: src/studio/palettes.rs
+msgid "Palette {n}"
+msgstr "色板 {n}"
+
+#: src/studio/palettes.rs
+msgid "Palette"
+msgstr "色板"
+
+#: src/studio/palettes.rs
+msgid "Palette menu"
+msgstr "色板菜单"
+
+#: src/studio/palettes.rs
+msgid "New Palette"
+msgstr "新建色板"
+
+#: src/studio/palettes.rs
+msgid "New Palette from Thread Kit"
+msgstr "从绣线套装新建色板"
+
+#: src/studio/palettes.rs
+msgid "{about} ({n} thread)"
+msgid_plural "{about} ({n} threads)"
+msgstr[0] "{about}（{n} 种绣线）"
+
+#: src/studio/palettes.rs
+msgid "Every color in the {brand} chart ({n} thread)"
+msgid_plural "Every color in the {brand} chart ({n} threads)"
+msgstr[0] "{brand} 色卡中的所有颜色（{n} 种绣线）"
+
+#: src/studio/palettes.rs
+msgid "New Palette from This Design"
+msgstr "从此图案新建色板"
+
+#: src/studio/palettes.rs
+msgid "Sort by Number"
+msgstr "按编号排序"
+
+#: src/studio/palettes.rs
+msgid "In the maker's catalog numbers' order, as on its printed chart. Off: by color, as a rainbow."
+msgstr "按厂商的目录编号排列，与印刷色卡一致。关闭：按颜色排列，如彩虹。"
+
+#: src/studio/palettes.rs
+msgid "Rename Palette"
+msgstr "重命名色板"
+
+#: src/studio/palettes.rs
+msgid "Delete Palette"
+msgstr "删除色板"
+
+#: src/studio/palettes.rs
+msgid "Remove from Palette"
+msgstr "从色板中移除"
+
+#: src/studio/palettes.rs
+msgid "Add to {name}"
+msgstr "添加到{name}"
+
+#: src/studio/palettes.rs
+msgid "Add Color"
+msgstr "添加颜色"
+
+#: src/studio/palettes.rs
+msgid "Add the selection's thread to this palette"
+msgstr "将所选内容的绣线添加到此色板"
+
+#: src/studio/palettes.rs
+msgid "Empty. Select an object and click + to add its thread."
+msgstr "空。选择一个对象，然后点按 + 添加其绣线。"
+
+#: src/studio/path_edit.rs src/studio/pen.rs
+msgid "Couldn't edit the path: {error}"
+msgstr "无法编辑路径：{error}"
+
+#: src/studio/path_edit.rs
+msgid "Moved points."
+msgstr "已移动锚点。"
+
+#: src/studio/path_edit.rs
+msgid "Reshaped the curve."
+msgstr "已调整曲线。"
+
+#: src/studio/path_edit.rs
+msgid "Rounded the corners."
+msgstr "已圆角化拐角。"
+
+#: src/studio/path_edit.rs
+msgid "Made a smooth point."
+msgstr "已创建平滑点。"
+
+#: src/studio/path_edit.rs
+msgid "Made the corners sharp."
+msgstr "已将拐角变为尖角。"
+
+#: src/studio/path_edit.rs
+msgid "Couldn't round the corners: {error}"
+msgstr "无法圆角化拐角：{error}"
+
+#: src/studio/path_edit.rs
+msgid "Drag a corner's circle to round every corner."
+msgstr "拖移拐角的圆圈可将所有拐角圆角化。"
+
+#: src/studio/path_edit.rs
+msgid "Drag to round just this corner. Shift-click picks more; click it again for all of them."
+msgstr "拖移可仅圆角化此拐角。按住 Shift 点按可选择更多；再次点按可选择全部。"
+
+#: src/studio/path_edit.rs
+msgid "Drag to round this {n} corner."
+msgid_plural "Drag to round these {n} corners."
+msgstr[0] "拖移以圆角化这 {n} 个拐角。"
+
+#: src/studio/path_edit.rs
+msgid "Made a corner point."
+msgstr "已创建角点。"
+
+#: src/studio/path_edit.rs
+msgid "Already a corner: drag from it to pull out handles."
+msgstr "已经是角点：从它拖出即可拉出手柄。"
+
+#: src/studio/path_edit.rs
+msgid "Took the handle in."
+msgstr "已收回手柄。"
+
+#: src/studio/path_edit.rs
+msgid "This object has no points to edit."
+msgstr "此对象没有可编辑的锚点。"
+
+#: src/studio/path_edit.rs
+msgid "Click a path's outline to add a point."
+msgstr "点按路径的轮廓以添加点。"
+
+#: src/studio/path_edit.rs
+msgid "Click a path's point to delete it."
+msgstr "点按路径的锚点将其删除。"
+
+#: src/studio/path_edit.rs
+msgid "Added a point."
+msgstr "已添加一个点。"
+
+#: src/studio/path_edit.rs
+msgid "Click on the outline to add a point there."
+msgstr "点按轮廓，在那里添加一个点。"
+
+#: src/studio/path_edit.rs
+msgid "Deleted a point."
+msgstr "已删除一个点。"
+
+#: src/studio/path_edit.rs
+msgid "Click on a point to delete it."
+msgstr "点按一个点将其删除。"
+
+#: src/studio/path_edit.rs
+msgid "Radius {radius}"
+msgstr "半径 {radius}"
+
+#: src/studio/path_edit.rs
+msgid "Deleted {n} point."
+msgid_plural "Deleted {n} points."
+msgstr[0] "已删除 {n} 个点。"
+
+#: src/studio/path_edit.rs
+msgid "Nudged points."
+msgstr "已微移锚点。"
+
+#: src/studio/path_edit.rs src/studio/pen.rs
+msgid "Converted the point."
+msgstr "已转换锚点。"
+
+#: src/studio/path_tools.rs
+msgid "Drag along a selected path to smooth it: fewer points, smoother curves · drag again for more"
+msgstr "沿所选路径拖移使其平滑：点更少，曲线更平滑 · 再次拖移可进一步平滑"
+
+#: src/studio/path_tools.rs
+msgid "Drag across a selected path to erase that part of it"
+msgstr "在所选路径上拖过，擦除那一部分"
+
+#: src/studio/path_tools.rs
+msgid "Scrub between two open ends to join them (selected paths, or any) · an open path's own ends close it"
+msgstr "在两个开放端点之间来回拖移以连接它们（所选路径或任意路径）· 开放路径自身的两端会将其闭合"
+
+#: src/studio/path_tools.rs
+msgid "How far a stroke may move the path to smooth it: right for smoother, left to stay closer"
+msgstr "一笔可将路径移动多远来平滑它：向右更平滑，向左更贴近原样"
+
+#: src/studio/path_tools.rs
+msgid "Select a path first (or start the drag on one)."
+msgstr "请先选择一条路径（或在路径上开始拖移）。"
+
+#: src/studio/path_tools.rs
+msgid "Already smooth there."
+msgstr "那里已经很平滑。"
+
+#: src/studio/path_tools.rs
+msgid "Nothing of the selected paths under the eraser."
+msgstr "橡皮擦下没有所选路径的任何部分。"
+
+#: src/studio/path_tools.rs
+msgid "Smoothed {n} path."
+msgid_plural "Smoothed {n} paths."
+msgstr[0] "已平滑 {n} 条路径。"
+
+#: src/studio/path_tools.rs
+msgid "Erased part of {n} path."
+msgid_plural "Erased part of {n} paths."
+msgstr[0] "已擦除 {n} 条路径的一部分。"
+
+#: src/studio/path_tools.rs
+msgid "Erased {n} path entirely."
+msgid_plural "Erased {n} paths entirely."
+msgstr[0] "已完全擦除 {n} 条路径。"
+
+#: src/studio/path_tools.rs
+msgid "Couldn't change the path: {error}"
+msgstr "无法更改路径：{error}"
+
+#: src/studio/path_tools.rs
+msgid "Scrub from one open end to another to join them."
+msgstr "从一个开放端点拖到另一个以连接它们。"
+
+#: src/studio/path_tools.rs src/studio/pen.rs
+msgid "Closed the path."
+msgstr "已闭合路径。"
+
+#: src/studio/path_tools.rs
+msgid "Joined."
+msgstr "已连接。"
+
+#: src/studio/path_tools.rs
+msgid "Couldn't join: {error}"
+msgstr "无法连接：{error}"
+
+#: src/studio/path_tools.rs src/studio/taskbar.rs
+msgid "Simplify"
+msgstr "简化"
+
+#: src/studio/path_tools.rs
+msgid "Fewer points"
+msgstr "更少的点"
+
+#: src/studio/path_tools.rs
+msgid "Left for fewer points, right to keep closer to the original"
+msgstr "向左点更少，向右更贴近原样"
+
+#: src/studio/path_tools.rs
+msgid "More detail"
+msgstr "更多细节"
+
+#: src/studio/path_tools.rs
+msgid "Auto-Simplify"
+msgstr "自动简化"
+
+#: src/studio/path_tools.rs
+msgid "The level for the selection's size"
+msgstr "适合所选内容大小的级别"
+
+#: src/studio/path_tools.rs
+msgid "{n} point, {after} after simplifying."
+msgid_plural "{n} points, {after} after simplifying."
+msgstr[0] "{n} 个点，简化后 {after} 个。"
+
+#: src/studio/path_tools.rs
+msgid "{n} point: already as simple as this level gets."
+msgid_plural "{n} points: already as simple as this level gets."
+msgstr[0] "{n} 个点：已达到此级别的最简程度。"
+
+#: src/studio/path_tools.rs
+msgid "Simplified: {n} point, {before} before."
+msgid_plural "Simplified: {n} points, {before} before."
+msgstr[0] "已简化：{n} 个点，之前 {before} 个。"
+
+#: src/studio/path_tools.rs
+msgid "Clean Up"
+msgstr "清理"
+
+#: src/studio/path_tools.rs
+msgid "none"
+msgstr "无"
+
+#: src/studio/path_tools.rs
+msgid "Stray points"
+msgstr "游离点"
+
+#: src/studio/path_tools.rs
+msgid "Objects with only one point, or no size at all"
+msgstr "只有一个点或完全没有尺寸的对象"
+
+#: src/studio/path_tools.rs
+msgid "Objects smaller than"
+msgstr "小于此值的对象"
+
+#: src/studio/path_tools.rs
+msgid "Too small to sew: they stitch as a knot"
+msgstr "太小无法刺绣：会绣成一个线结"
+
+#: src/studio/path_tools.rs
+msgid "Extra points"
+msgstr "多余的点"
+
+#: src/studio/path_tools.rs
+msgid "Points on top of each other, and points in the middle of straight lines"
+msgstr "相互重叠的点，以及位于直线中间的点"
+
+#: src/studio/path_tools.rs
+msgid "Couldn't clean up: {error}"
+msgstr "无法清理：{error}"
+
+#: src/studio/path_tools.rs
+msgid "{n} stray point"
+msgid_plural "{n} stray points"
+msgstr[0] "{n} 个游离点"
+
+#: src/studio/path_tools.rs
+msgid "{n} tiny object"
+msgid_plural "{n} tiny objects"
+msgstr[0] "{n} 个微小对象"
+
+#: src/studio/path_tools.rs
+msgid "{n} extra point"
+msgid_plural "{n} extra points"
+msgstr[0] "{n} 个多余的点"
+
+#: src/studio/path_tools.rs
+msgid "Nothing to clean up."
+msgstr "没有需要清理的内容。"
+
+#: src/studio/path_tools.rs
+msgid "Removed {list}."
+msgstr "已移除{list}。"
+
+#: src/studio/pen.rs
+msgid "Extended the path ({n} point)."
+msgid_plural "Extended the path ({n} points)."
+msgstr[0] "已延长路径（{n} 个点）。"
+
+#: src/studio/pen.rs
+msgid "Couldn't extend the path: {error}"
+msgstr "无法延长路径：{error}"
+
+#: src/studio/pen.rs
+msgid "Drew a shape ({n} point)."
+msgid_plural "Drew a shape ({n} points)."
+msgstr[0] "已绘制形状（{n} 个点）。"
+
+#: src/studio/pen.rs
+msgid "Drew a line ({n} point)."
+msgid_plural "Drew a line ({n} points)."
+msgstr[0] "已绘制线条（{n} 个点）。"
+
+#: src/studio/pen.rs
+msgid "Joined the paths ({n} point)."
+msgid_plural "Joined the paths ({n} points)."
+msgstr[0] "已连接路径（{n} 个点）。"
+
+#: src/studio/pen.rs
+msgid "Couldn't join the paths: {error}"
+msgstr "无法连接路径：{error}"
+
+#: src/studio/review.rs
+msgid "Annotate"
+msgstr "批注"
+
+#: src/studio/review.rs
+msgid "Resolve"
+msgstr "解决"
+
+#: src/studio/review.rs
+msgid "Remove Note"
+msgstr "移除批注"
+
+#: src/studio/review.rs
+msgid "Add a comment…"
+msgstr "添加评论…"
+
+#: src/studio/review.rs
+msgid "Compare {n} Version"
+msgid_plural "Compare {n} Versions"
+msgstr[0] "比较 {n} 个版本"
+
+#: src/studio/review.rs
+msgid "Before"
+msgstr "之前"
+
+#: src/studio/review.rs
+msgid "After"
+msgstr "之后"
+
+#: src/studio/review.rs
+msgid "Side by Side"
+msgstr "并排"
+
+#: src/studio/review.rs
+msgid "This was in another document"
+msgstr "这原本在另一个文稿中"
+
+#: src/studio/review.rs
+msgid "+{count} stitch"
+msgid_plural "+{count} stitches"
+msgstr[0] "+{count} 针"
+
+#: src/studio/review.rs
+msgid "-{count} stitch"
+msgid_plural "-{count} stitches"
+msgstr[0] "-{count} 针"
+
+#: src/studio/review.rs
+msgid "The design has problems it didn't have before: {what}. The Issues list has them all, and Fix sends them to the agent."
+msgstr "图案出现了之前没有的问题：{what}。“问题”列表列出了全部问题，“修复”会把它们发给智能体。"
+
+#: src/studio/review.rs
+msgid "The design has problems it didn't have before: {what} (and {n} more). The Issues list has them all, and Fix sends them to the agent."
+msgid_plural "The design has problems it didn't have before: {what} (and {n} more). The Issues list has them all, and Fix sends them to the agent."
+msgstr[0] "图案出现了之前没有的问题：{what}（另有 {n} 个）。“问题”列表列出了全部问题，“修复”会把它们发给智能体。"
+
+#: src/studio/review.rs
+msgid "(a pin, no comment)"
+msgstr "（一个图钉，没有评论）"
+
+#: src/studio/review.rs
+msgid "Move Annotation Bar"
+msgstr "移动批注栏"
+
+#: src/studio/review.rs
+msgid "Annotating · {n}"
+msgstr "正在批注 · {n}"
+
+#: src/studio/review.rs
+msgid "Frame Comments"
+msgstr "框选评论"
+
+#: src/studio/review.rs
+msgid "Show Comments"
+msgstr "显示评论"
+
+#: src/studio/review.rs
+msgid "Hide Comments"
+msgstr "隐藏评论"
+
+#: src/studio/review.rs
+msgid "Delete Comment"
+msgstr "删除评论"
+
+#: src/studio/review.rs
+msgid "Delete All Comments"
+msgstr "删除所有评论"
+
+#: src/studio/review.rs
+msgid "Stop Annotating"
+msgstr "停止批注"
+
+#: src/studio/review.rs
+msgid "Comment"
+msgstr "评论"
+
+#: src/studio/review.rs
+msgid "{n} comment"
+msgid_plural "{n} comments"
+msgstr[0] "{n} 条评论"
+
+#: src/studio/review.rs
+msgid "Hide the comments"
+msgstr "隐藏评论"
+
+#: src/studio/review.rs
+msgid "Show the comments"
+msgstr "显示评论"
+
+#: src/studio/review.rs
+msgid "Put back as it was. Undo brings the changes back."
+msgstr "已恢复原样。撤销可找回更改。"
+
+#: src/studio/review.rs
+msgid "Put back as it was before “{prompt}”. Undo brings the changes back."
+msgstr "已恢复到“{prompt}”之前的样子。撤销可找回更改。"
+
+#: src/studio/review.rs
+msgid "Using version {letter} ({label})."
+msgstr "正在使用版本 {letter}（{label}）。"
+
+#: src/studio/review.rs
+msgid "Using the original."
+msgstr "正在使用原始版本。"
+
+#: src/studio/review.rs
+msgid "Using the {version}."
+msgstr "正在使用{version}。"
+
+#: src/studio/review.rs src/studio/trace_ui.rs
+msgid "Original"
+msgstr "原始"
+
+#: src/studio/review.rs
+msgid "Making {letter}…"
+msgstr "正在生成 {letter}…"
+
+#: src/studio/review.rs
+msgid "Being made…"
+msgstr "正在生成…"
+
+#: src/studio/review.rs
+msgid "Keep Original"
+msgstr "保留原始"
+
+#: src/studio/review.rs
+msgid "Revert to This"
+msgstr "恢复到此版本"
+
+#: src/studio/review.rs
+msgid "Keep This"
+msgstr "保留此版本"
+
+#: src/studio/review.rs
+msgid "Use This"
+msgstr "使用此版本"
+
+#: src/studio/review.rs
+msgid "The agent's versions show here as it makes them."
+msgstr "智能体生成的版本会在生成时显示在这里。"
+
+#: src/studio/rotate.rs
+msgid "Click an object to rotate it"
+msgstr "点按一个对象以旋转它"
+
+#: src/studio/rotate.rs
+msgid "Click to set the reference point · drag to rotate · Shift: 45° steps · Option: a copy · Option-click for an exact angle"
+msgstr "点按设定参考点 · 拖移以旋转 · Shift：45° 步进 · Option：拷贝 · 按住 Option 点按可输入精确角度"
+
+#: src/studio/rotate.rs
+msgid "A positive angle turns clockwise, as in the Transform panel"
+msgstr "正角度为顺时针旋转，与“变换”面板相同"
+
+#: src/studio/rotate.rs
+msgid "Copy (make a transformed copy)"
+msgstr "拷贝（生成变换后的副本）"
+
+#: src/studio/rotate.rs
+msgid "Preview"
+msgstr "预览"
+
+#: src/studio/session.rs
+msgid "your {n} document"
+msgid_plural "your {n} documents"
+msgstr[0] "你的 {n} 个文稿"
+
+#: src/studio/session.rs
+msgid "The app went down last time while reopening {what}, so it wasn't reopened."
+msgstr "上次重新打开{what}时应用崩溃了，所以没有重新打开它。"
+
+#: src/studio/session.rs
+msgid "The app went down last time while reopening {what}, so it wasn't reopened. Its unsaved changes are kept in {file}."
+msgstr "上次重新打开{what}时应用崩溃了，所以没有重新打开它。其未存储的更改保存在 {file}。"
+
+#: src/studio/session.rs
+msgid "The app went down last time while reopening {what}, so they weren't reopened. Their unsaved changes are kept in {folder}."
+msgstr "上次重新打开{what}时应用崩溃了，所以没有重新打开它们。其未存储的更改保存在 {folder}。"
+
+#: src/studio/session.rs
+msgid "Picked up where you left off: {n} document."
+msgid_plural "Picked up where you left off: {n} documents."
+msgstr[0] "已从上次中断的地方继续：{n} 个文稿。"
+
+#: src/studio/session.rs
+msgid "Couldn't read the unsaved changes to {name} ({error}); they're kept in {file}."
+msgstr "无法读取 {name} 未存储的更改（{error}）；它们保存在 {file}。"
+
+#: src/studio/session.rs
+msgid "Picked up where you left off: {name}, with its unsaved changes."
+msgstr "已从上次中断的地方继续：{name}，包括其未存储的更改。"
+
+#: src/studio/session.rs
+msgid "Picked up where you left off: {name}."
+msgstr "已从上次中断的地方继续：{name}。"
+
+#: src/studio/settings.rs
+msgid "Match System"
+msgstr "跟随系统"
+
+#: src/studio/settings.rs
+msgid "Light"
+msgstr "浅色"
+
+#: src/studio/settings.rs
+msgid "Dark"
+msgstr "深色"
+
+#: src/studio/settings.rs
+msgid "Machines"
+msgstr "机器"
+
+#: src/studio/settings.rs
+msgid "General"
+msgstr "通用"
+
+#: src/studio/settings.rs
+msgid "Default: {name}"
+msgstr "默认：{name}"
+
+#: src/studio/settings.rs
+msgid "ZigZag opens on this machine"
+msgstr "ZigZag 打开时使用此机器"
+
+#: src/studio/settings.rs
+msgid "Make it the default: ZigZag opens on it"
+msgstr "设为默认：ZigZag 打开时使用此机器"
+
+#: src/studio/settings.rs
+msgid "Set as Default"
+msgstr "设为默认"
+
+#: src/studio/settings.rs
+msgid "Machine name"
+msgstr "机器名称"
+
+#: src/studio/settings.rs
+msgid "Rename {name}"
+msgstr "重新命名 {name}"
+
+#: src/studio/settings.rs
+msgid "Rename"
+msgstr "重新命名"
+
+#: src/studio/settings.rs src/studio/sew.rs
+msgid "Done"
+msgstr "完成"
+
+#: src/studio/settings.rs
+msgid "Done Editing {part}"
+msgstr "完成编辑{part}"
+
+#: src/studio/settings.rs
+msgid "Edit {part}"
+msgstr "编辑{part}"
+
+#: src/studio/settings.rs
+msgid "Back and forth"
+msgstr "来回"
+
+#: src/studio/settings.rs
+msgid "Triangle"
+msgstr "三角形"
+
+#: src/studio/settings.rs
+msgid "None"
+msgstr "无"
+
+#: src/studio/settings.rs
+msgid "Settings"
+msgstr "设置"
+
+#: src/studio/settings.rs
+msgid "Your Machines"
+msgstr "你的机器"
+
+#: src/studio/settings.rs
+msgid "Remove Machine"
+msgstr "移除机器"
+
+#: src/studio/settings.rs
+msgid "Take this machine off your machines. Designs set up for it keep their hoop."
+msgstr "从你的机器中移除这台机器。为它设置的图案会保留其绣框。"
+
+#: src/studio/settings.rs
+msgid "Add Machine…"
+msgstr "添加机器…"
+
+#: src/studio/settings.rs
+msgid "Add a machine: one ZigZag knows, or one of your own"
+msgstr "添加一台机器：ZigZag 认识的，或你自己的"
+
+#: src/studio/settings.rs
+msgid "Custom Machine…"
+msgstr "自定机器…"
+
+#: src/studio/settings.rs
+msgid "One of your own, starting with this document's hoop"
+msgstr "你自己的机器，从此文稿的绣框开始"
+
+#: src/studio/settings.rs
+msgid "Add your machine with +: one ZigZag knows, or one of your own."
+msgstr "用 + 添加你的机器：ZigZag 认识的，或你自己的。"
+
+#: src/studio/settings.rs
+msgid "Custom machine"
+msgstr "自定机器"
+
+#: src/studio/settings.rs
+msgid "New Machine"
+msgstr "新机器"
+
+#: src/studio/settings.rs
+msgid "Not set"
+msgstr "未设定"
+
+#: src/studio/settings.rs src/studio/share.rs
+msgid "Name"
+msgstr "名称"
+
+#: src/studio/settings.rs
+msgid "File format"
+msgstr "文件格式"
+
+#: src/studio/settings.rs
+msgid "The file this machine reads: Export offers it first"
+msgstr "这台机器读取的文件：“导出”会优先提供它"
+
+#: src/studio/settings.rs
+msgid "By file"
+msgstr "通过文件"
+
+#: src/studio/settings.rs
+msgid "Connection"
+msgstr "连接"
+
+#: src/studio/settings.rs
+msgid "How a design gets to this machine. One ZigZag connects to has Send in the toolbar and the File menu; the rest take an exported file."
+msgstr "图案如何传到这台机器。ZigZag 能连接的机器在工具栏和“文件”菜单中有“发送”；其余的使用导出的文件。"
+
+#: src/studio/settings.rs
+msgid "Hoops"
+msgstr "绣框"
+
+#: src/studio/settings.rs
+msgid "Sizes"
+msgstr "尺寸"
+
+#: src/studio/settings.rs
+msgid "new documents start in this one"
+msgstr "新文稿从这个开始"
+
+#: src/studio/settings.rs
+msgid "The hoop a new document starts in"
+msgstr "新文稿使用的绣框"
+
+#: src/studio/settings.rs
+msgid "Remove Hoop"
+msgstr "移除绣框"
+
+#: src/studio/settings.rs
+msgid "New documents start in the chosen hoop."
+msgstr "新文稿使用所选的绣框。"
+
+#: src/studio/settings.rs
+msgid "New hoop width"
+msgstr "新绣框宽度"
+
+#: src/studio/settings.rs
+msgid "New hoop height"
+msgstr "新绣框高度"
+
+#: src/studio/settings.rs
+msgid "Add Hoop"
+msgstr "添加绣框"
+
+#: src/studio/settings.rs src/studio/simplify.rs
+msgid "Stitches"
+msgstr "针迹"
+
+#: src/studio/settings.rs
+msgid "Min stitch"
+msgstr "最短针迹"
+
+#: src/studio/settings.rs
+msgid "No stitch shorter than this, for machines that drop short stitches. Fill rows closer together than this are sewn every second row and then the rows between, and other short stitches are merged into their neighbours."
+msgstr "不允许比此值更短的针迹，适用于会丢短针的机器。行距比此值更近的填充会先隔行绣，再绣中间的行，其他短针迹会并入相邻针迹。"
+
+#: src/studio/settings.rs
+msgid "Locks"
+msgstr "锁针"
+
+#: src/studio/settings.rs
+msgid "The small stitches that hold the thread where sewing starts and before each cut, in the files you export. (The Skitch has locks of its own.)"
+msgstr "在你导出的文件中，起绣处和每次剪线前固定线的小针迹。（Skitch 有自己的锁针。）"
+
+#: src/studio/settings.rs
+msgid "How long each lock stitch is (never shorter than the shortest stitch)"
+msgstr "每个锁针的长度（不会短于最短针迹）"
+
+#: src/studio/settings.rs
+msgid "Lock stitch length"
+msgstr "锁针长度"
+
+#: src/studio/settings.rs
+msgid "How many lock stitches: twos back and forth, threes round a triangle"
+msgstr "锁针数量：两针来回，三针绕成三角形"
+
+#: src/studio/settings.rs
+msgid "Lock stitches"
+msgstr "锁针"
+
+#: src/studio/settings.rs src/studio/wlan.rs
+msgid "Connections"
+msgstr "连接"
+
+#: src/studio/settings.rs
+msgid "Language"
+msgstr "语言"
+
+#: src/studio/settings.rs
+msgid "Match System ({language})"
+msgstr "跟随系统（{language}）"
+
+#: src/studio/settings.rs
+msgid "The language of the menus and panels"
+msgstr "菜单和面板的语言"
+
+#: src/studio/settings.rs
+msgid "Translations are new: some panels are still in English. Agents, and the files ZigZag makes, use English."
+msgstr "翻译刚刚推出：有些面板仍是英文。智能体以及 ZigZag 生成的文件使用英文。"
+
+#: src/studio/settings.rs
+msgid "Measurements"
+msgstr "度量单位"
+
+#: src/studio/settings.rs
+msgid "What lengths are shown and typed in"
+msgstr "显示和输入长度所用的单位"
+
+#: src/studio/settings.rs
+msgid "Show advanced settings"
+msgstr "显示高级设置"
+
+#: src/studio/settings.rs
+msgid "Off, the Stitch and Document panels show the few settings most designs need, and the fabric sets the rest. A setting that's been changed still shows."
+msgstr "关闭时，“针迹”和“文稿”面板只显示大多数图案需要的几项设置，其余由面料决定。已更改的设置仍会显示。"
+
+#: src/studio/settings.rs
+msgid "Appearance"
+msgstr "外观"
+
+#: src/studio/settings.rs
+msgid "Theme"
+msgstr "主题"
+
+#: src/studio/settings.rs
+msgid "Interface size"
+msgstr "界面大小"
+
+#: src/studio/settings.rs
+msgid "This display doesn't have room for it."
+msgstr "此显示器没有足够空间。"
+
+#: src/studio/settings.rs
+msgid "How large everything in the window is drawn"
+msgstr "窗口中所有内容的绘制大小"
+
+#: src/studio/settings.rs
+msgid "Shown at {size}%, the most this display has room for. Panels, text, buttons and the handles on the canvas; your design stays the size it is."
+msgstr "以 {size}% 显示，这是此显示器能容纳的最大值。包括面板、文字、按钮和画布上的手柄；你的图案保持原有大小。"
+
+#: src/studio/settings.rs
+msgid "Panels, text, buttons and the handles on the canvas. Your design stays the size it is."
+msgstr "面板、文字、按钮和画布上的手柄。你的图案保持原有大小。"
+
+#: src/studio/settings.rs
+msgid "Standard"
+msgstr "标准"
+
+#: src/studio/settings.rs
+msgid "Compact"
+msgstr "紧凑"
+
+#: src/studio/settings.rs
+msgid "Compact has slimmer bars, and panels that fit a narrow dock, leaving more of the window to your design."
+msgstr "紧凑模式的栏更窄，面板能放进窄停靠栏，给你的图案留出更多窗口空间。"
+
+#: src/studio/settings.rs
+msgid "Performance"
+msgstr "性能"
+
+#: src/studio/settings.rs
+msgid "Draw stitches on the GPU"
+msgstr "用 GPU 绘制针迹"
+
+#: src/studio/settings.rs
+msgid "This computer's graphics can't draw them: they're drawn by the CPU."
+msgstr "这台电脑的显卡无法绘制：由 CPU 绘制。"
+
+#: src/studio/settings.rs
+msgid "Faster for big designs. Turn it off if stitches don't show, or show wrongly, on this computer."
+msgstr "大图案时更快。如果这台电脑上针迹不显示或显示错误，请关闭它。"
+
+#: src/studio/settings.rs
+msgid "Renderer"
+msgstr "渲染器"
+
+#: src/studio/settings.rs
+msgid "Automatic ({renderer})"
+msgstr "自动（{renderer}）"
+
+#: src/studio/settings.rs
+msgid "This build of ZigZag has OpenGL only."
+msgstr "此版本的 ZigZag 只有 OpenGL。"
+
+#: src/studio/settings.rs
+msgid "What draws ZigZag's window"
+msgstr "绘制 ZigZag 窗口所用的方式"
+
+#: src/studio/settings.rs
+msgid "Drawn with {running} now; with {wanted} from the next time ZigZag opens."
+msgstr "现在用 {running} 绘制；下次打开 ZigZag 时改用 {wanted}。"
+
+#: src/studio/settings.rs
+msgid "Drawn with {running}. A change takes effect the next time ZigZag opens; if it can't start, ZigZag opens with the other."
+msgstr "用 {running} 绘制。更改在下次打开 ZigZag 时生效；如果无法启动，ZigZag 会改用另一个打开。"
+
+#: src/studio/settings.rs
+msgid "Updates"
+msgstr "更新"
+
+#: src/studio/settings.rs
+msgid "Look for updates when ZigZag opens"
+msgstr "ZigZag 打开时检查更新"
+
+#: src/studio/settings.rs
+msgid "Asks GitHub for ZigZag's latest release, when it opens and once a day. Nothing about you or your designs is sent."
+msgstr "在打开时以及每天一次向 GitHub 查询 ZigZag 的最新版本。不会发送任何关于你或你的图案的信息。"
+
+#: src/studio/settings.rs
+msgid "This version"
+msgstr "此版本"
+
+#: src/studio/settings.rs
+msgid "Check Now"
+msgstr "立即检查"
+
+#: src/studio/settings.rs
+msgid "Agent Panel"
+msgstr "智能体面板"
+
+#: src/studio/settings.rs
+msgid "Runs"
+msgstr "运行"
+
+#: src/studio/settings.rs
+msgid "The agent the Agent panel talks to. Changing it starts a new chat."
+msgstr "“智能体”面板所对话的智能体。更改它会开始新对话。"
+
+#: src/studio/settings.rs src/studio/slash.rs
+msgid "Default"
+msgstr "默认"
+
+#: src/studio/settings.rs
+msgid "Effort"
+msgstr "思考程度"
+
+#: src/studio/settings.rs
+msgid "Default is what the agent uses on its own. A change applies from the next message. Each agent keeps its own."
+msgstr "“默认”是智能体自己的设定。更改从下一条消息开始生效。每个智能体各自保留设定。"
+
+#: src/studio/settings.rs
+msgid "Prompts"
+msgstr "提示"
+
+#: src/studio/settings.rs
+msgid "Keep the prompt with what the agent makes"
+msgstr "将提示与智能体生成的内容一起保存"
+
+#: src/studio/settings.rs
+msgid "Saved in the design with each object the agent adds, so it can look back at what was asked for. Shared files carry them too."
+msgstr "随智能体添加的每个对象存储在图案中，便于它回顾当初的要求。共享的文件也会包含它们。"
+
+#: src/studio/settings.rs
+msgid "History"
+msgstr "历史"
+
+#: src/studio/settings.rs
+msgid "Keep chats on this computer"
+msgstr "在这台电脑上保留对话"
+
+#: src/studio/settings.rs
+msgid "Clear History"
+msgstr "清除历史"
+
+#: src/studio/settings.rs
+msgid "Forget every kept chat"
+msgstr "忘记所有保留的对话"
+
+#: src/studio/settings.rs
+msgid "Each design's chats with the agent, kept in ZigZag's settings folder (not in the file). A design's last chat comes back with it for a day; older ones are under the clock in the Agent panel."
+msgstr "每个图案与智能体的对话，保存在 ZigZag 的设置文件夹中（不在文件中）。图案最近的对话会随它保留一天；更早的在“智能体”面板的时钟图标下。"
+
+#: src/studio/settings.rs
+msgid "Agent Server"
+msgstr "智能体服务器"
+
+#: src/studio/settings.rs
+msgid "Let agents connect"
+msgstr "允许智能体连接"
+
+#: src/studio/settings.rs
+msgid "For Claude Code, Claude Desktop, Codex and other agents on this computer (MCP). It listens to this computer only."
+msgstr "供这台电脑上的 Claude Code、Claude Desktop、Codex 和其他智能体使用（MCP）。它只监听这台电脑。"
+
+#: src/studio/settings.rs
+msgid "Port"
+msgstr "端口"
+
+#: src/studio/settings.rs
+msgid "Status"
+msgstr "状态"
+
+#: src/studio/settings.rs
+msgid "Not running ({error})"
+msgstr "未运行（{error}）"
+
+#: src/studio/settings.rs
+msgid "Listening on port {port}"
+msgstr "正在监听端口 {port}"
+
+#: src/studio/settings.rs
+msgid "A change to the server takes effect the next time ZigZag opens."
+msgstr "对服务器的更改在下次打开 ZigZag 时生效。"
+
+#: src/studio/settings.rs
+msgid "Log"
+msgstr "日志"
+
+#: src/studio/settings.rs
+msgid "Tool calls"
+msgstr "工具调用"
+
+#: src/studio/settings.rs
+msgid "Keep a log of what agents do"
+msgstr "记录智能体的操作"
+
+#: src/studio/settings.rs
+msgid "Every tool call: when, which tool, what it was asked and what it answered. Kept on this computer, in ZigZag's settings folder."
+msgstr "每次工具调用：时间、工具、请求内容和回应内容。保存在这台电脑上 ZigZag 的设置文件夹中。"
+
+#: src/studio/sew.rs
+msgctxt "step"
+msgid "Home"
+msgstr "归位"
+
+#: src/studio/sew.rs
+msgid "Trial"
+msgstr "试运行"
+
+#: src/studio/sew.rs
+msgid "Sew"
+msgstr "刺绣"
+
+#: src/studio/sew.rs
+msgid "Sending {percent}%"
+msgstr "正在发送 {percent}%"
+
+#: src/studio/sew.rs
+msgid "Looking for the Skitch…"
+msgstr "正在查找 Skitch…"
+
+#: src/studio/sew.rs
+msgid "Connection lost"
+msgstr "连接已断开"
+
+#: src/studio/sew.rs
+msgid "Not paired"
+msgstr "未配对"
+
+#: src/studio/sew.rs
+msgid "Not connected"
+msgstr "未连接"
+
+#: src/studio/sew.rs
+msgid "Minimize: it carries on, and the status bar shows how it's doing"
+msgstr "最小化：它会继续进行，状态栏会显示进度"
+
+#: src/studio/sew.rs
+msgid "Skitch Menu"
+msgstr "Skitch 菜单"
+
+#: src/studio/sew.rs
+msgid "Disconnect"
+msgstr "断开连接"
+
+#: src/studio/sew.rs
+msgid "Connect to a Simulated Machine"
+msgstr "连接到模拟机器"
+
+#: src/studio/sew.rs
+msgid "Try it without a Skitch: the simulated one does each step on the machine by itself"
+msgstr "不用 Skitch 也能试用：模拟机器会自己完成机器上的每一步"
+
+#: src/studio/sew.rs
+msgid "Show progress on the canvas"
+msgstr "在画布上显示进度"
+
+#: src/studio/sew.rs
+msgid "Trial run after sending"
+msgstr "发送后试运行"
+
+#: src/studio/sew.rs
+msgid "Show this when the machine needs you"
+msgstr "机器需要你时显示此窗口"
+
+#: src/studio/sew.rs src/studio/wlan.rs
+msgid "Send Again"
+msgstr "再次发送"
+
+#: src/studio/sew.rs
+msgid "Skitch How-To Videos"
+msgstr "Skitch 操作视频"
+
+#: src/studio/sew.rs
+msgid "Brother's videos: threading, the bobbin, the frame, a thread break, tension, cleaning"
+msgstr "Brother 的视频：穿线、梭芯、绣框、断线、张力、清洁"
+
+#: src/studio/sew.rs
+msgid "Nothing to sew yet"
+msgstr "还没有可绣的内容"
+
+#: src/studio/sew.rs
+msgid "about {minutes} min"
+msgstr "约 {minutes} 分钟"
+
+#: src/studio/sew.rs
+msgid "Stitch timeline"
+msgstr "针迹时间轴"
+
+#: src/studio/sew.rs
+msgid "Move the needle to stitch {stitch}"
+msgstr "将针移到第 {stitch} 针"
+
+#: src/studio/sew.rs
+msgid "{done} / {total} stitches"
+msgstr "{done} / {total} 针"
+
+#: src/studio/sew.rs
+msgid "{time} left"
+msgstr "剩余 {time}"
+
+#: src/studio/sew.rs
+msgid "Pair the Skitch with this computer"
+msgstr "将 Skitch 与这台电脑配对"
+
+#: src/studio/sew.rs
+msgid "Hold the Skitch's Bluetooth button until it beeps."
+msgstr "按住 Skitch 的蓝牙按钮，直到它发出提示音。"
+
+#: src/studio/sew.rs
+msgid "Click Try Again straight away. If your computer asks to pair, click Connect or Pair."
+msgstr "立即点按“重试”。如果电脑要求配对，请点按“连接”或“配对”。"
+
+#: src/studio/sew.rs
+msgid "Bluetooth Permission"
+msgstr "蓝牙权限"
+
+#: src/studio/sew.rs
+msgid "Check ZigZag is allowed to use Bluetooth"
+msgstr "检查 ZigZag 是否被允许使用蓝牙"
+
+#: src/studio/sew.rs
+msgid "It won't show up in the Mac's Bluetooth settings: it pairs from here."
+msgstr "它不会出现在 Mac 的蓝牙设置中：它在这里配对。"
+
+#: src/studio/sew.rs
+msgid "No Skitch found"
+msgstr "未找到 Skitch"
+
+#: src/studio/sew.rs
+msgid "Check it's on and close by."
+msgstr "检查它是否已开启并在附近。"
+
+#: src/studio/sew.rs
+msgid "Close Artspira: the Skitch talks to one app at a time."
+msgstr "关闭 Artspira：Skitch 一次只与一个应用通信。"
+
+#: src/studio/sew.rs
+msgid "First time? Hold its Bluetooth button until it beeps, then Try Again."
+msgstr "第一次使用？按住它的蓝牙按钮直到发出提示音，然后点按“重试”。"
+
+#: src/studio/sew.rs
+msgid "Couldn't connect"
+msgstr "无法连接"
+
+#: src/studio/sew.rs
+msgid "Use a Simulated Machine"
+msgstr "使用模拟机器"
+
+#: src/studio/sew.rs
+msgid "Lost the connection"
+msgstr "连接已断开"
+
+#: src/studio/sew.rs
+msgid "It keeps sewing; reconnect to follow it."
+msgstr "它会继续刺绣；重新连接即可跟进。"
+
+#: src/studio/sew.rs
+msgid "Reconnect"
+msgstr "重新连接"
+
+#: src/studio/sew.rs
+msgid "Connect to your Skitch"
+msgstr "连接到你的 Skitch"
+
+#: src/studio/sew.rs
+msgid "Turn the machine on."
+msgstr "打开机器。"
+
+#: src/studio/sew.rs src/studio/support.rs src/studio/wlan.rs
+msgid "Sending…"
+msgstr "正在发送…"
+
+#: src/studio/sew.rs
+msgid "Send the design"
+msgstr "发送图案"
+
+#: src/studio/sew.rs src/studio/wlan.rs
+msgid "Too big for this machine: it sews up to {size}."
+msgstr "对这台机器来说太大：它最大可绣 {size}。"
+
+#: src/studio/sew.rs
+msgid "Part of it is outside the hoop: move it in, or choose Centered."
+msgstr "有一部分在绣框外：把它移进来，或选择“居中”。"
+
+#: src/studio/sew.rs src/studio/wlan.rs
+msgid "Too big for the hoop."
+msgstr "超出绣框。"
+
+#: src/studio/sew.rs
+msgid "Placement"
+msgstr "放置"
+
+#: src/studio/sew.rs
+msgid "As Placed"
+msgstr "按放置位置"
+
+#: src/studio/sew.rs
+msgid "Centered"
+msgstr "居中"
+
+#: src/studio/sew.rs
+msgid "Trace the outline first"
+msgstr "先描一遍轮廓"
+
+#: src/studio/sew.rs
+msgid "After sending, the needle goes around the design's outline without sewing, so you can check where it lands"
+msgstr "发送后，针会沿图案轮廓走一圈但不刺绣，以便你确认落针位置"
+
+#: src/studio/sew.rs src/studio/wlan.rs
+msgid "Send Design"
+msgstr "发送图案"
+
+#: src/studio/sew.rs
+msgid "Thread {k} of {total}"
+msgstr "第 {k} 种线，共 {total} 种"
+
+#: src/studio/sew.rs
+msgid "Do a trial run"
+msgstr "试运行一次"
+
+#: src/studio/sew.rs
+msgid "The needle goes around the outline without sewing, to check where it lands."
+msgstr "针会沿轮廓走一圈但不刺绣，以确认落针位置。"
+
+#: src/studio/sew.rs
+msgid "Press Accept on the machine"
+msgstr "在机器上按“确认”"
+
+#: src/studio/sew.rs
+msgid "To start the trial run."
+msgstr "以开始试运行。"
+
+#: src/studio/sew.rs
+msgid "Trial run…"
+msgstr "试运行…"
+
+#: src/studio/sew.rs
+msgid "Check the needle clears the frame's magnets, seams and the brim."
+msgstr "检查针是否避开绣框的磁铁、接缝和帽檐。"
+
+#: src/studio/sew.rs
+msgid "Put on the first thread"
+msgstr "穿上第一种线"
+
+#: src/studio/sew.rs
+msgid "Press Start on the machine"
+msgstr "在机器上按“开始”"
+
+#: src/studio/sew.rs
+msgid "To go back first, drag the bar or use Needle below."
+msgstr "要先退回，请拖移进度条或使用下方的“针”。"
+
+#: src/studio/sew.rs
+msgid "Same thread again"
+msgstr "再次使用同一种线"
+
+#: src/studio/sew.rs
+msgid "Press Start on the machine."
+msgstr "在机器上按“开始”。"
+
+#: src/studio/sew.rs
+msgid "Change the thread"
+msgstr "换线"
+
+#: src/studio/sew.rs
+msgid "Cut and pull out the old thread."
+msgstr "剪断并抽出旧线。"
+
+#: src/studio/sew.rs
+msgid "Thread this one, needle too."
+msgstr "穿上这种线，包括针眼。"
+
+#: src/studio/sew.rs
+msgid "Next: {thread}"
+msgstr "下一种：{thread}"
+
+#: src/studio/sew.rs
+msgid "Clear the problem on the machine."
+msgstr "在机器上排除问题。"
+
+#: src/studio/sew.rs
+msgid "Take the hoop off and trim the jump threads."
+msgstr "取下绣框，剪掉跳线。"
+
+#: src/studio/sew.rs
+msgid "Press Accept on the machine."
+msgstr "在机器上按“确认”。"
+
+#: src/studio/sew.rs
+msgid "Drag the bar to move the needle, then Resume."
+msgstr "拖移进度条移动针，然后点按“继续”。"
+
+#: src/studio/sew.rs
+msgid "Moved back {n} stitch ({why})."
+msgid_plural "Moved back {n} stitches ({why})."
+msgstr[0] "已退回 {n} 针（{why}）。"
+
+#: src/studio/sew.rs
+msgid "Resume"
+msgstr "继续"
+
+#: src/studio/sew.rs
+msgid "Sew Again"
+msgstr "再绣一次"
+
+#: src/studio/sew.rs
+msgid "Start"
+msgstr "开始"
+
+#: src/studio/sew.rs
+msgid "Readies the machine: then press Start on it"
+msgstr "让机器准备就绪：然后在机器上按“开始”"
+
+#: src/studio/sew.rs
+msgid "Pause with the Start/Stop button on the Skitch: it can't be paused over Bluetooth."
+msgstr "使用 Skitch 上的“开始/停止”按钮暂停：无法通过蓝牙暂停。"
+
+#: src/studio/sew.rs
+msgid "End the job: the design comes off the machine"
+msgstr "结束任务：图案会从机器上移除"
+
+#: src/studio/sew.rs
+msgid "Pause it with the Start/Stop button on the Skitch first."
+msgstr "请先用 Skitch 上的“开始/停止”按钮暂停。"
+
+#: src/studio/sew.rs
+msgid "End this job?"
+msgstr "要结束此任务吗？"
+
+#: src/studio/sew.rs
+msgid "The design comes off the machine. Send it again to start over."
+msgstr "图案会从机器上移除。再次发送即可重新开始。"
+
+#: src/studio/sew.rs
+msgid "End Job"
+msgstr "结束任务"
+
+#: src/studio/sew.rs
+msgid "Trial Run"
+msgstr "试运行"
+
+#: src/studio/sew.rs
+msgid "Trial Again"
+msgstr "再试运行"
+
+#: src/studio/sew.rs
+msgid "Needle"
+msgstr "针"
+
+#: src/studio/sew.rs
+msgid "Back 100 stitches"
+msgstr "后退 100 针"
+
+#: src/studio/sew.rs
+msgid "Back 10 stitches"
+msgstr "后退 10 针"
+
+#: src/studio/sew.rs
+msgid "Back 1 stitch"
+msgstr "后退 1 针"
+
+#: src/studio/sew.rs
+msgid "On 1 stitch"
+msgstr "前进 1 针"
+
+#: src/studio/sew.rs
+msgid "On 10 stitches"
+msgstr "前进 10 针"
+
+#: src/studio/sew.rs
+msgid "On 100 stitches"
+msgstr "前进 100 针"
+
+#: src/studio/sew.rs
+msgid "Thread Start"
+msgstr "此线起点"
+
+#: src/studio/sew.rs
+msgid "Back to where this thread began"
+msgstr "回到这种线开始的地方"
+
+#: src/studio/sew.rs
+msgid "Threads to have ready"
+msgstr "需要准备的绣线"
+
+#: src/studio/sew.rs
+msgid "Threaded with {thread}"
+msgstr "已穿好 {thread}"
+
+#: src/studio/sew.rs
+msgid "Threaded with the first color"
+msgstr "已穿好第一种颜色"
+
+#: src/studio/sew.rs
+msgid "Bobbin wound and in"
+msgstr "梭芯已绕好并装入"
+
+#: src/studio/sew.rs
+msgid "Fabric hooped smooth and tight"
+msgstr "面料已平整绷紧在绣框上"
+
+#: src/studio/sew.rs
+msgid "Hoop on the machine"
+msgstr "绣框已装到机器上"
+
+#: src/studio/sew.rs
+msgid "Needle up"
+msgstr "针已抬起"
+
+#: src/studio/sew.rs
+msgid "Before you sew"
+msgstr "刺绣之前"
+
+#: src/studio/sew.rs
+msgid "Machine details"
+msgstr "机器详细信息"
+
+#: src/studio/sew.rs
+msgid "Serial"
+msgstr "序列号"
+
+#: src/studio/sew.rs
+msgid "Firmware"
+msgstr "固件"
+
+#: src/studio/sew.rs
+msgid "Sewing area"
+msgstr "刺绣区域"
+
+#: src/studio/sew.rs
+msgid "Stitches sewn"
+msgstr "已绣针数"
+
+#: src/studio/sew.rs
+msgid "Since service"
+msgstr "自上次保养以来"
+
+#: src/studio/sew.rs
+msgid "Settings bytes"
+msgstr "设置字节"
+
+#: src/studio/sew.rs
+msgid "To work out what these mean: read them, change one setting in Artspira (disconnect here first), reconnect and read again."
+msgstr "要弄清它们的含义：先读取，在 Artspira 中更改一项设置（先在这里断开连接），重新连接后再读取。"
+
+#: src/studio/sew.rs
+msgid "What you changed in Artspira"
+msgstr "你在 Artspira 中更改了什么"
+
+#: src/studio/sew.rs
+msgid "Read"
+msgstr "读取"
+
+#: src/studio/sew.rs
+msgid "(no label)"
+msgstr "（无标签）"
+
+#: src/studio/sew.rs
+msgid "Changed: byte {bytes}"
+msgid_plural "Changed: bytes {bytes}"
+msgstr[0] "已更改：字节 {bytes}"
+
+#: src/studio/sew.rs
+msgid "Kept in {path}"
+msgstr "保存在 {path}"
+
+#: src/studio/sew.rs
+msgid "Change thread: {thread}"
+msgstr "换线：{thread}"
+
+#: src/studio/sew.rs src/studio/wlan.rs
+msgid "Connecting…"
+msgstr "正在连接…"
+
+#: src/studio/sew.rs
+msgid "Skitch status"
+msgstr "Skitch 状态"
+
+#: src/studio/sew.rs
+msgid "Skitch: not connected. Click to connect."
+msgstr "Skitch：未连接。点按以连接。"
+
+#: src/studio/sew.rs
+msgid "Minimize the Skitch window"
+msgstr "最小化 Skitch 窗口"
+
+#: src/studio/sew.rs
+msgid "Show the Skitch window"
+msgstr "显示 Skitch 窗口"
+
+#: src/studio/sew.rs
+msgid "{description} (error {code})"
+msgstr "{description}（错误 {code}）"
+
+#: src/studio/shapes.rs
+msgid "{size} across · {n} side"
+msgid_plural "{size} across · {n} sides"
+msgstr[0] "直径 {size} · {n} 条边"
+
+#: src/studio/shapes.rs
+msgid "{size} across · {n} point"
+msgid_plural "{size} across · {n} points"
+msgstr[0] "直径 {size} · {n} 个角"
+
+#: src/studio/shapes.rs
+msgid "Drag to draw · Option: from the center · Shift: square, circle, upright or 45° · arrow keys while dragging: sides or points · click to type a size"
+msgstr "拖移以绘制 · Option：从中心 · Shift：正方形、圆形、竖直或 45° · 拖移时按箭头键：调整边数或角数 · 点按以输入尺寸"
+
+#: src/studio/shapes.rs
+msgid "Drew a rectangle ({what})."
+msgstr "已绘制矩形（{what}）。"
+
+#: src/studio/shapes.rs
+msgid "Drew an ellipse ({what})."
+msgstr "已绘制椭圆（{what}）。"
+
+#: src/studio/shapes.rs
+msgid "Drew a polygon ({what})."
+msgstr "已绘制多边形（{what}）。"
+
+#: src/studio/shapes.rs
+msgid "Drew a star ({what})."
+msgstr "已绘制星形（{what}）。"
+
+#: src/studio/shapes.rs
+msgid "Drew a line ({what})."
+msgstr "已绘制直线（{what}）。"
+
+#: src/studio/shapes.rs
+msgid "Couldn't add the shape: {error}"
+msgstr "无法添加形状：{error}"
+
+#: src/studio/shapes.rs
+msgid "Sides"
+msgstr "边数"
+
+#: src/studio/shapes.rs
+msgctxt "star"
+msgid "Points"
+msgstr "角数"
+
+#: src/studio/shapes.rs
+msgid "Inner"
+msgstr "内径"
+
+#: src/studio/share.rs
+msgid "Couldn't reach zigzag.diy ({error})."
+msgstr "无法连接 zigzag.diy（{error}）。"
+
+#: src/studio/share.rs
+msgid "zigzag.diy answered {status}."
+msgstr "zigzag.diy 返回了 {status}。"
+
+#: src/studio/share.rs
+msgid "no answer"
+msgstr "无回应"
+
+#: src/studio/share.rs
+msgid "zigzag.diy didn't sign this computer in."
+msgstr "zigzag.diy 没有让这台电脑登录。"
+
+#: src/studio/share.rs
+msgid "You've been signed out. Sign in again in Settings › Account to change your shares."
+msgstr "你已退出登录。请在“设置 › 账户”中重新登录以更改你的共享。"
+
+#: src/studio/share.rs
+msgid "This computer's shares aren't known to zigzag.diy any more, so they can't be changed. Delete shares.json in ZigZag's settings folder to share as someone new."
+msgstr "zigzag.diy 已不再识别这台电脑的共享，因此无法更改。删除 ZigZag 设置文件夹中的 shares.json，即可以新身份共享。"
+
+#: src/studio/share.rs
+msgid "zigzag.diy didn't make a file for it."
+msgstr "zigzag.diy 没有为它生成文件。"
+
+#: src/studio/share.rs
+msgid "nothing to upload"
+msgstr "没有可上传的内容"
+
+#: src/studio/share.rs
+msgid "Never expires"
+msgstr "永不过期"
+
+#: src/studio/share.rs
+msgid "Expired"
+msgstr "已过期"
+
+#: src/studio/share.rs
+msgid "Expires in {n} day"
+msgid_plural "Expires in {n} days"
+msgstr[0] "{n} 天后过期"
+
+#: src/studio/share.rs
+msgid "Expires in {n} hour"
+msgid_plural "Expires in {n} hours"
+msgstr[0] "{n} 小时后过期"
+
+#: src/studio/share.rs
+msgid "Expires within the hour"
+msgstr "一小时内过期"
+
+#: src/studio/share.rs src/studio/wlan.rs
+msgid "Couldn't write the design: {error}"
+msgstr "无法写入图案：{error}"
+
+#: src/studio/share.rs
+msgid "Its old page was gone, so this is a new one."
+msgstr "它原来的页面已不存在，所以这是一个新页面。"
+
+#: src/studio/share.rs
+msgid "Shared, and the link is copied."
+msgstr "已共享，链接已拷贝。"
+
+#: src/studio/share.rs
+msgid "Shared {name} at {url}"
+msgstr "已在 {url} 共享 {name}"
+
+#: src/studio/share.rs
+msgid "{name} isn't shared now."
+msgstr "{name} 现在未共享。"
+
+#: src/studio/share.rs
+msgid "Deleted from zigzag.diy."
+msgstr "已从 zigzag.diy 删除。"
+
+#: src/studio/share.rs
+msgid "The design's page"
+msgstr "图案页面"
+
+#: src/studio/share.rs
+msgid "Delete it from zigzag.diy?"
+msgstr "要从 zigzag.diy 删除它吗？"
+
+#: src/studio/share.rs
+msgid "Keep"
+msgstr "保留"
+
+#: src/studio/share.rs
+msgid "Sharing…"
+msgstr "正在共享…"
+
+#: src/studio/share.rs
+msgid "Not shared yet."
+msgstr "尚未共享。"
+
+#: src/studio/share.rs
+msgid "Get Share Link"
+msgstr "获取共享链接"
+
+#: src/studio/share.rs
+msgid "Put it on zigzag.diy as set above, and copy its address"
+msgstr "按上述设置将它放到 zigzag.diy 上，并拷贝其地址"
+
+#: src/studio/share.rs
+msgid "Shared from {by}. Sign in as them in Settings › Account to change it."
+msgstr "由 {by} 共享。在“设置 › 账户”中以其身份登录即可更改。"
+
+#: src/studio/share.rs
+msgid "Taken down after reports: others can't see it"
+msgstr "因被举报而下架：他人无法查看"
+
+#: src/studio/share.rs
+msgid "Public: anyone can find and open it"
+msgstr "公开：任何人都能找到并打开"
+
+#: src/studio/share.rs
+msgid "The link has expired"
+msgstr "链接已过期"
+
+#: src/studio/share.rs
+msgid "Only with the link · {time_left}"
+msgstr "仅限有链接的人 · {time_left}"
+
+#: src/studio/share.rs
+msgid "Private: its page and links are off"
+msgstr "私密：页面和链接已关闭"
+
+#: src/studio/share.rs
+msgid "Saving…"
+msgstr "正在存储…"
+
+#: src/studio/share.rs src/studio/update.rs
+msgid "Update"
+msgstr "更新"
+
+#: src/studio/share.rs
+msgid "Changed since it was shared: put this version up"
+msgstr "共享后已更改：上传此版本"
+
+#: src/studio/share.rs
+msgid "New link"
+msgstr "新链接"
+
+#: src/studio/share.rs
+msgid "Share"
+msgstr "共享"
+
+#: src/studio/share.rs
+msgid "More"
+msgstr "更多"
+
+#: src/studio/share.rs
+msgid "Delete from zigzag.diy…"
+msgstr "从 zigzag.diy 删除…"
+
+#: src/studio/share.rs
+msgid "Shared from your account, {email}."
+msgstr "从你的账户 {email} 共享。"
+
+#: src/studio/share.rs
+msgid "Shared without an account, so it can be changed only from this computer. Sign in in Settings › Account to change it anywhere."
+msgstr "未登录账户共享，因此只能在这台电脑上更改。在“设置 › 账户”中登录即可在任何地方更改。"
+
+#: src/studio/share.rs
+msgid "Who can see it"
+msgstr "谁可以查看"
+
+#: src/studio/share.rs
+msgid "Anyone"
+msgstr "任何人"
+
+#: src/studio/share.rs
+msgid "Anyone with the link"
+msgstr "有链接的任何人"
+
+#: src/studio/share.rs
+msgid "Only you"
+msgstr "仅你自己"
+
+#: src/studio/share.rs
+msgid "Link works"
+msgstr "链接有效期"
+
+#: src/studio/share.rs
+msgid "Anyone can find it, and search engines list it."
+msgstr "任何人都能找到它，搜索引擎也会收录。"
+
+#: src/studio/share.rs
+msgid "Only people you send it to. Forever, unless you choose a time."
+msgstr "只有你发给的人。永久有效，除非你选择期限。"
+
+#: src/studio/share.rs
+msgid "Its page and links stop working."
+msgstr "其页面和链接将失效。"
+
+#: src/studio/share.rs
+msgid "License"
+msgstr "许可"
+
+#: src/studio/share.rs
+msgid "What others may do with it"
+msgstr "他人可以用它做什么"
+
+#: src/studio/share.rs
+msgid "Recommended. {what}"
+msgstr "推荐。{what}"
+
+#: src/studio/share.rs
+msgid "Downloads"
+msgstr "下载"
+
+#: src/studio/share.rs
+msgid "Editable design and machine files"
+msgstr "可编辑的图案和机器文件"
+
+#: src/studio/share.rs
+msgid "Machine files only"
+msgstr "仅机器文件"
+
+#: src/studio/share.rs
+msgid "What others can download"
+msgstr "他人可以下载什么"
+
+#: src/studio/share.rs
+msgid "Recommended. Others can open it in ZigZag and change it, as well as sew it."
+msgstr "推荐。他人可以在 ZigZag 中打开并修改，也可以绣。"
+
+#: src/studio/share.rs
+msgid "Others can sew it, not change it."
+msgstr "他人可以绣，但不能修改。"
+
+#: src/studio/share.rs
+msgid "Link copied."
+msgstr "链接已拷贝。"
+
+#: src/studio/simplify.rs
+msgid "Simplify Design"
+msgstr "简化图案"
+
+#: src/studio/simplify.rs
+msgid "Merge the threads most alike until this many are left. Each pair becomes the one that sews more, so they stay real threads."
+msgstr "合并最相似的绣线，直到只剩这么多种。每对合并为绣得更多的那一种，所以都还是真实的绣线。"
+
+#: src/studio/simplify.rs
+msgid "Threads to keep"
+msgstr "保留的绣线数"
+
+#: src/studio/simplify.rs
+msgid "{n} of {total}"
+msgstr "{n} / {total}"
+
+#: src/studio/simplify.rs
+msgid "all {total}"
+msgstr "全部 {total} 种"
+
+#: src/studio/simplify.rs
+msgid "Details"
+msgstr "细节"
+
+#: src/studio/simplify.rs
+msgid "Take out layers smaller than this across: details too small to sew well, each of which costs a stop. Lettering is left alone."
+msgstr "去除横向尺寸小于此值的图层：太小而绣不好的细节，每个都要多停一次。文字不受影响。"
+
+#: src/studio/simplify.rs
+msgid "Smallest detail to keep"
+msgstr "保留的最小细节"
+
+#: src/studio/simplify.rs
+msgid "Trims"
+msgstr "剪线"
+
+#: src/studio/simplify.rs
+msgid "Sew across gaps up to this long instead of cutting the thread (the Document panel's Connect). These stitches show on the fabric."
+msgstr "跨过不超过此长度的间隙而不剪线（即“文稿”面板中的“连接”）。这些针迹会显露在面料上。"
+
+#: src/studio/simplify.rs
+msgid "Longest gap to sew across"
+msgstr "可跨过的最长间隙"
+
+#: src/studio/simplify.rs
+msgid "Sew each thread together"
+msgstr "同色一起绣"
+
+#: src/studio/simplify.rs
+msgid "Reorder the layers so each thread sews in as few goes as the layering allows (Group Colors)"
+msgstr "重新排列图层，使每种绣线在图层顺序允许的范围内尽量一次绣完（按颜色归组）"
+
+#: src/studio/simplify.rs
+msgid "Similar Layers"
+msgstr "相似图层"
+
+#: src/studio/simplify.rs
+msgid "All That Touch"
+msgstr "所有相接的"
+
+#: src/studio/simplify.rs
+msgid "Every layer stays a layer."
+msgstr "每个图层保持为单独图层。"
+
+#: src/studio/simplify.rs
+msgid "Layers in one thread that touch and are sewn the same way (fill with fill, satin with satin) become one shape. A satin on a fill stays."
+msgstr "同一种绣线中相接且绣法相同的图层（填充与填充、缎纹与缎纹）合成一个形状。填充上的缎纹保持不变。"
+
+#: src/studio/simplify.rs
+msgid "Layers in one thread that touch become one shape, whatever they're sewn as: the fewest stitches, and detail in the same thread goes."
+msgstr "同一种绣线中相接的图层无论绣法如何都合成一个形状：针数最少，同一绣线中的细节会消失。"
+
+#: src/studio/simplify.rs
+msgid "Reset"
+msgstr "重置"
+
+#: src/studio/simplify.rs
+msgid "Back to the design as it was"
+msgstr "恢复到图案原来的样子"
+
+#: src/studio/simplify.rs
+msgid "Couldn't simplify: {error}"
+msgstr "无法简化：{error}"
+
+#: src/studio/simplify.rs
+msgid "threads {before} to {after}"
+msgstr "绣线 {before} 到 {after}"
+
+#: src/studio/simplify.rs
+msgid "thread changes {before} to {after}"
+msgstr "换线 {before} 到 {after}"
+
+#: src/studio/simplify.rs
+msgid "trims {before} to {after}"
+msgstr "剪线 {before} 到 {after}"
+
+#: src/studio/simplify.rs
+msgid "stitches {before} to {after}"
+msgstr "针数 {before} 到 {after}"
+
+#: src/studio/simplify.rs
+msgid "{n} small layer taken out"
+msgid_plural "{n} small layers taken out"
+msgstr[0] "去除了 {n} 个小图层"
+
+#: src/studio/simplify.rs
+msgid "{n} layer united with the one beside"
+msgid_plural "{n} layers united with the one beside"
+msgstr[0] "{n} 个图层与相邻图层合并"
+
+#: src/studio/simplify.rs
+msgid "Simplified: the same to sew as before."
+msgstr "已简化：绣法与之前相同。"
+
+#: src/studio/simplify.rs
+msgid "Simplified: {list}."
+msgstr "已简化：{list}。"
+
+#: src/studio/simplify.rs
+msgid "Now"
+msgstr "现在"
+
+#: src/studio/simplify.rs
+msgid "Simplified"
+msgstr "简化后"
+
+#: src/studio/simplify.rs
+msgid "Thread changes"
+msgstr "换线次数"
+
+#: src/studio/simplify.rs
+msgid "Sewing time"
+msgstr "刺绣时间"
+
+#: src/studio/simplify.rs
+msgid "{n} min"
+msgstr "{n} 分钟"
+
+#: src/studio/simplify.rs
+msgid "{what}: {before} to {after}"
+msgstr "{what}：{before} 到 {after}"
+
+#: src/studio/slash.rs
+msgid "Whatever {agent} uses on its own"
+msgstr "{agent} 自己的设定"
+
+#: src/studio/slash.rs
+msgid "Chosen by name"
+msgstr "按名称选择"
+
+#: src/studio/slash.rs
+msgid "There's no /{name} command. Type / to see them."
+msgstr "没有 /{name} 命令。输入 / 查看所有命令。"
+
+#: src/studio/slash.rs
+msgid "{agent} is on {model}. Type /model and a name to change it."
+msgstr "{agent} 正在使用 {model}。输入 /model 加名称即可更改。"
+
+#: src/studio/slash.rs
+msgid "{agent} is on its default model. Type /model and a name to change it."
+msgstr "{agent} 正在使用默认模型。输入 /model 加名称即可更改。"
+
+#: src/studio/slash.rs
+msgid "{agent} will use {model} from the next message."
+msgstr "{agent} 将从下一条消息开始使用 {model}。"
+
+#: src/studio/slash.rs
+msgid "{agent} will use its default model from the next message."
+msgstr "{agent} 将从下一条消息开始使用默认模型。"
+
+#: src/studio/slash.rs
+msgid "Effort is {effort}. Type /effort and a level to change it."
+msgstr "思考程度为 {effort}。输入 /effort 加级别即可更改。"
+
+#: src/studio/slash.rs
+msgid "Effort is its default. Type /effort and a level to change it."
+msgstr "思考程度为默认。输入 /effort 加级别即可更改。"
+
+#: src/studio/slash.rs
+msgid "Effort is back to the default."
+msgstr "思考程度已恢复默认。"
+
+#: src/studio/slash.rs
+msgid "Effort {effort} from the next message."
+msgstr "从下一条消息开始思考程度为 {effort}。"
+
+#: src/studio/slash.rs
+msgid "Effort can be {efforts} or default."
+msgstr "思考程度可为 {efforts} 或 default。"
+
+#: src/studio/slash.rs
+msgid "Already talking to {agent}."
+msgstr "已经在与 {agent} 对话。"
+
+#: src/studio/slash.rs
+msgid "Type /agent codex, /agent claude or /agent antigravity."
+msgstr "输入 /agent codex、/agent claude 或 /agent antigravity。"
+
+#: src/studio/slash.rs
+msgid "{n} earlier chat about this design: type /history and pick one, or use the clock above."
+msgid_plural "{n} earlier chats about this design: type /history and pick one, or use the clock above."
+msgstr[0] "关于此图案有 {n} 个早先的对话：输入 /history 并选择一个，或使用上方的时钟图标。"
+
+#: src/studio/slash.rs
+msgid "There's no such chat about this design."
+msgstr "没有关于此图案的这个对话。"
+
+#: src/studio/slash.rs
+msgid "Stopped {agent} working on {name}."
+msgstr "已让 {agent} 停止处理 {name}。"
+
+#: src/studio/slash.rs
+msgid "The agent isn't working on anything."
+msgstr "智能体没有在处理任何内容。"
+
+#: src/studio/slash.rs
+msgid "The agent is busy: /stop it first, or wait."
+msgstr "智能体正忙：请先 /stop 它，或稍候。"
+
+#: src/studio/slash.rs
+msgid "The design has no problems to fix."
+msgstr "此图案没有需要修复的问题。"
+
+#: src/studio/support.rs
+msgid "Your message is on its way to ZigZag's support."
+msgstr "你的消息正在发送给 ZigZag 支持。"
+
+#: src/studio/support.rs
+msgid "Thanks for writing"
+msgstr "感谢来信"
+
+#: src/studio/support.rs
+msgid "Your message is on its way."
+msgstr "你的消息正在发送。"
+
+#: src/studio/support.rs
+msgid "Your message is on its way. We'll reply by email."
+msgstr "你的消息正在发送。我们会通过电子邮件回复。"
+
+#: src/studio/support.rs
+msgid "Contact Support"
+msgstr "联系支持"
+
+#: src/studio/support.rs
+msgid "A message to the people who make ZigZag. Which version you have, and on what, goes with it."
+msgstr "发送给 ZigZag 开发者的消息。你使用的版本和设备信息会随之附上。"
+
+#: src/studio/support.rs
+msgctxt "message"
+msgid "About"
+msgstr "关于"
+
+#: src/studio/support.rs
+msgid "Message"
+msgstr "消息"
+
+#: src/studio/support.rs
+msgid "What happened, or what's on your mind"
+msgstr "发生了什么，或你在想什么"
+
+#: src/studio/support.rs
+msgid "Your email, to reply to"
+msgstr "你的电子邮件，用于回复"
+
+#: src/studio/support.rs
+msgid "Optional"
+msgstr "可选"
+
+#: src/studio/support.rs
+msgid "Sent with it: about this computer"
+msgstr "随附发送：关于这台电脑的信息"
+
+#: src/studio/swatches.rs
+msgid "Stitch length"
+msgstr "针迹长度"
+
+#: src/studio/swatches.rs
+msgid "Pull compensation"
+msgstr "拉力补偿"
+
+#: src/studio/swatches.rs
+msgid "Satin width"
+msgstr "缎纹宽度"
+
+#: src/studio/swatches.rs
+msgid "Fill angle"
+msgstr "填充角度"
+
+#: src/studio/swatches.rs
+msgid "Test Swatches"
+msgstr "测试样片"
+
+#: src/studio/swatches.rs
+msgid "Copies of the selection, each with one setting stepped, to stitch out and compare."
+msgstr "所选内容的副本，每份按步长改变一项设置，绣出来进行比较。"
+
+#: src/studio/swatches.rs
+msgid "Setting"
+msgstr "设置"
+
+#: src/studio/swatches.rs
+msgid "From"
+msgstr "从"
+
+#: src/studio/swatches.rs
+msgid "To"
+msgstr "到"
+
+#: src/studio/swatches.rs
+msgid "Swatches"
+msgstr "样片"
+
+#: src/studio/swatches.rs
+msgctxt "swatch grid"
+msgid "in"
+msgstr "排成"
+
+#: src/studio/swatches.rs
+msgid "Columns"
+msgstr "列数"
+
+#: src/studio/swatches.rs
+msgid "columns"
+msgstr "列"
+
+#: src/studio/swatches.rs
+msgid "Labels"
+msgstr "标签"
+
+#: src/studio/swatches.rs
+msgid "Stitch the value under each"
+msgstr "在每个下方绣出数值"
+
+#: src/studio/swatches.rs
+msgid "Small running-stitch lettering"
+msgstr "小号平针文字"
+
+#: src/studio/swatches.rs
+msgid "Make"
+msgstr "生成"
+
+#: src/studio/swatches.rs
+msgid "Made {n} swatch: {setting} from {from} to {to}."
+msgid_plural "Made {n} swatches: {setting} from {from} to {to}."
+msgstr[0] "已生成 {n} 个样片：{setting} 从 {from} 到 {to}。"
+
+#: src/studio/swatches.rs
+msgid "Couldn't make swatches: {error}"
+msgstr "无法生成样片：{error}"
+
+#: src/studio/swatches.rs
+msgid "select the object to test first"
+msgstr "请先选择要测试的对象"
+
+#: src/studio/tabs.rs src/studio/wlan.rs
+msgid "Untitled"
+msgstr "未命名"
+
+#: src/studio/tabs.rs
+msgid "Closed."
+msgstr "已关闭。"
+
+#: src/studio/tabs.rs
+msgid "Closed {name}."
+msgstr "已关闭 {name}。"
+
+#: src/studio/tabs.rs
+msgid "Kept {n} tab with unsaved changes open."
+msgid_plural "Kept {n} tabs with unsaved changes open."
+msgstr[0] "已保留 {n} 个有未存储更改的标签页。"
+
+#: src/studio/tabs.rs
+msgid "{name} tab"
+msgstr "{name} 标签页"
+
+#: src/studio/tabs.rs
+msgid "Close Tab"
+msgstr "关闭标签页"
+
+#: src/studio/tabs.rs
+msgid "Close {name}"
+msgstr "关闭 {name}"
+
+#: src/studio/tabs.rs
+msgid "Close Other Tabs"
+msgstr "关闭其他标签页"
+
+#: src/studio/tabs.rs
+msgid "Copy Path"
+msgstr "拷贝路径"
+
+#: src/studio/tabs.rs
+msgid "New Document (⌘N)"
+msgstr "新建文稿（⌘N）"
+
+#: src/studio/tabs.rs
+msgid "New Tab"
+msgstr "新建标签页"
+
+#: src/studio/tabs.rs
+msgid "Show All Open Documents"
+msgstr "显示所有打开的文稿"
+
+#: src/studio/tabs.rs
+msgid "All open documents"
+msgstr "所有打开的文稿"
+
+#: src/studio/tabs.rs
+msgid "Do you want to save the changes you made to “{name}”?"
+msgstr "要存储对“{name}”所做的更改吗？"
+
+#: src/studio/tabs.rs
+msgid "{n} document has changes that aren't saved. Save it before quitting?"
+msgid_plural "{n} documents have changes that aren't saved. Save them before quitting?"
+msgstr[0] "{n} 个文稿有未存储的更改。退出前要存储吗？"
+
+#: src/studio/tabs.rs
+msgid "Save All"
+msgstr "全部存储"
+
+#: src/studio/tabs.rs
+msgid "If you don't, nothing is lost: they come back as they are the next time you open ZigZag. Their files stay as they were until you save."
+msgstr "如果不存储，也不会丢失任何内容：下次打开 ZigZag 时它们会原样恢复。在你存储之前，它们的文件保持不变。"
+
+#: src/studio/tabs.rs
+msgid "Don't Save"
+msgstr "不存储"
+
+#: src/studio/tabs.rs
+msgid "Your changes will be lost if you don't save them."
+msgstr "如果不存储，你的更改将会丢失。"
+
+#: src/studio/taskbar.rs
+msgid "Mixed"
+msgstr "混合"
+
+#: src/studio/taskbar.rs
+msgid "Stitch type"
+msgstr "针迹类型"
+
+#: src/studio/taskbar.rs
+msgid "Thread color: several"
+msgstr "绣线颜色：多种"
+
+#: src/studio/taskbar.rs
+msgid "Thread: {name}"
+msgstr "绣线：{name}"
+
+#: src/studio/taskbar.rs
+msgctxt "bold"
+msgid "B"
+msgstr "B"
+
+#: src/studio/taskbar.rs
+msgctxt "italic"
+msgid "I"
+msgstr "I"
+
+#: src/studio/taskbar.rs
+msgid "Edit Points"
+msgstr "编辑锚点"
+
+#: src/studio/taskbar.rs
+msgid "Edit points (Direct Selection, A)"
+msgstr "编辑锚点（直接选择，A）"
+
+#: src/studio/taskbar.rs
+msgid "Simplify… (fewer points, smoother curves)"
+msgstr "简化…（更少的点，更平滑的曲线）"
+
+#: src/studio/taskbar.rs
+msgid "Unite into one shape (Pathfinder)"
+msgstr "合成一个形状（路径查找器）"
+
+#: src/studio/taskbar.rs
+msgid "Task bar options"
+msgstr "任务栏选项"
+
+#: src/studio/taskbar.rs
+msgid "Hide Task Bar"
+msgstr "隐藏任务栏"
+
+#: src/studio/taskbar.rs
+msgid "Pin Bar Position"
+msgstr "固定任务栏位置"
+
+#: src/studio/taskbar.rs
+msgid "Reset Bar Position"
+msgstr "重置任务栏位置"
+
+#: src/studio/taskbar.rs
+msgid "Outline thread"
+msgstr "轮廓绣线"
+
+#: src/studio/taskbar.rs
+msgid "Outline thread: {name}"
+msgstr "轮廓绣线：{name}"
+
+#: src/studio/taskbar.rs
+msgid "Width of the satin, centered on the shape's edge"
+msgstr "缎纹宽度，以形状边缘为中心"
+
+#: src/studio/taskbar.rs
+msgid "How far the prongs reach into the shape"
+msgstr "齿伸入形状的距离"
+
+#: src/studio/taskbar.rs
+msgid "Outline width"
+msgstr "轮廓宽度"
+
+#: src/studio/taskbar.rs
+msgid "Remove outline"
+msgstr "移除轮廓"
+
+#: src/studio/taskbar.rs
+msgid "Remove the outline"
+msgstr "移除轮廓"
+
+#: src/studio/taskbar.rs
+msgid "Outline on: a running stitch round the edge. Its stitch, thread and width are in the bar's second row."
+msgstr "轮廓已打开：沿边缘绣一圈平针。其针迹、绣线和宽度在任务栏的第二行。"
+
+#: src/studio/taskbar.rs
+msgid "Outline row closed. The outline is still there: its button shows its thread."
+msgstr "轮廓行已关闭。轮廓仍然存在：其按钮显示它的绣线。"
+
+#: src/studio/taskbar.rs
+msgid "These all have outlines. Select one to set its outline up, or Object › Path › Remove Outline takes them all off."
+msgstr "这些都有轮廓。选择一个来设置其轮廓，或用“对象 › 路径 › 移除轮廓”全部去掉。"
+
+#: src/studio/taskbar.rs
+msgid "Couldn't update the text: {error}"
+msgstr "无法更新文字：{error}"
+
+#: src/studio/taskbar.rs
+msgid "Task bar hidden. View › Contextual Task Bar shows it again."
+msgstr "任务栏已隐藏。“显示 › 上下文任务栏”可再次显示。"
+
+#: src/studio/taskbar.rs
+msgid "Outline: {kind}"
+msgstr "轮廓：{kind}"
+
+#: src/studio/taskbar.rs
+msgctxt "stitch"
+msgid "Outline"
+msgstr "轮廓"
+
+#: src/studio/taskbar.rs
+msgid "Outline: a line of stitches round the shape, in its own thread"
+msgstr "轮廓：沿形状绣一圈针迹，使用单独的绣线"
+
+#: src/studio/taskbar.rs
+msgid "Outline: on (click to close its row; the outline stays)"
+msgstr "轮廓：开（点按以关闭其行；轮廓保留）"
+
+#: src/studio/taskbar.rs
+msgid "Outline: on (click to open its row)"
+msgstr "轮廓：开（点按以打开其行）"
+
+#: src/studio/taskbar.rs
+msgid "Move Task Bar"
+msgstr "移动任务栏"
+
+#: src/studio/theme.rs
+msgid "An advanced setting, shown because it's been changed. Reset to Defaults puts it back."
+msgstr "高级设置，因已更改而显示。“恢复默认”可将其恢复。"
+
+#: src/studio/threads.rs
+msgid "Outline Thread Color"
+msgstr "轮廓绣线颜色"
+
+#: src/studio/threads.rs
+msgid "Close (Esc)"
+msgstr "关闭（Esc）"
+
+#: src/studio/threads.rs
+msgid "Select objects to choose their thread."
+msgstr "选择对象以选择其绣线。"
+
+#: src/studio/threads.rs
+msgid "Several threads"
+msgstr "多种绣线"
+
+#: src/studio/threads.rs
+msgid "Pick one for the {n} selected layer"
+msgid_plural "Pick one for all {n} selected layers"
+msgstr[0] "为所选的 {n} 个图层选一种"
+
+#: src/studio/threads.rs
+msgid "Custom Color"
+msgstr "自定颜色"
+
+#: src/studio/threads.rs
+msgid "Use the SVG's Color"
+msgstr "使用 SVG 的颜色"
+
+#: src/studio/threads.rs
+msgid "No threads yet."
+msgstr "还没有绣线。"
+
+#: src/studio/threads.rs
+msgid "Change this thread everywhere it's used"
+msgstr "在所有用到的地方更改这种绣线"
+
+#: src/studio/threads.rs
+msgid "Select the {n} object sewn in this thread"
+msgid_plural "Select the {n} objects sewn in this thread"
+msgstr[0] "选择用这种绣线绣的 {n} 个对象"
+
+#: src/studio/threads.rs
+msgid "By Color"
+msgstr "按颜色"
+
+#: src/studio/threads.rs
+msgid "Fewer thread changes, without breaking layering"
+msgstr "减少换线次数，且不打乱图层顺序"
+
+#: src/studio/threads.rs
+msgid "Fewer threads, small details and trims (Object › Simplify Design…)"
+msgstr "减少绣线、小细节和剪线（对象 › 简化图案…）"
+
+#: src/studio/threads.rs
+msgid "{n} change"
+msgid_plural "{n} changes"
+msgstr[0] "{n} 次换线"
+
+#: src/studio/threads.rs
+msgid "Select objects first, then click a thread to use it."
+msgstr "先选择对象，然后点按一种绣线来使用它。"
+
+#: src/studio/threads.rs
+msgid "Match All to Palette"
+msgstr "全部匹配到色板"
+
+#: src/studio/threads.rs
+msgid "{name} has no colors yet."
+msgstr "{name} 还没有颜色。"
+
+#: src/studio/threads.rs
+msgid "Every color is already in {name}."
+msgstr "每种颜色都已在 {name} 中。"
+
+#: src/studio/threads.rs
+msgid "Matched {n} object to {name}."
+msgid_plural "Matched {n} objects to {name}."
+msgstr[0] "已将 {n} 个对象匹配到 {name}。"
+
+#: src/studio/tools.rs
+msgid "Select a small drawing (a line) and the shapes to fill with it."
+msgstr "选择一个小图形（线条）和要用它填充的形状。"
+
+#: src/studio/tools.rs
+msgid "Couldn't use it as a motif: {error}"
+msgstr "无法用作花纹：{error}"
+
+#: src/studio/tools.rs
+msgid "The drawing is the motif now: set its size and layout in the Stitch panel."
+msgstr "该图形现在是花纹：在“针迹”面板中设置它的大小和布局。"
+
+#: src/studio/tools.rs
+msgid "Select the line to route along and the object the thread goes to."
+msgstr "选择要沿着走的线条，以及线要去往的对象。"
+
+#: src/studio/tools.rs
+msgid "Couldn't route it: {error}"
+msgstr "无法走线：{error}"
+
+#: src/studio/tools.rs
+msgid "The thread is sewn to {name} along that line ({n} point)."
+msgid_plural "The thread is sewn to {name} along that line ({n} points)."
+msgstr[0] "线沿着那条线条缝到 {name}（{n} 个点）。"
+
+#: src/studio/tools.rs
+msgid "Select an object the thread is routed to."
+msgstr "选择线走向的对象。"
+
+#: src/studio/tools.rs
+msgid "That route is straight: draw a line for it and use Route Thread Along Path."
+msgstr "这条路线是直的：为它画一条线条，然后使用“沿路径走线”。"
+
+#: src/studio/tools.rs
+msgid "Reshape the yellow line, then Object › Route Thread Along Path."
+msgstr "调整黄色线条的形状，然后选择 对象 › 沿路径走线。"
+
+#: src/studio/tools.rs
+msgid "Couldn't make its line: {error}"
+msgstr "无法创建它的线条：{error}"
+
+#: src/studio/trace_ui.rs
+msgid "Tracing {file}…"
+msgstr "正在描摹 {file}…"
+
+#: src/studio/trace_ui.rs
+msgid "couldn't draw the preview"
+msgstr "无法绘制预览"
+
+#: src/studio/trace_ui.rs
+msgid "Trace Image"
+msgstr "描摹图像"
+
+#: src/studio/trace_ui.rs
+msgid "Traced"
+msgstr "已描摹"
+
+#: src/studio/trace_ui.rs
+msgid "{n} shape"
+msgid_plural "{n} shapes"
+msgstr[0] "{n} 个形状"
+
+#: src/studio/trace_ui.rs
+msgid "{n} line"
+msgid_plural "{n} lines"
+msgstr[0] "{n} 条线"
+
+#: src/studio/trace_ui.rs
+msgid "Tracing…"
+msgstr "正在描摹…"
+
+#: src/studio/trace_ui.rs
+msgid "Colors"
+msgstr "颜色"
+
+#: src/studio/trace_ui.rs
+msgid "Detail"
+msgstr "细节"
+
+#: src/studio/trace_ui.rs
+msgid "Ignore specks"
+msgstr "忽略杂点"
+
+#: src/studio/trace_ui.rs
+msgid "Remove white background"
+msgstr "去除白色背景"
+
+#: src/studio/trace_ui.rs
+msgid "Use {palette} thread colors"
+msgstr "使用{palette}绣线颜色"
+
+#: src/studio/trace_ui.rs
+msgid "Sew thin lines as lines"
+msgstr "细线绣成线条"
+
+#: src/studio/trace_ui.rs
+msgid "Up to"
+msgstr "最多"
+
+#: src/studio/trace_ui.rs
+msgid "mm wide"
+msgstr "毫米宽"
+
+#: src/studio/trace_ui.rs
+msgid "Flat logos trace best: a few solid colors, crisp edges. Photos are posterized."
+msgstr "扁平标志的描摹效果最好：少量纯色、边缘清晰。照片会被色调分离。"
+
+#: src/studio/trace_ui.rs
+msgid "Place"
+msgstr "置入"
+
+#: src/studio/trace_ui.rs
+msgid "{file} ({colors}, {objects})"
+msgstr "{file}（{colors}，{objects}）"
+
+#: src/studio/trace_ui.rs
+msgid "Traced {what}. Save to keep it as SVG."
+msgstr "已描摹{what}。存储即可保留为 SVG。"
+
+#: src/studio/trace_ui.rs
+msgid "Couldn't open the trace: {error}"
+msgstr "无法打开描摹结果：{error}"
+
+#: src/studio/trace_ui.rs
+msgid "Placed traced {what}."
+msgstr "已置入描摹的{what}。"
+
+#: src/studio/trace_ui.rs
+msgid "Couldn't place the trace: {error}"
+msgstr "无法置入描摹结果：{error}"
+
+#: src/studio/update.rs
+msgid "{why} Download it from GitHub instead."
+msgstr "{why}请改为从 GitHub 下载。"
+
+#: src/studio/update.rs
+msgid "couldn't run {program}: {error}"
+msgstr "无法运行 {program}：{error}"
+
+#: src/studio/update.rs
+msgid "{program} failed"
+msgstr "{program} 失败"
+
+#: src/studio/update.rs
+msgid "Couldn't reach GitHub to look for updates ({error})."
+msgstr "无法连接 GitHub 检查更新（{error}）。"
+
+#: src/studio/update.rs
+msgid "GitHub's answer about the latest release couldn't be read."
+msgstr "无法读取 GitHub 关于最新版本的回应。"
+
+#: src/studio/update.rs
+msgid "The latest release on GitHub isn't one ZigZag can update to."
+msgstr "GitHub 上的最新版本不是 ZigZag 可以更新到的版本。"
+
+#: src/studio/update.rs
+msgid "This release doesn't have a download ZigZag can install by itself."
+msgstr "此版本没有 ZigZag 可自行安装的下载文件。"
+
+#: src/studio/update.rs
+msgid "ZigZag is running from where it was downloaded, not from Applications, so it can't replace itself. Move it to Applications first, or download it from GitHub instead."
+msgstr "ZigZag 是从下载位置运行的，不在“应用程序”中，因此无法替换自身。请先将它移到“应用程序”，或改为从 GitHub 下载。"
+
+#: src/studio/update.rs
+msgid "ZigZag couldn't tell where it's installed."
+msgstr "ZigZag 无法确定自己的安装位置。"
+
+#: src/studio/update.rs
+msgid "This copy of ZigZag wasn't signed by its developer (it was built from source), so it can't check that an update is the real thing."
+msgstr "此 ZigZag 副本未经开发者签名（它是从源代码构建的），因此无法验证更新是否真实。"
+
+#: src/studio/update.rs
+msgid "Files from an earlier update are still at {folder}. Keep them until ZigZag has been recovered."
+msgstr "之前更新的文件仍在 {folder}。在 ZigZag 恢复之前请保留它们。"
+
+#: src/studio/update.rs
+msgid "ZigZag can't write to {folder} ({error}), so it can't replace itself."
+msgstr "ZigZag 无法写入 {folder}（{error}），因此无法替换自身。"
+
+#: src/studio/update.rs
+msgid "Couldn't start the download ({error})."
+msgstr "无法开始下载（{error}）。"
+
+#: src/studio/update.rs
+msgid "The download stopped ({error})."
+msgstr "下载已停止（{error}）。"
+
+#: src/studio/update.rs
+msgid "The download didn't finish ({error})."
+msgstr "下载未完成（{error}）。"
+
+#: src/studio/update.rs
+msgid "The release's checksums couldn't be read, so the download can't be checked."
+msgstr "无法读取该版本的校验和，因此无法检查下载。"
+
+#: src/studio/update.rs
+msgid "The download couldn't be checked."
+msgstr "无法检查下载。"
+
+#: src/studio/update.rs
+msgid "The download doesn't match the release's checksum. Nothing was changed; try again later."
+msgstr "下载与该版本的校验和不符。未做任何更改；请稍后再试。"
+
+#: src/studio/update.rs
+msgid "Couldn't open the download ({error})."
+msgstr "无法打开下载的文件（{error}）。"
+
+#: src/studio/update.rs
+msgid "The update's signature isn't valid, so it wasn't installed ({error})."
+msgstr "更新的签名无效，因此未安装（{error}）。"
+
+#: src/studio/update.rs
+msgid "The update isn't signed by ZigZag's developer, so it wasn't installed."
+msgstr "更新未经 ZigZag 开发者签名，因此未安装。"
+
+#: src/studio/update.rs
+msgid "The download isn't ZigZag {version}, so it wasn't installed."
+msgstr "下载的不是 ZigZag {version}，因此未安装。"
+
+#: src/studio/update.rs
+msgid "Couldn't copy the update into place ({error})."
+msgstr "无法将更新拷贝到位（{error}）。"
+
+#: src/studio/update.rs
+msgid "ZigZag couldn't move itself aside ({error}), so it can't replace itself."
+msgstr "ZigZag 无法将自身移开（{error}），因此无法替换自身。"
+
+#: src/studio/update.rs
+msgid "Couldn't put the update in place ({error}). Nothing was changed."
+msgstr "无法将更新放到位（{error}）。未做任何更改。"
+
+#: src/studio/update.rs
+msgid "Couldn't put the update in place ({error}), and the old ZigZag is now at {old}. Move it back to {app}."
+msgstr "无法将更新放到位（{error}），旧的 ZigZag 现在位于 {old}。请将它移回 {app}。"
+
+#: src/studio/update.rs
+msgid "The update is installed, but ZigZag couldn't reopen itself ({error}). Quit and open it again."
+msgstr "更新已安装，但 ZigZag 无法自行重新打开（{error}）。请退出后再打开。"
+
+#: src/studio/update.rs
+msgid "ZigZag isn't running as an app here, so it can't replace itself."
+msgstr "ZigZag 在这里不是作为应用运行的，因此无法替换自身。"
+
+#: src/studio/update.rs
+msgid "{got} of {total} MB"
+msgstr "{got} / {total} MB"
+
+#: src/studio/update.rs
+msgid "Updating…"
+msgstr "正在更新…"
+
+#: src/studio/update.rs
+msgid "ZigZag {version} is available (you have {current})"
+msgstr "ZigZag {version} 现已推出（你的版本为 {current}）"
+
+#: src/studio/update.rs
+msgid "Update ZigZag"
+msgstr "更新 ZigZag"
+
+#: src/studio/update.rs
+msgid "Looking for updates…"
+msgstr "正在检查更新…"
+
+#: src/studio/update.rs
+msgid "Asking GitHub for ZigZag's latest release."
+msgstr "正在向 GitHub 查询 ZigZag 的最新版本。"
+
+#: src/studio/update.rs
+msgid "ZigZag is up to date"
+msgstr "ZigZag 已是最新版本"
+
+#: src/studio/update.rs
+msgid "{version} is the newest version."
+msgstr "{version} 是最新版本。"
+
+#: src/studio/update.rs
+msgid "ZigZag {version} is available"
+msgstr "ZigZag {version} 现已推出"
+
+#: src/studio/update.rs
+msgid "You have {version}."
+msgstr "你的版本为 {version}。"
+
+#: src/studio/update.rs
+msgid "Install and Relaunch"
+msgstr "安装并重新启动"
+
+#: src/studio/update.rs
+msgid "Downloads it, checks it's signed by ZigZag's developer, puts it in place of this one and opens it. Your open documents come back."
+msgstr "下载更新，检查它是否由 ZigZag 开发者签名，用它替换当前版本并打开。你打开的文稿会恢复。"
+
+#: src/studio/update.rs
+msgid "Download"
+msgstr "下载"
+
+#: src/studio/update.rs
+msgid "Opens the release on GitHub in your browser"
+msgstr "在浏览器中打开 GitHub 上的版本页面"
+
+#: src/studio/update.rs
+msgid "Later"
+msgstr "以后"
+
+#: src/studio/update.rs
+msgid "Downloading ZigZag {version}…"
+msgstr "正在下载 ZigZag {version}…"
+
+#: src/studio/update.rs
+msgid "Installing ZigZag {version}…"
+msgstr "正在安装 ZigZag {version}…"
+
+#: src/studio/update.rs
+msgid "Checking it and putting it in place. ZigZag will reopen."
+msgstr "正在检查并放到位。ZigZag 将重新打开。"
+
+#: src/studio/update.rs
+msgid "Reopening ZigZag…"
+msgstr "正在重新打开 ZigZag…"
+
+#: src/studio/update.rs
+msgid "ZigZag {version} wasn't installed"
+msgstr "ZigZag {version} 未安装"
+
+#: src/studio/update.rs
+msgid "Couldn't look for updates"
+msgstr "无法检查更新"
+
+#: src/studio/view_tools.rs
+msgid "Cancelled."
+msgstr "已取消。"
+
+#: src/studio/view_tools.rs
+msgid "Sewing starts there. Drag the marker to move it."
+msgstr "从这里开始刺绣。拖移标记可移动它。"
+
+#: src/studio/view_tools.rs
+msgid "Sewing ends there. Drag the marker to move it."
+msgstr "在这里结束刺绣。拖移标记可移动它。"
+
+#: src/studio/view_tools.rs
+msgid "D  {distance}\nAngle  {angle}°\nW  {width}    H  {height}"
+msgstr "距离  {distance}\n角度  {angle}°\n宽  {width}    高  {height}"
+
+#: src/studio/view_tools.rs
+msgid "Shape or Line"
+msgstr "形状或线条"
+
+#: src/studio/widgets.rs
+msgid "Tatami fill: rows of stitches that cover an area. Best for shapes wider than ~7 mm. (F)"
+msgstr "榻榻米填充：成排的针迹覆盖一片区域。最适合宽于约 7 毫米的形状。（F）"
+
+#: src/studio/widgets.rs
+msgid "Satin column across the shape (narrow shapes, letters, rings), or a satin border along its outline. (S)"
+msgstr "横跨形状的缎纹列（窄形状、字母、环），或沿轮廓的缎纹边。（S）"
+
+#: src/studio/widgets.rs
+msgid "Satin column: smooth, shiny zigzag 1–7 mm wide. Great for lettering and borders. (S)"
+msgstr "缎纹列：平滑有光泽的之字形，宽 1–7 毫米。非常适合文字和边框。（S）"
+
+#: src/studio/widgets.rs
+msgid "Running stitch along the outline: a thin line. (R)"
+msgstr "沿轮廓的平针：一条细线。（R）"
+
+#: src/studio/widgets.rs
+msgid "Running stitch: a thin line for details and fine outlines. (R)"
+msgstr "平针：用于细节和精细轮廓的细线。（R）"
+
+#: src/studio/widgets.rs
+msgid "Don't stitch this object. (X)"
+msgstr "不绣此对象。（X）"
+
+#: src/studio/widgets.rs
+msgid "Contour fill: rows that follow the outline inward, like ripples, or a spiral out from the center. Good for organic shapes. (C)"
+msgstr "轮廓填充：沿轮廓向内的行，像涟漪一样，或从中心向外的螺旋。适合有机形状。（C）"
+
+#: src/studio/widgets.rs
+msgid "Blanket (E-stitch) edge: a line with prongs into the shape. Classic appliqué and patch edge. (B)"
+msgstr "毛毯边（E 字针）：带齿伸入形状的线。经典的贴布绣和徽章包边。（B）"
+
+#: src/studio/widgets.rs
+msgid "Blanket (E-stitch): a line with prongs to one side. (B)"
+msgstr "毛毯边（E 字针）：一侧带齿的线。（B）"
+
+#: src/studio/widgets.rs
+msgid "Appliqué: sews a placement line, stops for you to lay fabric, tacks it down, stops for you to trim, then covers the edge with satin."
+msgstr "贴布绣：先绣定位线，停下让你铺上布料，再绣固定线，停下让你修剪，最后用缎纹包边。"
+
+#: src/studio/widgets.rs
+msgid "Manual: every point of the path is a needle point, exactly as drawn. Used for imported machine files and hand digitizing. (M)"
+msgstr "手动：路径上的每个点都是一个针点，完全按绘制的绣。用于导入的机器文件和手工打版。（M）"
+
+#: src/studio/widgets.rs
+msgid "Meander: one wandering line through the shape, quilting style. Light and soft; good on thin fabric and for large areas."
+msgstr "曲径：一条贯穿形状的蜿蜒线，绗缝风格。轻薄柔软；适合薄面料和大面积。"
+
+#: src/studio/widgets.rs
+msgid "Ripple: open running-stitch rows following the outline, like ripples on water, or one spiral from the center."
+msgstr "波纹：沿轮廓的稀疏平针行，像水面的涟漪，或从中心出发的一条螺旋。"
+
+#: src/studio/widgets.rs
+msgid "Cross-stitch: a grid of X's, like hand cross-stitch. Flat and blocky."
+msgstr "十字绣：由 X 组成的网格，像手工十字绣。平整、方块感强。"
+
+#: src/studio/widgets.rs
+msgid "Tartan: woven stripes in several threads. Set the stripes below; each thread sews as its own color."
+msgstr "格纹：多种绣线交织的条纹。在下方设置条纹；每种绣线按各自的颜色绣。"
+
+#: src/studio/widgets.rs
+msgid "Motif fill: your own small drawing repeated over the shape in rows of running stitch. Draw a line, select it with the shape, and choose Use as Motif."
+msgstr "花纹填充：把你自己的小图案以平针成排重复铺满形状。画一条线，与形状一起选中，然后选择“用作花纹”。"
+
+#: src/studio/widgets.rs
+msgid "{name} covers an area, so it needs a filled shape. This object is a line."
+msgstr "{name}用于覆盖区域，所以需要填充形状。此对象是一条线。"
+
+#: src/studio/widgets.rs
+msgid "Rows of stitches covering an area wider than ~7 mm."
+msgstr "成排针迹覆盖宽于约 7 毫米的区域。"
+
+#: src/studio/widgets.rs
+msgid "Glossy columns 1–7 mm wide: borders, letters, rings."
+msgstr "宽 1–7 毫米的光泽列：边框、字母、环。"
+
+#: src/studio/widgets.rs
+msgid "A line of stitches for details; triple run is bolder."
+msgstr "用于细节的一行针迹；三重平针更粗。"
+
+#: src/studio/widgets.rs
+msgid "Rows following the outline inward."
+msgstr "沿轮廓向内的行。"
+
+#: src/studio/widgets.rs
+msgid "A line with prongs, for appliqué and patch edges."
+msgstr "带齿的线，用于贴布绣和徽章包边。"
+
+#: src/studio/widgets.rs
+msgid "Fabric instead of stitches, with stops to place and trim it."
+msgstr "用布料代替针迹，并停下以放置和修剪布料。"
+
+#: src/studio/widgets.rs
+msgid "Every point is a needle point, exactly as drawn."
+msgstr "每个点都是针点，完全按绘制的绣。"
+
+#: src/studio/widgets.rs
+msgid "One wandering line, quilting style: light and soft."
+msgstr "一条蜿蜒线，绗缝风格：轻薄柔软。"
+
+#: src/studio/widgets.rs
+msgid "Open rows following the outline, or one spiral."
+msgstr "沿轮廓的稀疏行，或一条螺旋。"
+
+#: src/studio/widgets.rs
+msgid "A grid of X's, like hand cross-stitch."
+msgstr "由 X 组成的网格，像手工十字绣。"
+
+#: src/studio/widgets.rs
+msgid "Woven stripes in several threads."
+msgstr "多种绣线交织的条纹。"
+
+#: src/studio/widgets.rs
+msgid "Your own motif repeated in rows of running stitch."
+msgstr "你自己的花纹，以平针成排重复。"
+
+#: src/studio/widgets.rs
+msgid "Not stitched."
+msgstr "不绣。"
+
+#: src/studio/widgets.rs
+msgid "Fewer Stitch Types"
+msgstr "较少针迹类型"
+
+#: src/studio/widgets.rs
+msgid "More Stitch Types"
+msgstr "更多针迹类型"
+
+#: src/studio/widgets.rs
+msgid "Saturation and brightness"
+msgstr "饱和度和亮度"
+
+#: src/studio/widgets.rs
+msgid "Hue"
+msgstr "色相"
+
+#: src/studio/wlan.rs
+msgid "Instructions"
+msgstr "说明"
+
+#: src/studio/wlan.rs
+msgid "Local Network Permission"
+msgstr "本地网络权限"
+
+#: src/studio/wlan.rs
+msgid "Pick the drive to send to first."
+msgstr "请先选择要发送到的驱动器。"
+
+#: src/studio/wlan.rs
+msgid "It's sending already."
+msgstr "已经在发送了。"
+
+#: src/studio/wlan.rs
+msgid "Pick the machine to send to first."
+msgstr "请先选择要发送到的机器。"
+
+#: src/studio/wlan.rs
+msgid "This machine's file isn't known: set it in Settings › Machines."
+msgstr "不知道这台机器的文件格式：请在“设置 › 机器”中设定。"
+
+#: src/studio/wlan.rs
+msgid "There's nothing to sew yet."
+msgstr "还没有可绣的内容。"
+
+#: src/studio/wlan.rs
+msgid "This document's machine isn't one ZigZag sends to over Wi-Fi or by USB (choose one in the Document panel, or set the file it reads in Settings › Machines)."
+msgstr "此文稿的机器不是 ZigZag 能通过 Wi-Fi 或 USB 发送的机器（在“文稿”面板中选择一台，或在“设置 › 机器”中设定它读取的文件）。"
+
+#: src/studio/wlan.rs
+msgid "Pick where to send it first."
+msgstr "请先选择发送到哪里。"
+
+#: src/studio/wlan.rs
+msgid "sending"
+msgstr "正在发送"
+
+#: src/studio/wlan.rs
+msgid "connecting"
+msgstr "正在连接"
+
+#: src/studio/wlan.rs
+msgid "the last design didn't send"
+msgstr "上一个图案未发送成功"
+
+#: src/studio/wlan.rs
+msgid "connected"
+msgstr "已连接"
+
+#: src/studio/wlan.rs
+msgid "no machine found"
+msgstr "未找到机器"
+
+#: src/studio/wlan.rs
+msgid "not connected"
+msgstr "未连接"
+
+#: src/studio/wlan.rs
+msgid "Wi-Fi machine status"
+msgstr "Wi-Fi 机器状态"
+
+#: src/studio/wlan.rs
+msgid "Wi-Fi machine: not connected. Click to find it on this network."
+msgstr "Wi-Fi 机器：未连接。点按以在此网络上查找。"
+
+#: src/studio/wlan.rs
+msgid "Wi-Fi machine: {state}{name}. Click to hide the Send over Wi-Fi window."
+msgstr "Wi-Fi 机器：{state}{name}。点按以隐藏“通过 Wi-Fi 发送”窗口。"
+
+#: src/studio/wlan.rs
+msgid "Wi-Fi machine: {state}{name}. Click to show the Send over Wi-Fi window."
+msgstr "Wi-Fi 机器：{state}{name}。点按以显示“通过 Wi-Fi 发送”窗口。"
+
+#: src/studio/wlan.rs
+msgid "Back to Send to Machine"
+msgstr "返回“发送到机器”"
+
+#: src/studio/wlan.rs
+msgid "Connections, in Settings › Machines: add a machine by its address, or remove one"
+msgstr "“设置 › 机器”中的连接：按地址添加机器，或移除机器"
+
+#: src/studio/wlan.rs
+msgid "Look again for machines on this network and plugged in by USB"
+msgstr "重新查找此网络上和通过 USB 连接的机器"
+
+#: src/studio/wlan.rs
+msgid "Look again for a machine plugged in by USB"
+msgstr "重新查找通过 USB 连接的机器"
+
+#: src/studio/wlan.rs
+msgid "Is it on, and on this network or plugged in by USB?"
+msgstr "它是否已开启，并在此网络上或通过 USB 连接？"
+
+#: src/studio/wlan.rs
+msgid "Is it on, awake, and on this network?"
+msgstr "它是否已开启、已唤醒，并在此网络上？"
+
+#: src/studio/wlan.rs
+msgid "Is it plugged into this computer with its USB cable?"
+msgstr "它是否已用 USB 线连接到这台电脑？"
+
+#: src/studio/wlan.rs
+msgid "Wake the machine: turn it on and touch its screen."
+msgstr "唤醒机器：打开它并触摸屏幕。"
+
+#: src/studio/wlan.rs
+msgid "In its Settings, turn Wireless LAN Enable on and join this computer's network (2.4 GHz only)."
+msgstr "在它的“设置”中打开“启用无线局域网”，并加入这台电脑所在的网络（仅限 2.4 GHz）。"
+
+#: src/studio/wlan.rs
+msgid "Still missing? Add it by its address in Settings › Machines, under Connections."
+msgstr "还是找不到？在“设置 › 机器”的“连接”下按地址添加。"
+
+#: src/studio/wlan.rs
+msgid "Plug the machine into this computer with its USB cable (the machine's port for a computer), and turn it on: it shows up as a drive."
+msgstr "用 USB 线将机器连接到这台电脑（机器上连接电脑的端口），并打开机器：它会显示为一个驱动器。"
+
+#: src/studio/wlan.rs
+msgid "For a USB stick, use File › Export instead."
+msgstr "如果使用 U 盘，请改用“文件 › 导出”。"
+
+#: src/studio/wlan.rs
+msgid "{thread} · {stitches} · sewn {times} times"
+msgstr "{thread} · {stitches} · 已绣 {times} 次"
+
+#: src/studio/wlan.rs
+msgid "Sending to another machine…"
+msgstr "正在发送到另一台机器…"
+
+#: src/studio/wlan.rs
+msgid "Sent. Click to send it again"
+msgstr "已发送。点按可再次发送"
+
+#: src/studio/wlan.rs
+msgid "Send the design to this machine"
+msgstr "将图案发送到这台机器"
+
+#: src/studio/wlan.rs
+msgid "Connecting"
+msgstr "正在连接"
+
+#: src/studio/wlan.rs
+msgid "Looking on this network · {k} of {of} addresses"
+msgstr "正在此网络上查找 · 第 {k} 个地址，共 {of} 个"
+
+#: src/studio/wlan.rs
+msgid "Looking on this network"
+msgstr "正在此网络上查找"
+
+#: src/studio/wlan.rs
+msgid "No machine found"
+msgstr "未找到机器"
+
+#: src/studio/wlan.rs
+msgid "e.g. 192.168.1.50"
+msgstr "例如 192.168.1.50"
+
+#: src/studio/wlan.rs
+msgid "Add Machine"
+msgstr "添加机器"
+
+#: src/studio/wlan.rs
+msgid "Asking {host}…"
+msgstr "正在询问 {host}…"
+
+#: src/studio/wlan.rs
+msgid "A machine not found by itself, added by the address it shows in its Settings, under Wireless LAN › Others."
+msgstr "未被自动找到的机器，按其“设置”中“无线局域网 › 其他”下显示的地址添加。"
+
+#: src/studio/wlan.rs
+msgid "Found"
+msgstr "已找到"
+
+#: src/studio/wlan.rs
+msgid "None yet: one found or added is listed here."
+msgstr "还没有：找到或添加的机器会列在这里。"
+
+#: src/studio/wlan.rs
+msgid "{host} · not found"
+msgstr "{host} · 未找到"
+
+#: src/studio/wlan.rs
+msgid "{host} · on this network"
+msgstr "{host} · 在此网络上"
+
+#: src/studio/wlan.rs
+msgid "Take it off the list, whether or not it's found"
+msgstr "从列表中移除，无论是否找到"
+
+#: src/studio/wlan.rs
+msgid "Remove {name}"
+msgstr "移除 {name}"
+
+#: src/studio/wlan.rs
+msgid "Show the machine removed"
+msgid_plural "Show the {n} machines removed"
+msgstr[0] "显示已移除的 {n} 台机器"
+
+#: src/studio/wlan.rs
+msgid "Sending {file}…"
+msgstr "正在发送 {file}…"
+
+#: src/studio/wlan.rs
+msgid "A machine asleep can take a little while to answer."
+msgstr "处于睡眠状态的机器可能需要一点时间才会回应。"
+
+#: src/studio/wlan.rs
+msgid "Sent to {machine}"
+msgstr "已发送到 {machine}"
+
+#: src/studio/wlan.rs
+msgid "On the machine (by its USB cable) as {file}"
+msgstr "已作为 {file} 存入机器（通过 USB 线）"
+
+#: src/studio/wlan.rs
+msgid "In its Wi-Fi pocket as {file}, sent as {sent}"
+msgstr "已作为 {file} 存入 Wi-Fi 口袋，以 {sent} 发送"
+
+#: src/studio/wlan.rs
+msgid "On the machine, open the designs from the computer and pick it."
+msgstr "在机器上打开来自电脑的图案并选择它。"
+
+#: src/studio/wlan.rs
+msgid "Thread the first color, hoop, and sew."
+msgstr "穿上第一种颜色的线，装好绣框，开始刺绣。"
+
+#: src/studio/wlan.rs
+msgid "Eject before unplugging the cable."
+msgstr "拔线之前请先推出。"
+
+#: src/studio/wlan.rs
+msgid "Designs from the computer are gone when the machine turns off: save it to the machine's memory to keep it."
+msgstr "机器关机后来自电脑的图案会消失：将它存储到机器内存中即可保留。"
+
+#: src/studio/wlan.rs
+msgid "On the machine: pocket key › Wi-Fi pocket › the design › Set."
+msgstr "在机器上：口袋键 › Wi-Fi 口袋 › 该图案 › 设定。"
+
+#: src/studio/wlan.rs
+msgid "The Wi-Fi pocket empties when the machine sleeps or turns off: save the design to its memory to keep it."
+msgstr "机器睡眠或关机时 Wi-Fi 口袋会清空：将图案存储到它的内存中即可保留。"
+
+#: src/studio/wlan.rs
+msgid "Ejected: you can unplug the cable."
+msgstr "已推出：可以拔线了。"
+
+#: src/studio/wlan.rs
+msgid "Ejecting…"
+msgstr "正在推出…"
+
+#: src/studio/wlan.rs
+msgid "Eject"
+msgstr "推出"
+
+#: src/studio/wlan.rs
+msgid "Couldn't eject it: {error}"
+msgstr "无法推出：{error}"
+
+#: src/studio/wlan.rs
+msgid "Didn't send: {error}"
+msgstr "未发送：{error}"
+
+#: src/studio/wlan.rs
+msgid "Back"
+msgstr "返回"
+
+#: src/studio/wlan.rs
+msgid "System Settings opens at Privacy & Security. Open Local Network there."
+msgstr "“系统设置”会打开“隐私与安全性”。在那里打开“本地网络”。"
+
+#: src/studio/wlan.rs
+msgid "Privacy & Security"
+msgstr "隐私与安全性"
+
+#: src/studio/wlan.rs
+msgid "Privacy & Security: open Local Network"
+msgstr "隐私与安全性：打开“本地网络”"
+
+#: src/studio/wlan.rs
+msgid "Local Network"
+msgstr "本地网络"
+
+#: src/studio/wlan.rs
+msgid "Turn ZigZag on. Then come back here and Refresh."
+msgstr "打开 ZigZag 的开关。然后回到这里点按“刷新”。"
+
+#: src/studio/wlan.rs
+msgid "Privacy & Security  ›  Local Network"
+msgstr "隐私与安全性  ›  本地网络"
+
+#: src/studio/wlan.rs
+msgid "Local Network: ZigZag's switch turned on"
+msgstr "本地网络：ZigZag 的开关已打开"
+
+#: src/studio/wlan.rs
+msgid "Sent"
+msgstr "已发送"
+
+#: src/studio/wlan.rs
+msgid "Sending"
+msgstr "正在发送"
+
+#: src/studio/wlan.rs
+msgid "Look again for a machine"
+msgstr "重新查找机器"
+
+#: src/studio/wlan.rs
+msgid "No machine to send to yet"
+msgstr "还没有可发送到的机器"
+
+#: src/studio/wlan.rs
+msgid "Didn't answer. Is it on and awake?"
+msgstr "没有回应。它是否已开启并唤醒？"
+
+#: src/studio/wlan.rs
+msgid "Not found on this network"
+msgstr "在此网络上未找到"
+
+#: src/studio/wlan.rs
+msgid "sews {size}"
+msgstr "可绣 {size}"
+
+#: src/studio/wlan.rs
+msgid "{size} free"
+msgstr "可用 {size}"
+
+#: src/studio/wlan.rs
+msgid "memory not read"
+msgstr "未读取内存"
+
+#: src/studio/wlan.rs
+msgid "{host} · firmware {firmware}"
+msgstr "{host} · 固件 {firmware}"
+
+#: src/studio/wlan.rs
+msgid "USB cable · {size} free"
+msgstr "USB 线 · 可用 {size}"
+
+#: src/studio/wlan.rs
+msgid "USB cable"
+msgstr "USB 线"
+
+#: src/studio/wlan.rs
+msgid "Ask {host} again"
+msgstr "再次询问 {host}"
+
+#: src/studio/wlan.rs
+msgid "Connect {name}"
+msgstr "连接 {name}"
+

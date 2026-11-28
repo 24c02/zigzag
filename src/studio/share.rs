@@ -35,6 +35,7 @@ use serde_json::{Value, json};
 use crate::app::Studio;
 use crate::icons::Icon;
 use crate::theme::space;
+use zigzag::{i18n::tr, tr, trn};
 
 /// ZigZag's server. `ZIGZAG_SERVER` points the app at another one (the
 /// dev deployment, or one running locally).
@@ -89,14 +90,15 @@ impl Access {
 pub const FOREVER: u32 = u32::MAX;
 
 /// How long a link lasts, longest first: forever unless chosen otherwise.
-/// (0 is an hour.)
-pub const LINK_DAYS: [(u32, &str); 6] = [
-    (FOREVER, "forever"),
-    (365, "for 1 year"),
-    (30, "for 1 month"),
-    (7, "for 1 week"),
-    (1, "for 1 day"),
-    (0, "for 1 hour"),
+/// (0 is an hour.) Its length as the menu has it, and as it reads after
+/// "Anyone with the link" (translated where they're shown).
+pub const LINK_DAYS: [(u32, &str, &str); 6] = [
+    (FOREVER, "Forever", "forever"),
+    (365, "1 year", "for 1 year"),
+    (30, "1 month", "for 1 month"),
+    (7, "1 week", "for 1 week"),
+    (1, "1 day", "for 1 day"),
+    (0, "1 hour", "for 1 hour"),
 ];
 
 fn link_seconds(days: u32) -> u64 {
@@ -108,7 +110,9 @@ fn link_seconds(days: u32) -> u64 {
 }
 
 /// The licenses the server takes (`LICENSES` in its `config.ts`): id,
-/// name, and what it lets others do. The first is the default.
+/// name, and what it lets others do. The first is the default. (The names
+/// and what they mean are translated where they're shown; the id is what's
+/// sent.)
 pub const LICENSES: [(&str, &str, &str); 6] = [
     (
         "CC-BY-4.0",
@@ -354,7 +358,7 @@ pub struct Refused {
 impl Refused {
     pub(crate) fn say(&self) -> String {
         if self.status == 0 {
-            format!("Couldn't reach zigzag.diy ({}).", self.message)
+            tr!("Couldn't reach zigzag.diy ({error}).", error = self.message)
         } else {
             self.message.clone()
         }
@@ -374,9 +378,7 @@ impl Api {
         }
     }
 
-    /// One call: JSON back, or why not. The session token and the address
-    /// go to curl on its standard input (`--config -`), not its command
-    /// line, where other users' programs could read them.
+    /// One call: JSON back, or why not.
     pub(crate) fn call(
         &self,
         method: &str,
@@ -384,6 +386,49 @@ impl Api {
         body: Option<(&str, &[u8])>,
         headers: &[(&str, &str)],
     ) -> Result<Value, Refused> {
+        let (status, reply) = self.raw(method, path, body, headers)?;
+        let v: Value = serde_json::from_slice(&reply).unwrap_or(Value::Null);
+        if (200..300).contains(&status) {
+            Ok(v)
+        } else {
+            Err(Refused {
+                status,
+                code: v["error"]["code"].as_str().unwrap_or("").into(),
+                message: v["error"]["message"]
+                    .as_str()
+                    .map(String::from)
+                    .unwrap_or_else(|| tr!("zigzag.diy answered {status}.", status = status)),
+            })
+        }
+    }
+
+    /// A file's bytes (a design, a picture), or why not.
+    pub(crate) fn fetch(&self, path: &str) -> Result<Vec<u8>, Refused> {
+        let (status, reply) = self.raw("GET", path, None, &[])?;
+        if (200..300).contains(&status) {
+            return Ok(reply);
+        }
+        let v: Value = serde_json::from_slice(&reply).unwrap_or(Value::Null);
+        Err(Refused {
+            status,
+            code: v["error"]["code"].as_str().unwrap_or("").into(),
+            message: v["error"]["message"]
+                .as_str()
+                .map(String::from)
+                .unwrap_or_else(|| tr!("zigzag.diy answered {status}.", status = status)),
+        })
+    }
+
+    /// One call: the status and the bytes of the answer. The session token
+    /// and the address go to curl on its standard input (`--config -`), not
+    /// its command line, where other users' programs could read them.
+    fn raw(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<(&str, &[u8])>,
+        headers: &[(&str, &str)],
+    ) -> Result<(u16, Vec<u8>), Refused> {
         let gone = |m: String| Refused {
             status: 0,
             code: "network".into(),
@@ -438,9 +483,10 @@ impl Api {
                 "20",
                 "--max-time",
                 &max_time,
-                // (An answer is a little JSON: never more than this.)
+                // (An answer is a little JSON, or a design or its
+                // picture: never more than this.)
                 "--max-filesize",
-                "16000000",
+                "64000000",
             ])
             .args([
                 "--user-agent",
@@ -465,33 +511,25 @@ impl Api {
                     .map_err(|e| gone(e.to_string()))?;
             }
             let out = child.wait_with_output().map_err(|e| gone(e.to_string()))?;
-            let text = String::from_utf8_lossy(&out.stdout).into_owned();
-            let (reply, code) = text.rsplit_once('\n').unwrap_or(("", text.as_str()));
-            let status: u16 = code.trim().parse().unwrap_or(0);
+            // (The answer, then a line with the status: `--write-out`.)
+            let cut = out.stdout.iter().rposition(|&b| b == b'\n');
+            let (reply, code) = match cut {
+                Some(i) => (out.stdout[..i].to_vec(), &out.stdout[i + 1..]),
+                None => (Vec::new(), &out.stdout[..]),
+            };
+            let status: u16 = String::from_utf8_lossy(code).trim().parse().unwrap_or(0);
             if status == 0 {
                 let why = String::from_utf8_lossy(&out.stderr)
                     .trim()
                     .trim_start_matches("curl: ")
                     .to_string();
                 return Err(gone(if why.is_empty() {
-                    "no answer".into()
+                    tr("no answer").into()
                 } else {
                     why
                 }));
             }
-            let v: Value = serde_json::from_str(reply).unwrap_or(Value::Null);
-            if (200..300).contains(&status) {
-                Ok(v)
-            } else {
-                Err(Refused {
-                    status,
-                    code: v["error"]["code"].as_str().unwrap_or("").into(),
-                    message: v["error"]["message"]
-                        .as_str()
-                        .map(String::from)
-                        .unwrap_or_else(|| format!("zigzag.diy answered {status}.")),
-                })
-            }
+            Ok((status, reply))
         })();
         if let Some(f) = body_file {
             let _ = std::fs::remove_file(f);
@@ -540,7 +578,7 @@ impl Api {
             return Err(Refused {
                 status: 500,
                 code: "session".into(),
-                message: "zigzag.diy didn't sign this computer in.".into(),
+                message: tr("zigzag.diy didn't sign this computer in.").into(),
             });
         }
         Ok(())
@@ -580,7 +618,7 @@ fn write_private_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// What an upload is made from: the design as saved and, when it has
 /// stitches, its plan, the cloth's color and what it's exported with.
-struct UploadParts {
+pub(crate) struct UploadParts {
     svg: String,
     stitched: Option<(
         zigzag::design::Design,
@@ -590,9 +628,25 @@ struct UploadParts {
 }
 
 impl UploadParts {
+    /// Tests: a design with no stitches.
+    #[cfg(test)]
+    pub(crate) fn for_test(svg: &str) -> UploadParts {
+        UploadParts {
+            svg: svg.to_string(),
+            stitched: None,
+        }
+    }
+
+    /// The design alone: no picture or stitch plan (they'd be of something
+    /// other than `svg`).
+    pub(crate) fn design_only(mut self) -> UploadParts {
+        self.stitched = None;
+        self
+    }
+
     /// The upload: the picture drawn and the plan written (slow for a
     /// big design, so on the job's thread).
-    fn make(self) -> Upload {
+    pub(crate) fn make(self) -> Upload {
         let (picture, plan) = match &self.stitched {
             Some((design, cloth, export)) => {
                 let opt = zigzag::formats::preview::PreviewOptions {
@@ -665,10 +719,10 @@ pub fn run(base: &str, cred: Cred, job: Job, send: &dyn Fn(Msg)) {
     let keep = |s: String| send(Msg::Guest(s));
     if let Err(e) = api.sign_in(&cred, &keep) {
         let why = if e.code == "device" {
-            "You've been signed out. Sign in again in Settings › Account to change your shares."
+            tr("You've been signed out. Sign in again in Settings › Account to change your shares.")
                 .to_string()
         } else if e.code == "guest" {
-            "This computer's shares aren't known to zigzag.diy any more, so they can't be changed. Delete shares.json in ZigZag's settings folder to share as someone new.".to_string()
+            tr("This computer's shares aren't known to zigzag.diy any more, so they can't be changed. Delete shares.json in ZigZag's settings folder to share as someone new.").to_string()
         } else {
             e.say()
         };
@@ -761,7 +815,7 @@ fn share_to(
             let id = v["id"].as_str().map(String::from).ok_or_else(|| Refused {
                 status: 500,
                 code: "id".into(),
-                message: "zigzag.diy didn't make a file for it.".into(),
+                message: tr("zigzag.diy didn't make a file for it.").into(),
             })?;
             *made = Some(id.clone());
             id
@@ -773,7 +827,7 @@ fn share_to(
             return Err(Refused {
                 status: 0,
                 code: "upload".into(),
-                message: "nothing to upload".into(),
+                message: tr("nothing to upload").into(),
             });
         };
         let v = api.call(
@@ -869,18 +923,18 @@ fn now_ms() -> u64 {
 fn time_left(expires: u64, now: u64) -> String {
     // (A link made to last "forever" runs a hundred years.)
     if expires > now + 50 * 365 * 86_400_000 {
-        return "Never expires".into();
+        return tr("Never expires").into();
     }
     if expires <= now {
-        return "Expired".into();
+        return tr("Expired").into();
     }
     let h = (expires - now) / 3_600_000;
     if h >= 48 {
-        format!("Expires in {} days", h / 24)
+        trn!("Expires in {n} day", "Expires in {n} days", n = h / 24)
     } else if h >= 1 {
-        format!("Expires in {h} hour{}", if h == 1 { "" } else { "s" })
+        trn!("Expires in {n} hour", "Expires in {n} hours", n = h)
     } else {
-        "Expires within the hour".into()
+        tr("Expires within the hour").into()
     }
 }
 
@@ -921,6 +975,12 @@ pub struct ShareUi {
     pub base: Option<String>,
     /// Make a new link even if the old one still works.
     pub fresh_link: bool,
+    /// Lettering fonts in the design that only this computer has (see
+    /// `fonts::only_here`): opened elsewhere, its lettering changes.
+    pub fonts_only_here: Vec<String>,
+    /// The font catalogue was known when that was worked out (if not, it's
+    /// worked out again once it is: it's what says which can be fetched).
+    fonts_known: bool,
     /// Opened from File › Share…: sharing only (no Export tab), in the
     /// middle of the window.
     pub from_menu: bool,
@@ -1225,6 +1285,8 @@ impl Studio {
             None => Settings::with_defaults(&self.doc.name, self.prefs.share_defaults.as_ref()),
         });
         self.share.now = now;
+        self.share.fonts_only_here = self.fonts_only_here();
+        self.share.fonts_known = self.font_store.catalogue_known();
         self.share.tab = Tab::Share;
         // (The toolbar's button says otherwise straight after.)
         self.share.from_menu = true;
@@ -1254,7 +1316,7 @@ impl Studio {
 
     /// The design in front as saved (`svg`), with what its picture and
     /// plan are made from.
-    fn upload_parts(&self, svg: String) -> UploadParts {
+    pub(crate) fn upload_parts(&self, svg: String) -> UploadParts {
         UploadParts {
             svg,
             stitched: (!self.design.blocks.is_empty()).then(|| {
@@ -1304,7 +1366,7 @@ impl Studio {
         let svg = match self.doc.to_svg() {
             Ok(svg) => svg,
             Err(e) => {
-                self.share.error = Some(format!("Couldn't write the design: {e:#}"));
+                self.share.error = Some(tr!("Couldn't write the design: {error}", error = format!("{e:#}")));
                 self.share_came_to_nothing(design);
                 return;
             }
@@ -1358,16 +1420,16 @@ impl Studio {
                     }
                     self.share.notice = match note {
                         Note::NewPage => {
-                            Some("Its old page was gone, so this is a new one.".into())
+                            Some(tr("Its old page was gone, so this is a new one.").into())
                         }
                         Note::None if first && copy && r.url.is_some() => {
-                            Some("Shared, and the link is copied.".into())
+                            Some(tr("Shared, and the link is copied.").into())
                         }
                         Note::None => None,
                     };
                     self.status = match &r.url {
-                        Some(u) => format!("Shared {} at {u}", r.settings.name),
-                        None => format!("{} isn't shared now.", r.settings.name),
+                        Some(u) => tr!("Shared {name} at {url}", name = r.settings.name, url = u),
+                        None => tr!("{name} isn't shared now.", name = r.settings.name),
                     };
                     // (The panel may be another design's by now.)
                     if self.share.open.as_deref() == Some(r.design.as_str()) {
@@ -1399,14 +1461,14 @@ impl Studio {
                     let s = self.share.store();
                     s.shares.retain(|r| r.design != design.as_str());
                     s.save();
-                    self.status = "Deleted from zigzag.diy.".into();
+                    self.status = tr("Deleted from zigzag.diy.").into();
                     let name = self.doc.name.clone();
                     if self.share.open.as_deref() == Some(design.as_str())
                         && let Some(st) = &mut self.share.settings
                     {
                         *st = Settings::new(&name);
                     }
-                    self.share.notice = Some("Deleted from zigzag.diy.".into());
+                    self.share.notice = Some(tr("Deleted from zigzag.diy.").into());
                 }
                 Msg::Failed(why) => {
                     self.share.error = Some(why);
@@ -1450,7 +1512,20 @@ impl Studio {
                 .and_then(|b| b.url.clone())
         {
             ui.horizontal(|ui| {
-                let w = ui.available_width() - 64.0;
+                // (Room for the button's words, however long they are.)
+                let copy_label = tr("Copy");
+                let copy_w = (ui
+                    .painter()
+                    .layout_no_wrap(
+                        copy_label.to_string(),
+                        egui::TextStyle::Button.resolve(ui.style()),
+                        p.text,
+                    )
+                    .size()
+                    .x
+                    + 2.0 * ui.spacing().button_padding.x)
+                    .max(56.0);
+                let w = ui.available_width() - copy_w - 8.0;
                 let mut shown = u.clone();
                 ui.add_sized(
                     Vec2::new(w, 28.0),
@@ -1458,11 +1533,11 @@ impl Studio {
                         .font(egui::FontId::proportional(13.0))
                         .align(egui::Align2::LEFT_CENTER),
                 )
-                .on_hover_text("The design's page");
+                .on_hover_text(tr("The design's page"));
                 if ui
                     .add_enabled(
                         !busy,
-                        egui::Button::new("Copy").min_size(Vec2::new(56.0, 28.0)),
+                        egui::Button::new(copy_label).min_size(Vec2::new(56.0, 28.0)),
                     )
                     .clicked()
                 {
@@ -1474,13 +1549,13 @@ impl Studio {
         ui.horizontal(|ui| {
             ui.set_min_height(28.0);
             if self.share.confirm_delete {
-                ui.label("Delete it from zigzag.diy?");
+                ui.label(tr("Delete it from zigzag.diy?"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // (Not while a share is under way: the two would cross.)
-                    if ui.add_enabled(!busy, egui::Button::new("Delete")).clicked() {
+                    if ui.add_enabled(!busy, egui::Button::new(tr("Delete"))).clicked() {
                         *delete = true;
                     }
-                    if ui.button("Keep").clicked() {
+                    if ui.button(tr("Keep")).clicked() {
                         self.share.confirm_delete = false;
                     }
                 });
@@ -1494,18 +1569,18 @@ impl Studio {
                     );
                 } else if busy {
                     ui.spinner();
-                    crate::theme::caption(ui, "Sharing…");
+                    crate::theme::caption(ui, tr("Sharing…"));
                 } else {
-                    crate::theme::caption(ui, "Not shared yet.");
+                    crate::theme::caption(ui, tr("Not shared yet."));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if accent_button(
                         ui,
                         Icon::Link,
-                        "Get Share Link",
+                        tr("Get Share Link"),
                         !busy && !self.doc.shapes.is_empty(),
                     )
-                    .on_hover_text("Put it on zigzag.diy as set above, and copy its address")
+                    .on_hover_text(tr("Put it on zigzag.diy as set above, and copy its address"))
                     .clicked()
                     {
                         self.share.copy_when_done = true;
@@ -1519,8 +1594,9 @@ impl Studio {
                 crate::icons::paint(ui.painter(), r, Icon::Lock, p.secondary);
                 crate::theme::caption(
                     ui,
-                    format!(
-                        "Shared from {by}. Sign in as them in Settings › Account to change it."
+                    tr!(
+                        "Shared from {by}. Sign in as them in Settings › Account to change it.",
+                        by = by
                     ),
                 );
                 return;
@@ -1529,28 +1605,28 @@ impl Studio {
             let (icon, state) = match b.settings.access {
                 _ if b.hidden => (
                     Icon::Warning,
-                    "Taken down after reports: others can't see it".to_string(),
+                    tr("Taken down after reports: others can't see it").to_string(),
                 ),
                 Access::Public => (
                     Icon::Globe,
-                    "Public: anyone can find and open it".to_string(),
+                    tr("Public: anyone can find and open it").to_string(),
                 ),
-                Access::Link if expired => (Icon::Link, "The link has expired".to_string()),
+                Access::Link if expired => (Icon::Link, tr("The link has expired").to_string()),
                 Access::Link => (
                     Icon::Link,
-                    format!(
-                        "Only with the link · {}",
-                        b.expires.map_or(String::new(), |e| time_left(e, now_ms()))
+                    tr!(
+                        "Only with the link · {time_left}",
+                        time_left = b.expires.map_or(String::new(), |e| time_left(e, now_ms()))
                     ),
                 ),
                 Access::Private => (
                     Icon::Lock,
-                    "Private: its page and links are off".to_string(),
+                    tr("Private: its page and links are off").to_string(),
                 ),
             };
             if busy {
                 ui.spinner();
-                crate::theme::caption(ui, "Saving…");
+                crate::theme::caption(ui, tr("Saving…"));
                 return;
             }
             let (r, _) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
@@ -1571,13 +1647,13 @@ impl Studio {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if changed && b.settings.access != Access::Private {
-                    if underlined(ui, "Update")
-                        .on_hover_text("Changed since it was shared: put this version up")
+                    if underlined(ui, tr("Update"))
+                        .on_hover_text(tr("Changed since it was shared: put this version up"))
                         .clicked()
                     {
                         *apply = true;
                     }
-                } else if expired && underlined(ui, "New link").clicked() {
+                } else if expired && underlined(ui, tr("New link")).clicked() {
                     s.access = Access::Link;
                     self.share.fresh_link = true;
                     *apply = true;
@@ -1591,6 +1667,10 @@ impl Studio {
         let Some(design) = self.share.open.clone() else {
             return;
         };
+        if !self.share.fonts_known && self.font_store.catalogue_known() {
+            self.share.fonts_only_here = self.fonts_only_here();
+            self.share.fonts_known = true;
+        }
         // The panel is one design's: another in front (a tab changed, a
         // file opened) and it's gone, so nothing of this design goes to
         // that one's page.
@@ -1650,25 +1730,25 @@ impl Studio {
                     // Share or Export; More and close.
                     ui.horizontal(|ui| {
                         if menu {
-                            ui.label(egui::RichText::new("Share").size(15.0));
+                            ui.label(egui::RichText::new(tr("Share")).size(15.0));
                         } else {
                             crate::theme::segmented(
                                 ui,
                                 "share-tab",
                                 &mut self.share.tab,
-                                &[(Tab::Share, "Share"), (Tab::Export, "Export")],
+                                &[(Tab::Share, tr("Share")), (Tab::Export, tr("Export"))],
                             );
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if crate::theme::icon_button(ui, Icon::Close, "Close", false, 22.0).clicked() {
+                            if crate::theme::icon_button(ui, Icon::Close, tr("Close"), false, 22.0).clicked() {
                                 close = true;
                             }
                             if self.share.tab == Tab::Share {
-                            let more = crate::theme::icon_button(ui, Icon::More, "More", false, 22.0);
+                            let more = crate::theme::icon_button(ui, Icon::More, tr("More"), false, 22.0);
                             egui::Popup::menu(&more).show(|ui| {
                                 ui.set_max_width(260.0);
                                 if ui
-                                    .add_enabled(before.is_some() && !busy, egui::Button::new("Delete from zigzag.diy…"))
+                                    .add_enabled(before.is_some() && !busy, egui::Button::new(tr("Delete from zigzag.diy…")))
                                     .clicked()
                                 {
                                     self.share.confirm_delete = true;
@@ -1677,8 +1757,8 @@ impl Studio {
                                 crate::theme::caption(
                                     ui,
                                     match &me {
-                                        Some(e) => format!("Shared from your account, {e}."),
-                                        None => "Shared without an account, so it can be changed only from this computer. Sign in in Settings › Account to change it anywhere.".into(),
+                                        Some(e) => tr!("Shared from your account, {email}.", email = e),
+                                        None => tr("Shared without an account, so it can be changed only from this computer. Sign in in Settings › Account to change it anywhere.").into(),
                                     },
                                 );
                             });
@@ -1702,7 +1782,7 @@ impl Studio {
                     ui.add_space(space::S);
                     ui.add_enabled_ui(!busy, |ui| {
                         crate::theme::form(ui, "share-more", |fm| {
-                            fm.row("Name", |ui, lid| {
+                            fm.row(tr("Name"), |ui, lid| {
                                 if let Some(name) = &mut self.share.renaming {
                                     let r = ui.add(egui::TextEdit::singleline(name).desired_width(200.0)).labelled_by(lid);
                                     if !r.has_focus() && !r.lost_focus() {
@@ -1718,36 +1798,32 @@ impl Studio {
                                             apply = before.is_some();
                                         }
                                     }
-                                } else if value_link(ui, &s.name, Icon::Pencil, "Name").clicked() {
+                                } else if value_link(ui, &s.name, Icon::Pencil, tr("Name")).clicked() {
                                     self.share.renaming = Some(s.name.clone());
                                 }
                             });
-                            fm.row("Who can see it", |ui, _| {
+                            fm.row(tr("Who can see it"), |ui, _| {
                                 // (Before it's shared, the choice waits for Share.)
                                 let shared = before.is_some();
                                 let now = before.as_ref().map(|b| b.settings.access).unwrap_or(s.access);
                                 let label = match now {
-                                    Access::Public => "Anyone",
-                                    Access::Link => "Anyone with the link",
-                                    Access::Private => "Only you",
+                                    Access::Public => tr("Anyone"),
+                                    Access::Link => tr("Anyone with the link"),
+                                    Access::Private => tr("Only you"),
                                 };
-                                let who = value_link(ui, label, Icon::ChevronDown, "Who can see it");
+                                let who = value_link(ui, label, Icon::ChevronDown, tr("Who can see it"));
                                 peek(ui, &who, self.share.peek == Some("who"));
                                 // A link: how long, on the same line.
                                 if s.access == Access::Link || now == Access::Link {
-                                    let len = LINK_DAYS.iter().find(|l| l.0 == s.days).map_or("forever", |l| l.1);
-                                    let how_long = value_link(ui, len, Icon::ChevronDown, "Link works");
+                                    let len = tr(LINK_DAYS.iter().find(|l| l.0 == s.days).map_or("forever", |l| l.2));
+                                    let how_long = value_link(ui, len, Icon::ChevronDown, tr("Link works"));
                                     peek(ui, &how_long, self.share.peek == Some("length"));
                                     egui::Popup::menu(&how_long).show(|ui| {
                                         ui.set_width(200.0);
                                         ui.spacing_mut().item_spacing.y = 2.0;
-                                        for (k, (d, len)) in LINK_DAYS.into_iter().enumerate() {
-                                            let title = match len.strip_prefix("for ") {
-                                                Some(t) => t.to_string(),
-                                                None => "Forever".to_string(),
-                                            };
-                                            let what = if k == 0 { "Recommended" } else { "" };
-                                            if choice_narrow(ui, s.days == d, &title, what) && s.days != d {
+                                        for (k, (d, title, _)) in LINK_DAYS.into_iter().enumerate() {
+                                            let what = if k == 0 { tr("Recommended") } else { "" };
+                                            if choice_narrow(ui, s.days == d, tr(title), what) && s.days != d {
                                                 s.days = d;
                                                 s.access = Access::Link;
                                                 // (A new link, for the new length.)
@@ -1759,27 +1835,27 @@ impl Studio {
                                 }
                                 egui::Popup::menu(&who).show(|ui| {
                                     options_menu(ui);
-                                    if choice(ui, now == Access::Public, "Anyone", "Anyone can find it, and search engines list it.") {
+                                    if choice(ui, now == Access::Public, tr("Anyone"), tr("Anyone can find it, and search engines list it.")) {
                                         s.access = Access::Public;
                                         apply = shared && now != Access::Public;
                                     }
                                     divider(ui);
-                                    if choice(ui, now == Access::Link, "Anyone with the link", "Only people you send it to. Forever, unless you choose a time.") {
+                                    if choice(ui, now == Access::Link, tr("Anyone with the link"), tr("Only people you send it to. Forever, unless you choose a time.")) {
                                         s.access = Access::Link;
                                         apply = shared && now != Access::Link;
                                     }
                                     if shared {
                                         divider(ui);
-                                        if choice(ui, now == Access::Private, "Only you", "Its page and links stop working.") {
+                                        if choice(ui, now == Access::Private, tr("Only you"), tr("Its page and links stop working.")) {
                                             s.access = Access::Private;
                                             apply = now != Access::Private;
                                         }
                                     }
                                 });
                             });
-                            fm.row("License", |ui, _| {
-                                let lic = value_link(ui, license_name(&s.license), Icon::ChevronDown, "License")
-                                    .on_hover_text("What others may do with it");
+                            fm.row(tr("License"), |ui, _| {
+                                let lic = value_link(ui, tr(license_name(&s.license)), Icon::ChevronDown, tr("License"))
+                                    .on_hover_text(tr("What others may do with it"));
                                 peek(ui, &lic, self.share.peek == Some("license"));
                                 egui::Popup::menu(&lic).show(|ui| {
                                     options_menu(ui);
@@ -1787,37 +1863,37 @@ impl Studio {
                                         if k > 0 {
                                             divider(ui);
                                         }
-                                        let what = if k == 0 { format!("Recommended. {what}") } else { what.to_string() };
-                                        if choice(ui, s.license == id, name, &what) && s.license != id {
+                                        let what = if k == 0 { tr!("Recommended. {what}", what = tr(what)) } else { tr(what).to_string() };
+                                        if choice(ui, s.license == id, tr(name), &what) && s.license != id {
                                             s.license = id.to_string();
                                             apply = before.is_some();
                                         }
                                     }
                                 });
                             });
-                            fm.row("Downloads", |ui, _| {
+                            fm.row(tr("Downloads"), |ui, _| {
                                 let dl = value_link(
                                     ui,
-                                    if s.editable { "Editable design and machine files" } else { "Machine files only" },
+                                    if s.editable { tr("Editable design and machine files") } else { tr("Machine files only") },
                                     Icon::ChevronDown,
-                                    "Downloads",
+                                    tr("Downloads"),
                                 )
-                                .on_hover_text("What others can download");
+                                .on_hover_text(tr("What others can download"));
                                 peek(ui, &dl, self.share.peek == Some("downloads"));
                                 egui::Popup::menu(&dl).show(|ui| {
                                     options_menu(ui);
                                     if choice(
                                         ui,
                                         s.editable,
-                                        "Editable design and machine files",
-                                        "Recommended. Others can open it in ZigZag and change it, as well as sew it.",
+                                        tr("Editable design and machine files"),
+                                        tr("Recommended. Others can open it in ZigZag and change it, as well as sew it."),
                                     ) && !s.editable
                                     {
                                         s.editable = true;
                                         apply = before.is_some();
                                     }
                                     divider(ui);
-                                    if choice(ui, !s.editable, "Machine files only", "Others can sew it, not change it.")
+                                    if choice(ui, !s.editable, tr("Machine files only"), tr("Others can sew it, not change it."))
                                         && s.editable
                                     {
                                         s.editable = false;
@@ -1828,6 +1904,12 @@ impl Studio {
                         });
                     });
 
+                    // Lettering another device can't set as it is here.
+                    if s.editable && !self.share.fonts_only_here.is_empty() {
+                        ui.add_space(space::S);
+                        crate::theme::caption(ui, crate::fonts::only_here_note(&self.share.fonts_only_here));
+                    }
+
                     // The foot: Share, or how it's shared.
                     ui.add_space(space::S);
                     ui.separator();
@@ -1837,7 +1919,7 @@ impl Studio {
         });
         if let Some(u) = copy {
             ctx.copy_text(u);
-            self.share.notice = Some("Link copied.".into());
+            self.share.notice = Some(tr("Link copied.").into());
             self.share.error = None;
         }
         if delete && !busy {

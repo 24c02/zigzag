@@ -6,6 +6,8 @@ use crate::canvas::View;
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 use zigzag::design::Design;
 use zigzag::geom::P;
+use zigzag::i18n::tr;
+use zigzag::tr;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PenMode {
@@ -276,7 +278,7 @@ impl Studio {
         if let Some(m) = self.view_tools.marker_pick {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.view_tools.marker_pick = None;
-                self.status = "Cancelled.".into();
+                self.status = tr("Cancelled.").into();
                 return true;
             }
             self.want_cursor(crate::cursors::Glyph::Cross(None));
@@ -292,8 +294,8 @@ impl Studio {
                 }
                 self.view_tools.marker_pick = None;
                 self.status = match m {
-                    Marker::Start => "Sewing starts there. Drag the marker to move it.".into(),
-                    Marker::End => "Sewing ends there. Drag the marker to move it.".into(),
+                    Marker::Start => tr("Sewing starts there. Drag the marker to move it.").into(),
+                    Marker::End => tr("Sewing ends there. Drag the marker to move it.").into(),
                 };
             }
             return true;
@@ -381,12 +383,13 @@ pub fn measure_text(a: P, b: P) -> String {
     let d = b - a;
     let u = crate::units::current();
     let ang = (-d.y).atan2(d.x).to_degrees() + 0.0;
-    format!(
-        "D  {}\nAngle  {:.1}°\nW  {}    H  {}",
-        u.fmt(d.len()),
-        ang,
-        u.fmt(d.x.abs()),
-        u.fmt(d.y.abs())
+    // (D, W and H: distance, width and height, by their first letters.)
+    tr!(
+        "D  {distance}\nAngle  {angle}°\nW  {width}    H  {height}",
+        distance = u.fmt(d.len()),
+        angle = format!("{ang:.1}"),
+        width = u.fmt(d.x.abs()),
+        height = u.fmt(d.y.abs())
     )
 }
 
@@ -524,12 +527,12 @@ impl Studio {
                                         (
                                             PenMode::Shape,
                                             crate::icons::Icon::PenPath,
-                                            "Shape or Line",
+                                            tr("Shape or Line"),
                                         ),
                                         (
                                             PenMode::Manual,
                                             crate::icons::Icon::NeedlePoints,
-                                            "Manual Stitches",
+                                            tr("Manual Stitches"),
                                         ),
                                     ] {
                                         if crate::theme::icon_button(
@@ -626,6 +629,7 @@ impl Studio {
             chart: match self.view_tools.brand {
                 crate::threads::Brand::Brother => zigzag::formats::worksheet::Chart::Brother,
                 crate::threads::Brand::Janome => zigzag::formats::worksheet::Chart::Janome,
+                crate::threads::Brand::Madeira => zigzag::formats::worksheet::Chart::Madeira,
             },
         };
         zigzag::formats::worksheet::html(&self.design, &info)

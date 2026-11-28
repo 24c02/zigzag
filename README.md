@@ -12,7 +12,8 @@ built-in **MCP (Model Context Protocol)** support so AI agents can create and
 edit designs alongside you. Turn SVG artwork into stitches, fine-tune it in
 the editor, and export **PES, DST, EXP, JEF, or VP3** for broad compatibility
 with embroidery machines—or send designs directly to a **Brother Skitch
-(PP1) over Bluetooth**.
+(PP1) over Bluetooth**, or to a **Brother or Baby Lock machine with Wireless
+LAN over your network**.
 
 Draw in Illustrator, draw in ZigZag, or let an agent draw. The Rust engine
 and `zigzag` command-line tool power the same workflow outside the editor.
@@ -135,7 +136,8 @@ zigzag/
   src/formats/            PES (+PEC), DST, EXP, JEF, VP3, Skitch PEN writers;
                           PES/PEC/DST/EXP/JEF/VP3 readers; preview; worksheet;
                           ZigZag's stitch-plan file (plan.rs)
-  src/machine/            Skitch Bluetooth protocol (+ btleplug client, `ble` feature)
+  src/machine/            Skitch Bluetooth protocol (+ btleplug client, `ble` feature),
+                          Brother Wireless LAN send (wlan.rs, over the system's curl)
   src/studio/             editor (egui on OpenGL via glow) + MCP server (`gui` feature)
   src/mcp_bridge.rs       stdio ↔ HTTP bridge for MCP clients that launch a command
 ```
@@ -257,7 +259,7 @@ Laid out like Illustrator, styled like a Mac app:
 - **Crash logs:** if something inside ZigZag fails badly enough to stop it, a short log of what failed and where is kept in the settings folder (`crashes/`, the newest ten; Help › Show Crash Logs opens it). The next time ZigZag opens it offers to report it: a GitHub issue started with the gist of the log, and the file shown so it can be attached. Nothing is sent unless you post it, and people's names are taken out of the paths in it. Help also has ZigZag on GitHub, and About ZigZag links there too.
 - **Cursors drawn for each tool:** the Pen's nib (with what a click will do), crosshairs for the Shape, Rotate, Measure and Fill Angle tools, Direct Selection's hollow arrow, and a curved arrow at rotate corners and while the Rotate tool turns.
 - **Right-click menus** on the canvas and the Layers list, styled like the tool flyouts: the stitch types with their icons, then the usual commands with their shortcuts.
-- **Stays quick on big designs:** stitches are planned once per change, reusing every object that didn't change (overlap removal too: moving one object redoes only the objects it overlaps); a design that takes more than 12 ms to plan plans in the background (the status bar says "Updating stitches…" and the last plan stays on screen meanwhile; when you drop a moved object its stitches move with it until the new plan lands). Dragging points or objects, and typing, preview without re-planning until you let go. The stitches live on the GPU: each color block's segments are uploaded once and drawn by a shader (thread shading and needle points included), so panning, zooming, dragging and the stitch player cost nothing per stitch on the CPU, whether the design has a thousand stitches or half a million. The Layers list lays out only the rows in view. An object whose stitches hit an internal error is left out with a warning in Issues rather than taking the plan down. For development: `TL_PROFILE=1` prints each frame's sections to stderr, `TL_NO_GPU=1` draws the stitches with the painter instead, and `cargo test --release --features gui --bin zigzag-studio perf_bench -- --ignored --nocapture --test-threads=1` times typing and dragging on a traced logo (`examples/bench-grid.svg` is a 213,000-stitch design for the studio itself).
+- **Stays quick on big designs:** stitches are planned once per change, reusing every object that didn't change (overlap removal too: moving one object redoes only the objects it overlaps); a design that takes more than 12 ms to plan plans in the background (the status bar says "Updating stitches…" and the last plan stays on screen meanwhile; when you drop a moved object its stitches move with it until the new plan lands). Dragging points or objects, and typing, preview without re-planning until you let go. The stitches live on the GPU: each color block's segments are uploaded once and drawn by a shader (thread shading and needle points included), so panning, zooming, dragging and the stitch player cost nothing per stitch on the CPU, whether the design has a thousand stitches or half a million. The Layers list lays out only the rows in view. An object whose stitches hit an internal error is left out with a warning in Issues rather than taking the plan down. For development: `TL_PROFILE=1` prints each frame's sections to stderr, `TL_NO_GPU=1` draws the stitches with the painter instead, `ZIGZAG_RENDERER=wgpu|opengl` overrides the Renderer chosen in Settings › General (wgpu: Metal, DirectX or Vulkan), `ZIGZAG_BENCH=pan|player|upload` times one against the other in the window (see `src/studio/render_bench.rs`), and `cargo test --release --features gui --bin zigzag-studio perf_bench -- --ignored --nocapture --test-threads=1` times typing and dragging on a traced logo (`examples/bench-grid.svg` is a 213,000-stitch design for the studio itself).
 - Follows the system's **light or dark** appearance (`ZIGZAG_THEME=light|dark` overrides) and uses the San Francisco system font on a Mac.
 - **Interface size:** Settings › General draws everything in the window larger or smaller (90% to 150%): panels, text, buttons and the handles on the canvas. Your design keeps the size it has on screen, the window never gets smaller than the layout needs, and a size the display has no room for steps down to the largest that fits.
 
@@ -276,7 +278,7 @@ Laid out like Illustrator, styled like a Mac app:
 - **Sewing row** in the Stitch panel: Start and End (click the outline; green and red markers you can drag), Trim and Stop after the object. Edit › Copy / Paste Stitch Settings carries one object's type and settings to others (each keeps its thread and start/end); Edit › Select Same Stitch Type; Object › Path › Reverse Direction sews a path from its other end.
 - **Test swatches** (Object › Test Swatches…): copies of the selection in a grid, one setting (spacing, length, pull compensation, satin width, fill angle) stepped from a value to another, each lettered with its value, to stitch out and compare on the real fabric.
 - **View › Density Map** tints where stitches pile up (yellow from 2.5 per mm², red at 4), and **View › Sewing Order** numbers the objects on the canvas.
-- **Machine** in the Document panel: choose the machine a design is for (Brother's 4×4, 5×7 and PR machines, the Skitch, Janome's 550E, Husqvarna Viking's Jade 35, Melco's Summit, ZSK's Sprint 8, any commercial machine that reads DST, or one of your own) and its hoops lead the Hoop menu, Export offers the file it reads first, and new documents start set up for it. What the machine asks of the stitches (a shortest stitch, its own locks) shows under the row. The gear beside it, and Machine Settings… in the menu, open Settings. A machine is a name for ordinary settings, saved into the design, so a file opens the same anywhere.
+- **Machine** in the Document panel: choose the machine a design is for, by brand (the menu lists Brother, BERNINA, Janome, Husqvarna Viking, PFAFF, Singer, Melco, ZSK, commercial machines that read DST, and your own, each with its own menu of models) and its hoops lead the Hoop menu, Export offers the file it reads first, and new documents start set up for it. What the machine asks of the stitches (a shortest stitch, its own locks) shows under the row. The gear beside it, and Machine Settings… in the menu, open Settings. A machine is a name for ordinary settings, saved into the design, so a file opens the same anywhere.
 - **Settings** (ZigZag › Settings…, ⌘, ; at the foot of Edit on Windows and Linux): what's set once for this computer. **Machines:** ZigZag's and yours; + makes one from the document's hoop, Duplicate copies one (ZigZag's own can't be changed, but a copy can); each has its name, hoops (and the one new documents start in), the file it reads, a shortest stitch for machines that drop short ones, and its lock stitches (back and forth, a triangle or none, with their length and number). With a shortest stitch, nothing in the plan or the file is shorter: fill rows closer together than that are sewn every second row and then the rows between (the same needle points, longer turns), other short stitches are merged into their neighbours, and locks are never shorter than it. **General:** units, light or dark, and whether stitches are drawn on the GPU. **Agent:** which agent the Agent panel runs, whether chats are kept, and the server other agents connect to (on or off, and its port; from the next launch). **Account:** signing in to zigzag.diy (see Account above).
 - **Advanced settings:** the Stitch and Document panels show every setting. Turn off Show advanced settings in Settings › General and they show the few most designs need, leaving the rest to the fabric; a setting that's been changed still shows, marked with a dot, and each panel says how many more there are.
 - **Narrow satin** in the Document panel: satins narrower than this (1 mm unless you say) get the too-narrow warning. Set it to what sews cleanly on your fabric.
@@ -323,7 +325,7 @@ Tools:
 - `review_design` (the design as an embroiderer would look it over before sewing: underlay, spacing, fill directions, empty outlines, the border, lettering size, what it costs to sew and which settings would save trims), `get_cuts` (where the thread is cut, and why), `offer_choices` (a card of choices for the person, each made with one click)
 - `export` with `objects: true` also writes `FILE.objects.json`: which object each stitch, jump and trim in the machine file is for, so a checker can name the shape behind a fault
 - `place_file` (a machine file into the open design at its digitized size, as one group named after the file; or an SVG or image)
-- `open_file` (SVG, machine file or image, in a tab of its own), `list_documents`, `switch_document`, `new_document`, `undo`, `redo`, `save`, `export` (machine formats or `html` worksheet; without a format, the one the path ends in, or else the one the document's machine reads), `send_to_skitch`, `machine_status`
+- `open_file` (SVG, machine file or image, in a tab of its own), `list_documents`, `switch_document`, `new_document`, `undo`, `redo`, `save`, `export` (machine formats or `html` worksheet; without a format, the one the path ends in, or else the one the document's machine reads), `send_to_machine` (the Skitch over Bluetooth, or a Wireless LAN machine over the network, by the document's machine), `send_to_skitch`, `machine_status`
 - Any tool that changes the design takes `terse: true` for a short answer (ok, the names of objects added, and the design problems that are new) instead of the whole object; on `batch` it covers every step.
 - `trace_image` (PNG, JPEG, WebP, GIF, BMP or TIFF logo → shapes, colors snapped to a thread chart), `add_outline` (a satin or running-stitch outline on a filled shape, as an object of its own), `round_corners`, `simplify` (VectorCraft's 0–100 levels, or Auto), `clean_up`, `simplify_design` (fewer threads, small details and trims for the whole design; `dry_run` to see what it comes to)
 - `break_into_columns` (a satin shape as the two-rail columns it's sewn as), `create_outlines` (text into shapes), `get_path` and `edit_path` (an object's points: move, add or delete a point, add or delete a subpath, which is how a column's rails and rungs are adjusted), `measure_stitching` (what shows in satin stitching, counted: stitches outside the shape, bare cloth, crowded needle points, seams, piled satin, travel in sight, trims; given an earlier result as `before` it says what moved and whether it's better, so a change can be kept or undone)
@@ -352,6 +354,10 @@ zigzag convert logo.svg -o logo.exp --objects   # and logo.exp.objects.json: whi
 zigzag convert frame.pes --place name.dst@0,25 --place heart.vp3 -o combined.pes   # place other files in it: machine files at their size, centered or at X,Y mm
 zigzag skitch info | status              # needs --features ble
 zigzag skitch send logo.svg --trace
+zigzag wlan find                         # Brother / Baby Lock machines with Wireless LAN on this network
+zigzag wlan send logo.svg --to 192.168.1.50   # as PES (or send a .pes/.dst as it is)
+zigzag usb list                          # Brother / Baby Lock machines plugged in by USB cable
+zigzag usb send logo.svg --eject         # in its machine's format, to the one machine plugged in
 ```
 
 ## Illustrator workflow
@@ -385,9 +391,86 @@ escapes are decoded, and group settings apply to everything inside the group.
 
 Example layer names: `logo fill a=45 s=0.35`, `title satin`, `outline stroke.satin stroke.w=1.5`.
 
-## Skitch over Bluetooth
+## Sending straight to a machine
 
-The **Skitch window** (the toolbar's Send button or File › Send to Skitch…)
+The toolbar's **Send** button (and File › Send to Machine…) shows for a
+document whose machine ZigZag sends to. A machine's **link** in Settings ›
+Machines says how:
+
+- **Bluetooth (Brother Skitch):** the Skitch window below, which follows
+  the whole job.
+- **Wi-Fi and USB cable (Brother, Baby Lock Wireless LAN):** Brother and
+  Baby Lock home machines with Wireless LAN (the SE700, SE2000, PE900,
+  Luminaire, Stellaire, Innov-is and others that Brother's Design Database
+  Transfer sends to), over the network or on their USB cable.
+- **USB cable (Brother, Baby Lock):** a Brother or Baby Lock machine plugged
+  into the computer by its USB cable, where it shows up as a drive (the
+  PE545/SE600 class, NQ1700E, PR machines).
+
+Give a machine of your own one of these links to send to it the same way.
+Other makers' machines connect by USB only through their own programs, so
+they take a file: Export it to a USB stick.
+
+Both go through the **Send to Machine** window: the design with its
+picture, where to send it (the machines found on the network and those
+plugged in by USB, each with its icon: green and "Connected" when
+picked, the outline traced in green while connecting, yellow when there's
+nothing), the threads to have ready, and Send Design. A machine on Wi-Fi
+also shows in the status bar.
+
+### USB cable
+
+A machine plugged in by its USB cable is listed by its name as a drive
+(looked for again every few seconds, so plugging it in is enough; a USB
+stick isn't listed: that's Export's). It's told from a stick by the maker
+its device reports (Brother, Baby Lock), which **hasn't yet been tried with
+a real machine plugged in**. Send Design writes the design at the top of
+the drive, in the machine's format, named after the design (`badge.pes`,
+then `badge-2.pes`: nothing is written over), and only says it's sent once
+it's there. On the machine, open the designs from the computer and pick
+it; they're gone when it turns off, so save one to the machine's memory to
+keep it. **Eject** before unplugging the cable. On the command line:
+`zigzag usb list` and `zigzag usb send design.svg [--to NAME] [--eject]`.
+
+A BERNINA design on a USB stick is an `.exp` with an `.inf` beside it
+holding its thread colors: ZigZag's Export writes both.
+
+### Wi-Fi (Brother and Baby Lock Wireless LAN)
+
+The **Send to Machine** window looks for machines on the computer's
+network (a few seconds) and lists each with its sewing field and free
+room, by the name set on the machine (Settings › Wireless LAN › Machine
+name), as Brother's Design Database Transfer does: there's no address to
+type. Join the machine to the same 2.4 GHz network first (Wireless LAN
+Enable on, then its Wireless LAN Setup Wizard); if it isn't found, wake it
+by touching its screen and click Refresh. A machine the search can't reach
+(on another part of the network) can be added by its address under
+Advanced Options (the machine shows it under Wireless LAN › Others). On a Mac,
+allow ZigZag to find devices on the local network when asked (Privacy &
+Security › Local Network).
+
+Send Design checks the design fits the machine's field and memory, sends
+it as a PES file (a DST for a machine set to read DST) into the machine's
+Wi-Fi pocket: on the machine, press the pocket key, then the Wi-Fi
+pocket, pick the design and press Set. The threads to have ready are
+listed in sewing order. The machine clears its Wi-Fi pocket when it's
+turned off or goes to sleep, so save a design in its memory to keep it.
+ZigZag remembers the machine last sent to. Agents use `send_to_machine`
+(with `host`, or `drive` for one on its USB cable, when there's more than
+one) and `machine_status`.
+
+The protocol is Brother's Design Database Transfer's, reverse-engineered
+by others (see NOTICE): HTTPS to the machine with no pairing or password,
+through the system's `curl`, which speaks the machine's old TLS. **Not
+yet tested from ZigZag on a real machine**; others' clients built from the
+same protocol send to an SE700 and an Innov-is BP1530L. Machines from other
+makers with Wi-Fi (Janome, Bernina, Husqvarna Viking and Pfaff's mySewnet,
+commercial machines on a network) use protocols that aren't public, so
+they take an exported file for now.
+
+### Skitch over Bluetooth
+
+The **Skitch window** (the toolbar's Send button or File › Send to Machine…)
 runs the whole job, like a slicer's device page follows a print: the design
 on the left, what to do on the right, and the steps across the top
 (Connect · Home · Send · Trial · Sew · Done).
@@ -503,7 +586,7 @@ Checked against Wilcom Hatch's core feature set:
 Verified:
 - Over 300 library tests and over 400 editor/MCP tests (UI interactions via
   egui_kittest, a full agent workflow, a real HTTP JSON-RPC session, atomic
-  batches, the Skitch flow against a simulated machine), with and without
+  batches, the Skitch and Wi-Fi flows against simulated machines), with and without
   Bluetooth built in, plus the vendored Image Trace's own tests.
 - Every writer (PES, DST, EXP, JEF, VP3) reads back through pyembroidery with
   identical stitch positions; our readers read pyembroidery-written files.

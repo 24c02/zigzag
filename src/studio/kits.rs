@@ -90,7 +90,7 @@ impl Kit {
 fn thread(brand: Brand, number: &str) -> Option<[u8; 3]> {
     match brand {
         Brand::Brother => brother_thread(number).map(|t| t.0),
-        Brand::Janome => chart(Brand::Janome)
+        Brand::Janome | Brand::Madeira => chart(brand)
             .into_iter()
             .find(|t| t.2 == Some(number))
             .map(|t| t.0),
@@ -111,6 +111,23 @@ pub fn brands() -> Vec<Brand> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Madeira Polyneon, as Madeira's own shade card has it: each number
+    /// once, black and white where the card puts them.
+    #[test]
+    fn the_madeira_chart_is_madeiras_card() {
+        let c = chart(Brand::Madeira);
+        assert_eq!(c.len(), 425);
+        let number = |k: &str| c.iter().find(|t| t.2 == Some(k)).map(|t| t.0);
+        assert_eq!(number("1800"), Some([45, 42, 45]), "black");
+        assert_eq!(number("1801"), Some([235, 234, 255]), "white");
+        assert_eq!(number("1822"), None, "shown twice on the card: left out");
+        let mut nums: Vec<_> = c.iter().filter_map(|t| t.2).collect();
+        nums.sort();
+        nums.dedup();
+        assert_eq!(nums.len(), c.len(), "each number once");
+        assert_eq!(Brand::from_id("madeira"), Some(Brand::Madeira));
+    }
 
     #[test]
     fn every_kit_thread_is_in_its_chart() {

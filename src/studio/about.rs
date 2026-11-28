@@ -4,9 +4,14 @@
 
 use crate::app::Studio;
 use eframe::egui;
+use zigzag::{i18n::tr, tr};
 
 /// ZigZag's home: the source, the releases and the issues.
 pub const GITHUB_URL: &str = "https://github.com/simpsoka/zigzag";
+/// Help › Getting Started: the beginner's guide.
+pub const GETTING_STARTED_URL: &str = "https://zigzag.diy/guides/getting-started/";
+/// Help › Tools Glossary: every tool and stitch type, and how to use them.
+pub const TOOLS_GLOSSARY_URL: &str = "https://zigzag.diy/guides/tools/";
 
 impl Studio {
     /// The About window.
@@ -24,9 +29,9 @@ impl Studio {
                 dialog::heading(ui, "ZigZag");
                 dialog::body(
                     ui,
-                    &format!(
-                        "Version {} · SVG to machine embroidery",
-                        env!("CARGO_PKG_VERSION")
+                    &tr!(
+                        "Version {version} · SVG to machine embroidery",
+                        version = env!("CARGO_PKG_VERSION")
                     ),
                 );
                 ui.add_space(crate::theme::space::S);
@@ -38,7 +43,7 @@ impl Studio {
                     crate::sew::open_url(GITHUB_URL);
                 }
                 dialog::buttons(ui, |ui| {
-                    close = dialog::primary(ui, "OK", true).clicked()
+                    close = dialog::primary(ui, tr("OK"), true).clicked()
                         || ui.input(|i| {
                             i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)
                         });

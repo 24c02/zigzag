@@ -7,6 +7,7 @@ use crate::fonts::{FontItem, Have};
 use zigzag::document::{TextSpec, font_families};
 use zigzag::geom::P;
 use zigzag::params::Kind;
+use zigzag::{i18n::tr, i18n::trc, tr, trn};
 
 #[derive(Default)]
 pub struct LetteringState {
@@ -273,7 +274,7 @@ pub(crate) fn font_list(
             i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
         )
     });
-    let field = ui.add(egui::TextEdit::singleline(filter).hint_text("Search fonts"));
+    let field = ui.add(egui::TextEdit::singleline(filter).hint_text(tr("Search fonts")));
     // Just opened (it wasn't shown last frame)?
     let seen = ui.scope_id().with("font-list-seen");
     let frame = ui.ctx().cumulative_frame_nr();
@@ -349,11 +350,11 @@ pub(crate) fn font_list(
         }
         let r = match (here, item.embroidery) {
             (true, false) => r,
-            (true, true) => r.on_hover_text("Made for embroidery"),
-            (false, emb) => r.on_hover_text(format!(
-                "{}Downloads from zigzag.diy when picked",
-                if emb { "Made for embroidery. " } else { "" }
-            )),
+            (true, true) => r.on_hover_text(tr("Made for embroidery")),
+            (false, true) => {
+                r.on_hover_text(tr("Made for embroidery. Downloads from zigzag.diy when picked"))
+            }
+            (false, false) => r.on_hover_text(tr("Downloads from zigzag.diy when picked")),
         };
         changed |= r.changed();
         if reveal && item.name == *font {
@@ -508,7 +509,7 @@ impl Studio {
                    range: std::ops::RangeInclusive<f64>,
                    step: f64,
                    label: &str| {
-            ui.spacing_mut().slider_width = 96.0;
+            ui.spacing_mut().slider_width = crate::theme::slider_w(ui, 96.0);
             let r = ui.add(
                 egui::Slider::new(v, range.clone())
                     .show_value(false)
@@ -533,21 +534,22 @@ impl Studio {
             done(&d)
         };
         form(ui, &format!("{id}-form"), |fm| {
-            fm.row("Text", |ui, lid| {
+            fm.row(tr("Text"), |ui, lid| {
                 let r = ui
                     .add(
                         egui::TextEdit::multiline(&mut spec.text)
-                            .hint_text("Your text")
+                            .hint_text(tr("Your text"))
                             .desired_rows(1)
                             .desired_width(f32::INFINITY),
                     )
                     .labelled_by(lid);
                 committed |= done(&r);
             });
-            fm.row("Font", |ui, lid| {
+            fm.row(tr("Font"), |ui, lid| {
                 let r = egui::ComboBox::from_id_salt(format!("{id}-font"))
                     .selected_text(&spec.font)
-                    .width(170.0)
+                    .width(ui.available_width().min(170.0))
+                    .truncate()
                     .height(320.0)
                     .show_ui(ui, |ui| font_list(ui, &mut spec.font, fonts, filter));
                 if r.inner == Some(true) {
@@ -557,24 +559,24 @@ impl Studio {
                 let r = r.response.labelled_by(lid);
                 committed |= r.changed();
             });
-            fm.row("Style", |ui, _| {
-                committed |= ui.toggle_value(&mut spec.bold, "Bold").changed();
-                committed |= ui.toggle_value(&mut spec.italic, "Italic").changed();
+            fm.row(tr("Style"), |ui, _| {
+                committed |= ui.toggle_value(&mut spec.bold, tr("Bold")).changed();
+                committed |= ui.toggle_value(&mut spec.italic, tr("Italic")).changed();
                 committed |= ui
                     .color_edit_button_srgb(&mut spec.color)
-                    .on_hover_text("Thread color")
+                    .on_hover_text(tr("Thread color"))
                     .changed();
             });
-            fm.row("Height", |ui, _| {
-                committed |= num(ui, &mut spec.size_mm, 3.0..=40.0, 0.5, "Letter height")
+            fm.row(tr("Height"), |ui, _| {
+                committed |= num(ui, &mut spec.size_mm, 3.0..=40.0, 0.5, tr("Letter height"))
             });
-            fm.row("Tracking", |ui, _| {
-                committed |= num(ui, &mut spec.spacing_mm, -1.0..=5.0, 0.1, "Letter spacing")
+            fm.row(tr("Tracking"), |ui, _| {
+                committed |= num(ui, &mut spec.spacing_mm, -1.0..=5.0, 0.1, tr("Letter spacing"))
             });
             // Pair kerning: pick the pair, set its gap.
             let chars: Vec<char> = spec.case.apply(&spec.text).chars().collect();
             if chars.len() >= 2 {
-                fm.row("Kern", |ui, _| {
+                fm.row(tr("Kern"), |ui, _| {
                     let pair_id = ui.make_persistent_id((id, "kern-pair"));
                     let mut at: usize = ui
                         .data(|d| d.get_temp(pair_id))
@@ -599,9 +601,9 @@ impl Studio {
                             }
                         })
                         .response
-                        .on_hover_text(
+                        .on_hover_text(tr(
                             "The pair of letters to adjust (pairs already kerned are bold)",
-                        );
+                        ));
                     ui.data_mut(|d| d.insert_temp(pair_id, at));
                     let mut v = spec.kern_at(at);
                     let d = ui.add(crate::units::drag_mm(&mut v, -3.0..=3.0, 0.05));
@@ -612,7 +614,7 @@ impl Studio {
                 });
             }
             if spec.text.contains('\n') {
-                fm.row("Leading", |ui, lid| {
+                fm.row(tr("Leading"), |ui, lid| {
                     let d = ui
                         .add(
                             egui::DragValue::new(&mut spec.leading)
@@ -621,18 +623,18 @@ impl Studio {
                                 .fixed_decimals(2)
                                 .suffix(" ×"),
                         )
-                        .on_hover_text("Line spacing, as a multiple of the letter height")
+                        .on_hover_text(tr("Line spacing, as a multiple of the letter height"))
                         .labelled_by(lid);
                     committed |= done(&d);
                 });
             }
-            fm.row("Scale", |ui, _| {
-                ui.label(egui::RichText::new("W").size(11.0));
-                committed |= pct(ui, &mut spec.h_scale, "Horizontal scale");
-                ui.label(egui::RichText::new("H").size(11.0));
-                committed |= pct(ui, &mut spec.v_scale, "Vertical scale");
+            fm.row(tr("Scale"), |ui, _| {
+                ui.label(egui::RichText::new(trc("width, one letter", "W")).size(11.0));
+                committed |= pct(ui, &mut spec.h_scale, tr("Horizontal scale"));
+                ui.label(egui::RichText::new(trc("height, one letter", "H")).size(11.0));
+                committed |= pct(ui, &mut spec.v_scale, tr("Vertical scale"));
             });
-            fm.row("Case", |ui, _| {
+            fm.row(tr("Case"), |ui, _| {
                 if segmented(
                     ui,
                     &format!("{id}-case"),
@@ -647,15 +649,15 @@ impl Studio {
                     committed = true;
                 }
             });
-            fm.row("Align", |ui, _| {
+            fm.row(tr("Align"), |ui, _| {
                 for (a, icon, name) in [
-                    (Align::Left, crate::icons::Icon::AlignLeft, "Align Left"),
+                    (Align::Left, crate::icons::Icon::AlignLeft, tr("Align Left")),
                     (
                         Align::Center,
                         crate::icons::Icon::AlignCenter,
-                        "Align Center",
+                        tr("Align Center"),
                     ),
-                    (Align::Right, crate::icons::Icon::AlignRight, "Align Right"),
+                    (Align::Right, crate::icons::Icon::AlignRight, tr("Align Right")),
                 ] {
                     if icon_button(ui, icon, name, spec.align == a, crate::theme::PANEL_ICON)
                         .clicked()
@@ -666,12 +668,12 @@ impl Studio {
                     }
                 }
             });
-            fm.row("Baseline", |ui, _| {
+            fm.row(tr("Baseline"), |ui, _| {
                 if spec.path.is_some() {
-                    ui.label("On a path");
+                    ui.label(tr("On a path"));
                     if ui
-                        .add(egui::Button::new("Straighten").small())
-                        .on_hover_text("Take the text off its path")
+                        .add(egui::Button::new(tr("Straighten")).small())
+                        .on_hover_text(tr("Take the text off its path"))
                         .clicked()
                     {
                         spec.path = None;
@@ -686,12 +688,13 @@ impl Studio {
                 } else {
                     -1
                 };
-                if segmented(
-                    ui,
-                    &format!("{id}-baseline"),
-                    &mut mode,
-                    &[(0, "Straight"), (1, "Arc Over"), (-1, "Arc Under")],
-                ) {
+                // (Shorter in a narrow panel, under the "Baseline" name.)
+                let options = if crate::theme::narrow(ui) {
+                    [(0, tr("Straight")), (1, tr("Over")), (-1, tr("Under"))]
+                } else {
+                    [(0, tr("Straight")), (1, tr("Arc Over")), (-1, tr("Arc Under"))]
+                };
+                if segmented(ui, &format!("{id}-baseline"), &mut mode, &options) {
                     let r = if spec.arc_mm.abs() < 0.5 {
                         25.0
                     } else {
@@ -702,7 +705,7 @@ impl Studio {
                 }
             });
             if spec.path.is_some() {
-                fm.row("Offset", |ui, lid| {
+                fm.row(tr("Offset"), |ui, lid| {
                     let mut v = spec.path_offset * 100.0;
                     let d = ui
                         .add(
@@ -712,14 +715,14 @@ impl Studio {
                                 .fixed_decimals(0)
                                 .suffix(" %"),
                         )
-                        .on_hover_text("Where along the path the text starts")
+                        .on_hover_text(tr("Where along the path the text starts"))
                         .labelled_by(lid);
                     spec.path_offset = v / 100.0;
                     committed |= done(&d);
                     let mut flip = spec.path_flip;
                     if ui
-                        .checkbox(&mut flip, "Flip")
-                        .on_hover_text("Letters on the other side of the path")
+                        .checkbox(&mut flip, tr("Flip"))
+                        .on_hover_text(tr("Letters on the other side of the path"))
                         .changed()
                     {
                         spec.path_flip = flip;
@@ -727,22 +730,22 @@ impl Studio {
                     }
                 });
             } else if spec.arc_mm.abs() >= 0.5 {
-                fm.row("Radius", |ui, _| {
+                fm.row(tr("Radius"), |ui, _| {
                     let sign = spec.arc_mm.signum();
                     let mut r = spec.arc_mm.abs();
-                    committed |= num(ui, &mut r, 8.0..=80.0, 0.5, "Arc radius");
+                    committed |= num(ui, &mut r, 8.0..=80.0, 0.5, tr("Arc radius"));
                     spec.arc_mm = r * sign;
                 });
             }
-            fm.row("Stitch", |ui, _| {
+            fm.row(tr("Stitch"), |ui, _| {
                 if segmented(
                     ui,
                     &format!("{id}-kind"),
                     &mut spec.kind,
                     &[
-                        (Kind::Satin, "Satin"),
-                        (Kind::Fill, "Fill"),
-                        (Kind::Run, "Run"),
+                        (Kind::Satin, tr("Satin")),
+                        (Kind::Fill, tr("Fill")),
+                        (Kind::Run, tr("Run")),
                     ],
                 ) {
                     committed = true;
@@ -797,12 +800,15 @@ impl Studio {
                     .map(|(i, _)| i)
                     .collect();
                 self.set_selection(&sel);
-                self.status = format!(
-                    "Back to text: {} object(s) can be edited as text again (changes made to the outlines' points don't carry over).",
-                    sel.len()
+                self.status = trn!(
+                    "Back to text: {n} object can be edited as text again (changes made to the outlines' points don't carry over).",
+                    "Back to text: {n} objects can be edited as text again (changes made to the outlines' points don't carry over).",
+                    n = sel.len()
                 );
             }
-            Err(e) => self.status = format!("Couldn't convert to text: {e:#}"),
+            Err(e) => {
+                self.status = tr!("Couldn't convert to text: {error}", error = format!("{e:#}"))
+            }
         }
         self.dirty = true;
     }
@@ -839,12 +845,15 @@ impl Studio {
                     .map(|(i, _)| i)
                     .collect();
                 self.set_selection(&sel);
-                self.status = format!(
-                    "Outlines made: {} object(s) can be edited point by point now, not as text.",
-                    sel.len()
+                self.status = trn!(
+                    "Outlines made: {n} object can be edited point by point now, not as text.",
+                    "Outlines made: {n} objects can be edited point by point now, not as text.",
+                    n = sel.len()
                 );
             }
-            Err(e) => self.status = format!("Couldn't create outlines: {e:#}"),
+            Err(e) => {
+                self.status = tr!("Couldn't create outlines: {error}", error = format!("{e:#}"))
+            }
         }
         // (Planned on the next frame: at once for a small design, on the
         // worker for a big one, so the UI never stalls here.)
@@ -881,7 +890,7 @@ impl Studio {
             self.remember_text(&spec);
         }
         if let Err(e) = r {
-            self.status = format!("Couldn't change the text: {e:#}");
+            self.status = tr!("Couldn't change the text: {error}", error = format!("{e:#}"));
         }
         // (Planned on the next frame: at once for a small design, on the
         // worker for a big one, so the UI never stalls here.)
@@ -893,15 +902,15 @@ impl Studio {
     pub fn type_on_selected_path(&mut self) {
         let sel = self.sel_indices();
         let Some(&t) = sel.iter().find(|&&i| self.doc.lettering(i).is_some()) else {
-            self.status = "Select a text object and a path.".into();
+            self.status = tr("Select a text object and a path.").into();
             return;
         };
         let Some(&p) = sel.iter().find(|&&i| self.doc.lettering(i).is_none()) else {
-            self.status = "Select the path the text should follow too.".into();
+            self.status = tr("Select the path the text should follow too.").into();
             return;
         };
         let Ok(path) = self.doc.edit_path(p) else {
-            self.status = format!("{} can't be a baseline.", self.names[p]);
+            self.status = tr!("{name} can't be a baseline.", name = self.names[p]);
             return;
         };
         let c = zigzag::bezier::bounds(&path).center();
@@ -929,9 +938,10 @@ impl Studio {
         });
         match r {
             Ok(()) => {
-                self.status =
-                    "The text follows the path now. Offset and Flip are in the Lettering panel."
-                        .into();
+                self.status = tr(
+                    "The text follows the path now. Offset and Flip are in the Lettering panel.",
+                )
+                .into();
                 let sel: Vec<usize> = self
                     .doc
                     .shapes
@@ -942,7 +952,10 @@ impl Studio {
                     .collect();
                 self.set_selection(&sel);
             }
-            Err(e) => self.status = format!("Couldn't put the text on the path: {e:#}"),
+            Err(e) => {
+                self.status =
+                    tr!("Couldn't put the text on the path: {error}", error = format!("{e:#}"))
+            }
         }
         // (Planned on the next frame: at once for a small design, on the
         // worker for a big one, so the UI never stalls here.)
@@ -1049,7 +1062,7 @@ impl Studio {
             };
             // Placed with a placeholder so there's something to see; the
             // placeholder is replaced by what's typed.
-            spec.text = "Text".into();
+            spec.text = tr("Text").into();
             match self.add_lettering(&spec, center) {
                 Ok(i) => {
                     if let Some((src, _)) = on_path {
@@ -1064,9 +1077,10 @@ impl Studio {
                     let mut t = Typing::new(uid, spec.text.clone(), 0, true);
                     t.select_all();
                     self.lettering.typing = Some(t);
-                    self.status = "Type your text. Enter for a new line, Esc when done.".into();
+                    self.status =
+                        tr("Type your text. Enter for a new line, Esc when done.").into();
                 }
-                Err(e) => self.status = format!("Couldn't add text: {e:#}"),
+                Err(e) => self.status = tr!("Couldn't add text: {error}", error = format!("{e:#}")),
             }
         }
     }
@@ -1348,7 +1362,11 @@ impl Studio {
                     let cs: Vec<char> = t.text.chars().collect();
                     (cs[at - 1], cs[at])
                 };
-                self.status = format!("Kerning {a}{b}: {}", crate::units::fmt_mm(spec.kern_at(at)));
+                self.status = tr!(
+                    "Kerning {pair}: {value}",
+                    pair = format!("{a}{b}"),
+                    value = crate::units::fmt_mm(spec.kern_at(at))
+                );
             }
         }
         if line_step != 0 && !t.text.is_empty() {
@@ -1366,7 +1384,7 @@ impl Studio {
         }
         if let Some(s) = copied {
             ctx.copy_text(s);
-            self.status = "Copied.".into();
+            self.status = tr("Copied.").into();
         }
         if changed && let Some(spec) = self.doc.lettering(i) {
             t.placeholder = false;
@@ -1496,13 +1514,16 @@ impl Studio {
                     self.doc = doc;
                     self.stable = self.doc.clone();
                 }
-                self.status = "Nothing typed.".into();
+                self.status = tr("Nothing typed.").into();
             } else {
                 // Every letter deleted: the text goes (the edit's undo step
                 // brings it back).
                 match self.doc.delete(i) {
-                    Ok(()) => self.status = "Deleted the text.".into(),
-                    Err(e) => self.status = format!("Couldn't delete the text: {e:#}"),
+                    Ok(()) => self.status = tr("Deleted the text.").into(),
+                    Err(e) => {
+                        self.status =
+                            tr!("Couldn't delete the text: {error}", error = format!("{e:#}"))
+                    }
                 }
                 self.stable = self.doc.clone();
                 self.modified = true;
@@ -1522,7 +1543,8 @@ impl Studio {
         // worker for a big one, so the UI never stalls here.)
         self.dirty = true;
         self.set_selection(&[i]);
-        self.status = "Done. Press T and click to add more text; V to go back to selecting.".into();
+        self.status =
+            tr("Done. Press T and click to add more text; V to go back to selecting.").into();
     }
 
     /// The floating "Add text" window.
@@ -1536,7 +1558,8 @@ impl Studio {
         let mut add = false;
         let mut cancel = false;
         let mut picked = false;
-        egui::Window::new("Add Text")
+        egui::Window::new(tr("Add Text"))
+            .id(egui::Id::unique("add-text"))
             .title_frame(crate::theme::title_frame(ctx))
             .open(&mut open)
             .resizable(false)
@@ -1554,12 +1577,12 @@ impl Studio {
                     |ui| {
                         let ok = !spec.text.trim().is_empty();
                         let add_btn = egui::Button::new(
-                            egui::RichText::new("Add to Design").color(egui::Color32::WHITE),
+                            egui::RichText::new(tr("Add to Design")).color(egui::Color32::WHITE),
                         )
                         .fill(crate::theme::pal_ui(ui).accent);
                         add = ui.add_enabled(ok, add_btn).clicked()
                             || (ok && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-                        cancel = ui.button("Cancel").clicked()
+                        cancel = ui.button(tr("Cancel")).clicked()
                             || ui.input(|i| i.key_pressed(egui::Key::Escape));
                     },
                 );
@@ -1576,10 +1599,10 @@ impl Studio {
         if add {
             match self.add_lettering(&spec, (0.0, 0.0)) {
                 Ok(_) => {
-                    self.status = format!("Added \"{}\".", spec.text);
+                    self.status = tr!("Added \"{text}\".", text = spec.text);
                     return;
                 }
-                Err(e) => self.status = format!("Couldn't add text: {e:#}"),
+                Err(e) => self.status = tr!("Couldn't add text: {error}", error = format!("{e:#}")),
             }
         }
         if open {
@@ -1604,8 +1627,10 @@ impl Studio {
         self.lettering.font_filter = filter;
         if commit && spec != current && !spec.text.trim().is_empty() {
             match self.update_lettering(index, &spec) {
-                Ok(()) => self.status = "Lettering updated.".into(),
-                Err(e) => self.status = format!("Couldn't update lettering: {e:#}"),
+                Ok(()) => self.status = tr("Lettering updated.").into(),
+                Err(e) => {
+                    self.status = tr!("Couldn't update lettering: {error}", error = format!("{e:#}"))
+                }
             }
         } else if spec != current {
             self.lettering.edit = Some((uid, spec));

@@ -5,7 +5,9 @@
 //!
 //! Typed values can carry their own unit and simple arithmetic, as
 //! VectorCraft's fields do (https://github.com/storytold/vectorcraft,
-//! `crates/doc/src/units.rs`): `5 mm`, `1/4 in`, `10+5`, `3cm*2`.
+//! `crates/doc/src/units.rs`): `5 mm`, `1/4 in`, `10+5`, `3cm*2`. A
+//! decimal comma reads as a point does (`2,5` is 2.5), as it's typed
+//! where that's how numbers are written.
 
 use eframe::egui;
 use std::cell::Cell;
@@ -46,6 +48,8 @@ impl Unit {
         }
     }
 
+    /// Its name, in English: also what a typed unit is read by (see
+    /// `named`), so it's translated where it's shown (`tr(u.label())`).
     pub fn label(self) -> &'static str {
         match self {
             Unit::Mm => "Millimeters",
@@ -56,14 +60,16 @@ impl Unit {
         }
     }
 
-    /// The unit `name` names: its suffix or label, in any case.
+    /// The unit `name` names: its suffix or label (in English, or in the
+    /// language in use), in any case.
     pub fn named(name: &str) -> Option<Unit> {
-        let n = name.trim().to_ascii_lowercase();
+        let n = name.trim().to_lowercase();
         let n = n.trim_end_matches('.');
         Unit::ALL.into_iter().find(|u| {
             n == u.suffix()
                 || n == u.label().to_ascii_lowercase()
                 || u.label().to_ascii_lowercase().strip_suffix('s') == Some(n)
+                || n == zigzag::i18n::tr(u.label()).to_lowercase()
                 || (*u == Unit::In && (n == "inch" || n == "\""))
         })
     }
@@ -154,8 +160,8 @@ impl Unit {
         (minor, major)
     }
 
-    /// Read a typed length (`12`, `5 mm`, `1/4 in`, `10+5`, `3cm*2`): bare
-    /// numbers are in this unit. Returns the value in this unit.
+    /// Read a typed length (`12`, `5 mm`, `1/4 in`, `10+5`, `3cm*2`, `2,5`):
+    /// bare numbers are in this unit. Returns the value in this unit.
     pub fn parse(self, s: &str) -> Option<f64> {
         parse(s, self)
             .map(|mm| mm / self.mm())
@@ -212,15 +218,35 @@ fn parse(s: &str, unit: Unit) -> Option<f64> {
     Some(v * u.unwrap_or(unit).mm())
 }
 
-/// `12`, `12mm`, `1.5 in`, `3"`: the number and its unit, if it names one.
+/// The language in use writes a decimal point (English, Chinese, Japanese,
+/// Korean), not a decimal comma.
+fn point_is_decimal() -> bool {
+    matches!(zigzag::i18n::language(), "en" | "ja" | "ko" | "zh_Hans")
+}
+
+/// `12`, `12mm`, `1.5 in`, `2,5 cm`, `3"`: the number and its unit, if it
+/// names one. A decimal comma is a decimal point (one of them: `1,000.5`
+/// isn't read as anything).
 fn number_unit(s: &str) -> Option<(f64, Option<Unit>)> {
     let s = s.trim();
     let end = s
         .char_indices()
-        .find(|&(i, c)| !(c.is_ascii_digit() || c == '.' || (i == 0 && (c == '-' || c == '+'))))
+        .find(|&(i, c)| {
+            !(c.is_ascii_digit() || c == '.' || c == ',' || (i == 0 && (c == '-' || c == '+')))
+        })
         .map_or(s.len(), |(i, _)| i);
     let (n, rest) = s.split_at(end);
-    let v: f64 = n.parse().ok()?;
+    if n.contains(',') && n.contains('.') {
+        return None;
+    }
+    // (Where a decimal point is written, "1,000" is a thousand, not one:
+    // a comma before exactly three digits isn't guessed at.)
+    if point_is_decimal()
+        && n.split_once(',').is_some_and(|(_, f)| f.len() == 3 && f.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    let v: f64 = n.replace(',', ".").parse().ok()?;
     let rest = rest.trim();
     if rest.is_empty() {
         return Some((v, None));
@@ -321,6 +347,25 @@ mod tests {
         assert_eq!(Unit::Mm.parse("abc"), None);
         assert_eq!(Unit::Mm.parse("5 furlongs"), None);
         assert_eq!(Unit::Mm.parse("1/0"), None);
+    }
+
+    #[test]
+    fn a_decimal_comma_is_a_decimal_point() {
+        assert!(close(Unit::Mm.parse("2,5").unwrap(), 2.5));
+        assert!(close(Unit::Mm.parse("2,5 cm").unwrap(), 25.0));
+        assert!(close(Unit::Cm.parse("-0,25").unwrap(), -0.25));
+        assert!(close(Unit::Mm.parse("1,5+2,5").unwrap(), 4.0));
+        assert!(close(Unit::Mm.parse("3,5cm*2").unwrap(), 70.0));
+        assert!(close(Unit::In.parse("1/2,5").unwrap(), 0.4));
+        assert!(close(Unit::Mm.parse(",5").unwrap(), 0.5));
+        // Points as before; one decimal mark, not two.
+        assert!(close(Unit::Mm.parse("2.5").unwrap(), 2.5));
+        assert_eq!(Unit::Mm.parse("1,000.5"), None);
+        // (In English, "1,000" is a thousand: not read as 1.)
+        assert_eq!(Unit::Mm.parse("1,000"), None);
+        assert_eq!(Unit::Mm.parse("1,25"), Some(1.25));
+        assert_eq!(Unit::Mm.parse("2,5,1"), None);
+        assert_eq!(Unit::Mm.parse(","), None);
     }
 
     #[test]

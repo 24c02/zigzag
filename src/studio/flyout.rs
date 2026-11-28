@@ -13,65 +13,54 @@ use crate::app::{Studio, Tool};
 use crate::icons::{self, Icon};
 use crate::theme::{icon_button, pal_ui};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
+use zigzag::i18n::{tr, trc};
+use zigzag::tr;
 
-/// One tool of a group: (tool, name, key, icon).
+/// One tool of a group: (tool, name, key, icon). (Its name is translated
+/// where it's shown, as `trc("tool", name)`, like the names in
+/// `commands::TOOLS`; "Tool" is put after it there.)
 type Entry = (Tool, &'static str, &'static str, Icon);
 
 /// The tools that select parts of things: points, by hand or by a loop.
 pub const DIRECT_GROUP: [Entry; 2] = [
-    (Tool::Direct, "Direct Selection Tool", "A", Icon::Direct),
-    (Tool::Lasso, "Lasso Tool", "Q", Icon::Lasso),
+    (Tool::Direct, "Direct Selection", "A", Icon::Direct),
+    (Tool::Lasso, "Lasso", "Q", Icon::Lasso),
 ];
 
 /// Illustrator's Pen group, and its Curvature tool.
 pub const PEN_GROUP: [Entry; 5] = [
-    (Tool::Pen, "Pen Tool", "P", Icon::Pen),
-    (
-        Tool::Curvature,
-        "Curvature Tool",
-        "Shift+`",
-        Icon::Curvature,
-    ),
-    (Tool::AddAnchor, "Add Anchor Point Tool", "+", Icon::PenAdd),
+    (Tool::Pen, "Pen", "P", Icon::Pen),
+    (Tool::Curvature, "Curvature", "Shift+`", Icon::Curvature),
+    (Tool::AddAnchor, "Add Anchor Point", "+", Icon::PenAdd),
     (
         Tool::DeleteAnchor,
-        "Delete Anchor Point Tool",
+        "Delete Anchor Point",
         "-",
         Icon::PenDelete,
     ),
-    (
-        Tool::Anchor,
-        "Anchor Point Tool",
-        "Shift+C",
-        Icon::AnchorPoint,
-    ),
+    (Tool::Anchor, "Anchor Point", "Shift+C", Icon::AnchorPoint),
 ];
 
 /// VectorCraft's Brush group: the brushes and the path clean-up tools.
 pub const BRUSH_GROUP: [Entry; 5] = [
-    (Tool::Brush, "Brush Tool", "B", Icon::Brush),
-    (Tool::Blob, "Blob Brush Tool", "Shift+B", Icon::BlobBrush),
-    (Tool::Smooth, "Smooth Tool", "", Icon::Smooth),
-    (Tool::PathEraser, "Path Eraser Tool", "", Icon::PathEraser),
-    (Tool::Join, "Join Tool", "", Icon::Join),
+    (Tool::Brush, "Brush", "B", Icon::Brush),
+    (Tool::Blob, "Blob Brush", "Shift+B", Icon::BlobBrush),
+    (Tool::Smooth, "Smooth", "", Icon::Smooth),
+    (Tool::PathEraser, "Path Eraser", "", Icon::PathEraser),
+    (Tool::Join, "Join", "", Icon::Join),
 ];
 
 /// The tools that make shapes out of shapes: joining their parts, and
 /// cutting them.
 pub const BUILD_GROUP: [Entry; 2] = [
-    (
-        Tool::ShapeBuilder,
-        "Shape Builder Tool",
-        "Shift+M",
-        Icon::ShapeBuilder,
-    ),
-    (Tool::Knife, "Knife Tool", "K", Icon::Knife),
+    (Tool::ShapeBuilder, "Shape Builder", "Shift+M", Icon::ShapeBuilder),
+    (Tool::Knife, "Knife", "K", Icon::Knife),
 ];
 
 /// Illustrator's Eyedropper group: the tools that read the design.
 pub const SAMPLE_GROUP: [Entry; 2] = [
-    (Tool::Eyedropper, "Eyedropper Tool", "E", Icon::Eyedropper),
-    (Tool::Measure, "Measure Tool", "I", Icon::Measure),
+    (Tool::Eyedropper, "Eyedropper", "E", Icon::Eyedropper),
+    (Tool::Measure, "Measure", "I", Icon::Measure),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,12 +85,12 @@ impl Group {
 
     fn title(self) -> &'static str {
         match self {
-            Group::Direct => "Direct Selection Tools",
-            Group::Pen => "Pen Tools",
-            Group::Shape => "Shape Tools",
-            Group::Brush => "Brush Tools",
-            Group::Build => "Shape Builder Tools",
-            Group::Sample => "Eyedropper Tools",
+            Group::Direct => tr("Direct Selection Tools"),
+            Group::Pen => tr("Pen Tools"),
+            Group::Shape => tr("Shape Tools"),
+            Group::Brush => tr("Brush Tools"),
+            Group::Build => tr("Shape Builder Tools"),
+            Group::Sample => tr("Eyedropper Tools"),
         }
     }
 
@@ -142,7 +131,9 @@ impl crate::view_tools::ViewTools {
 /// One tool in a group's flyout.
 struct Item {
     icon: Icon,
+    /// Its name, "Pen Tool", and its label on a button, "Pen".
     name: String,
+    label: &'static str,
     key: &'static str,
     /// The one the slot shows.
     in_slot: bool,
@@ -178,7 +169,9 @@ impl Studio {
                 .iter()
                 .map(|&k| Item {
                     icon: k.icon(),
-                    name: format!("{} Tool", k.name()),
+                    // (`ShapeKind::name` is also a key: translated here.)
+                    name: tr!("{tool} Tool", tool = tr(k.name())),
+                    label: tr(k.name()),
                     key: k.key(),
                     in_slot: self.shapes.kind == k,
                     active: self.tool == Tool::Shape && self.shapes.kind == k,
@@ -189,7 +182,8 @@ impl Studio {
                 .iter()
                 .map(|&(t, name, key, icon)| Item {
                     icon,
-                    name: name.into(),
+                    name: tr!("{tool} Tool", tool = trc("tool", name)),
+                    label: trc("tool", name),
                     key,
                     in_slot: in_slot == t,
                     active: self.tool == t,
@@ -224,13 +218,17 @@ impl Studio {
         let items = self.group_items(g);
         let k = self.slot_index(g);
         let item = &items[k];
-        let label = item.name.trim_end_matches(" Tool").to_string();
+        let label = item.label;
         let tip = if item.key.is_empty() {
-            format!("{label} · hold or right-click for the group")
+            tr!("{tool} · hold or right-click for the group", tool = label)
         } else {
-            format!("{label} ({}) · hold or right-click for the group", item.key)
+            tr!(
+                "{tool} ({key}) · hold or right-click for the group",
+                tool = label,
+                key = item.key
+            )
         };
-        let r = icon_button(ui, item.icon, &label, item.active, 30.0).on_hover_text(tip);
+        let r = icon_button(ui, item.icon, label, item.active, 30.0).on_hover_text(tip);
         // Illustrator's mark for a tool group: a small triangle at the corner.
         let c = r.rect.right_bottom() + Vec2::new(-4.0, -4.0);
         ui.painter().add(egui::Shape::convex_polygon(
@@ -339,22 +337,26 @@ impl Studio {
                                             it.icon,
                                             ink,
                                         );
-                                        ui.painter().text(
-                                            Pos2::new(r.left() + 50.0, r.center().y),
-                                            egui::Align2::LEFT_CENTER,
-                                            &it.name,
-                                            egui::FontId::proportional(13.0),
-                                            ink,
-                                        );
+                                        let mut name_end = r.right() - 8.0;
                                         if !it.key.is_empty() {
-                                            ui.painter().text(
+                                            let k = ui.painter().text(
                                                 Pos2::new(r.right() - 8.0, r.center().y),
                                                 egui::Align2::RIGHT_CENTER,
                                                 format!("({})", it.key),
                                                 egui::FontId::proportional(12.5),
                                                 ink,
                                             );
+                                            name_end = k.left() - 8.0;
                                         }
+                                        let cut = row_name(
+                                            ui.painter(),
+                                            Pos2::new(r.left() + 50.0, r.center().y),
+                                            &it.name,
+                                            name_end,
+                                            ink,
+                                        );
+                                        let resp =
+                                            if cut { resp.on_hover_text(&it.name) } else { resp };
                                         // Clicked, or (held open) the button let go over it.
                                         if resp.clicked() || (by_hold && released && over) {
                                             chosen = Some(k);
@@ -369,7 +371,7 @@ impl Studio {
                                 Sense::click(),
                             );
                             resp.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::Role::Button, true, "Tear Off")
+                                egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Tear Off"))
                             });
                             let over = pointer.is_some_and(|q| r.contains(q));
                             ui.painter().rect_filled(
@@ -388,7 +390,7 @@ impl Studio {
                                 Stroke::NONE,
                             ));
                             if resp
-                                .on_hover_text("Tear off: the group as a toolbar of its own")
+                                .on_hover_text(tr("Tear off: the group as a toolbar of its own"))
                                 .clicked()
                                 || (by_hold && released && over)
                             {
@@ -489,7 +491,7 @@ impl Studio {
                                 egui::WidgetInfo::labeled(
                                     egui::Role::Button,
                                     true,
-                                    format!("Close {}", g.title()),
+                                    tr!("Close {group}", group = g.title()),
                                 )
                             });
                             icons::paint(
@@ -503,7 +505,7 @@ impl Studio {
                             }
                             ui.horizontal(|ui| {
                                 for (k, it) in items.iter().enumerate() {
-                                    let label = it.name.trim_end_matches(" Tool");
+                                    let label = it.label;
                                     let tip = if it.key.is_empty() {
                                         it.name.clone()
                                     } else {
@@ -591,23 +593,39 @@ pub fn menu_row(
         RowIcon::Icon(i) => icons::paint(ui.painter(), ir, i, ink),
         RowIcon::Kind(k) => crate::widgets::draw_kind_icon(ui.painter(), ir, k, ink),
     }
-    ui.painter().text(
-        Pos2::new(r.left() + 44.0, r.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        egui::FontId::proportional(13.0),
-        ink,
-    );
+    let mut name_end = r.right() - 8.0;
     if !key.is_empty() {
-        ui.painter().text(
+        let k = ui.painter().text(
             Pos2::new(r.right() - 8.0, r.center().y),
             egui::Align2::RIGHT_CENTER,
             key,
             egui::FontId::proportional(12.0),
             if over { Color32::WHITE } else { p.secondary },
         );
+        name_end = k.left() - 8.0;
     }
-    resp
+    let cut = row_name(
+        ui.painter(),
+        Pos2::new(r.left() + 44.0, r.center().y),
+        label,
+        name_end,
+        ink,
+    );
+    if cut { resp.on_hover_text(label) } else { resp }
+}
+
+/// A menu row's name from `at` (its left, at the row's middle), shortened
+/// with "…" where it would reach `end` (its key): a translation can be
+/// longer than the row has room for. True if it was shortened.
+fn row_name(painter: &egui::Painter, at: Pos2, text: &str, end: f32, ink: Color32) -> bool {
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(text.into(), egui::FontId::proportional(13.0), ink);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((end - at.x).max(0.0));
+    let galley = painter.layout_job(job);
+    let top = at.y - galley.size().y / 2.0;
+    let cut = galley.elided;
+    painter.galley(Pos2::new(at.x, top), galley, ink);
+    cut
 }
 
 /// A small heading over a group of menu rows.

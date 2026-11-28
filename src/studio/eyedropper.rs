@@ -62,7 +62,7 @@ impl Studio {
                 None => self.view_tools.sample.clone(),
             };
             let Some(look) = look else {
-                self.status = "Click an object first, to read its thread and settings.".into();
+                self.status = zigzag::i18n::tr("Click an object first, to read its thread and settings.").into();
                 return;
             };
             self.give_look(&[target], &look, shift);
@@ -84,9 +84,9 @@ impl Studio {
         self.view_tools.sample = Some(look.clone());
         let targets: Vec<usize> = self.subjects().into_iter().filter(|&i| i != src).collect();
         if targets.is_empty() {
-            self.status = format!(
-                "Read {}: Alt-click an object to give it this thread and these settings.",
-                self.doc.shapes[src].label
+            self.status = zigzag::tr!(
+                "Read {object}: Alt-click an object to give it this thread and these settings.",
+                object = self.doc.shapes[src].label
             );
             return;
         }
@@ -118,22 +118,26 @@ impl Studio {
             })
             .count();
         if changed == 0 {
-            self.status = "Nothing to change: it's sewn that way already.".into();
+            self.status = zigzag::i18n::tr("Nothing to change: it's sewn that way already.").into();
             return;
         }
         let _ = self.structural(|d| {
             d.shapes = after;
             Ok(())
         });
-        self.status = format!(
-            "Eyedropper: {changed} object{} given the {}.",
-            if changed == 1 { "" } else { "s" },
-            if thread_only {
-                "thread"
-            } else {
-                "thread and stitch settings"
-            }
-        );
+        self.status = if thread_only {
+            zigzag::trn!(
+                "Eyedropper: {n} object given the thread.",
+                "Eyedropper: {n} objects given the thread.",
+                n = changed
+            )
+        } else {
+            zigzag::trn!(
+                "Eyedropper: {n} object given the thread and stitch settings.",
+                "Eyedropper: {n} objects given the thread and stitch settings.",
+                n = changed
+            )
+        };
     }
 }
 

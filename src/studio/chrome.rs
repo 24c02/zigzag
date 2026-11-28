@@ -7,19 +7,59 @@ use crate::icons::Icon;
 use crate::theme::{caption, icon_button, pal_ui};
 use crate::widgets::fmt_int;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
+use zigzag::i18n::{tr, trc};
+use zigzag::{tr, trn};
 
 /// The issues popover's width.
 const ISSUES_W: f32 = 340.0;
 /// The least height of its list, under its header.
 const ISSUES_MIN_H: f32 = 96.0;
 
-/// The toolbar's height. On the Mac the window's close, minimise and zoom
-/// buttons are centred in it too (`lights`).
-pub const TITLEBAR_H: f32 = 48.0;
 /// Room at the toolbar's ends, inside it.
 pub const TITLEBAR_PAD: i8 = 10;
-/// The tool strip along the left: its width (the panel in `app.rs`).
-pub const TOOLS_W: f32 = 44.0;
+
+/// The sizes of the window's bars, in the layout it's in (Settings ›
+/// General › Layout).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bars {
+    /// The toolbar's height. On the Mac the window's close, minimise and
+    /// zoom buttons are centred in it too (`lights`).
+    pub titlebar: f32,
+    /// The status bar along the bottom.
+    pub statusbar: f32,
+    /// The tool strip along the left: its width (the panel in `app.rs`).
+    /// Its buttons are 30 points either way.
+    pub tools: f32,
+    /// A dock collapsed to icons: its width.
+    pub icon_strip: f32,
+}
+
+impl Bars {
+    pub const STANDARD: Bars = Bars {
+        titlebar: 48.0,
+        statusbar: 30.0,
+        tools: 44.0,
+        icon_strip: crate::dock::ICON_STRIP_W,
+    };
+
+    /// Compact: every bar one size, top, bottom and sides, leaving the
+    /// canvas the room.
+    pub const COMPACT: Bars = Bars {
+        titlebar: 34.0,
+        statusbar: 34.0,
+        tools: 34.0,
+        icon_strip: 34.0,
+    };
+}
+
+/// The bars' sizes in the layout this frame is drawn in.
+pub fn bars(ctx: &egui::Context) -> Bars {
+    if crate::theme::compact(ctx) {
+        Bars::COMPACT
+    } else {
+        Bars::STANDARD
+    }
+}
 
 impl Studio {
     pub fn titlebar(&mut self, ui: &mut egui::Ui) {
@@ -57,7 +97,7 @@ impl Studio {
             // Agent floating, it's empty (the tool strip's Agent button
             // shows and hides the floating chat).
             if !self.panels_in(crate::dock::Place::Left).is_empty()
-                && icon_button(ui, Icon::LeftPanel, "Show or Hide Layers", false, 28.0).clicked()
+                && icon_button(ui, Icon::LeftPanel, tr("Show or Hide Layers"), false, 28.0).clicked()
             {
                 self.run_action(Action::ToggleLeftDock);
             }
@@ -65,7 +105,7 @@ impl Studio {
             // and the window's own title, for the Window menu and Mission
             // Control, is kept by `update_title`.)
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icon_button(ui, Icon::RightPanel, "Show or Hide Panels", false, 28.0).clicked() {
+                if icon_button(ui, Icon::RightPanel, tr("Show or Hide Panels"), false, 28.0).clicked() {
                     self.run_action(Action::ToggleRightDock);
                 }
                 ui.add_space(6.0);
@@ -76,7 +116,7 @@ impl Studio {
                 let share = icon_button(
                     ui,
                     Icon::Share,
-                    "Share and Export",
+                    tr("Share and Export"),
                     self.share.open.is_some(),
                     28.0,
                 );
@@ -85,25 +125,25 @@ impl Studio {
                 if share.clicked() {
                     self.toggle_share_panel();
                 }
-                let view = icon_button(ui, Icon::ViewOptions, "View Options", false, 28.0);
+                let view = icon_button(ui, Icon::ViewOptions, tr("View Options"), false, 28.0);
                 egui::Popup::from_toggle_button_response(&view)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .show(|ui| {
                         ui.set_min_width(200.0);
-                        ui.checkbox(&mut self.view_tools.grid, "Grid");
-                        ui.checkbox(&mut self.view_tools.points, "Needle points");
+                        ui.checkbox(&mut self.view_tools.grid, tr("Grid"));
+                        ui.checkbox(&mut self.view_tools.points, tr("Needle points"));
                         if ui
-                            .checkbox(&mut self.prefs.show_jumps, "Jump stitches")
+                            .checkbox(&mut self.prefs.show_jumps, tr("Jump stitches"))
                             .changed()
                         {
                             self.prefs.save();
                         }
                         ui.horizontal(|ui| {
                             ui.color_edit_button_srgb(&mut self.doc.settings.cloth);
-                            ui.label("Fabric color");
+                            ui.label(tr("Fabric color"));
                         });
                         ui.separator();
-                        if ui.button("Zoom to Fit").clicked() {
+                        if ui.button(tr("Zoom to Fit")).clicked() {
                             self.request_fit();
                         }
                     });
@@ -134,7 +174,7 @@ impl Studio {
             {
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
-                    caption(ui, "Your machine");
+                    caption(ui, tr("Your machine"));
                 });
                 if row(ui, &ext.to_uppercase(), &name, false, on).clicked() {
                     chose = Some(ext);
@@ -143,11 +183,11 @@ impl Studio {
             }
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                caption(ui, "Machine files");
+                caption(ui, tr("Machine files"));
             });
             for (ext, label) in zigzag::formats::MACHINE_FORMATS {
                 // "PES (Brother, Baby Lock: …)": the brands, without the brackets.
-                let brands = label
+                let brands = tr(label)
                     .split_once(" (")
                     .map_or("", |(_, b)| b.trim_end_matches(')'));
                 if row(ui, &ext.to_uppercase(), brands, true, on).clicked() {
@@ -155,7 +195,7 @@ impl Studio {
                 }
             }
             crate::share::divider(ui);
-            if row(ui, "HTML", "Production worksheet", false, on).clicked() {
+            if row(ui, "HTML", tr("Production worksheet"), false, on).clicked() {
                 chose = Some("html");
             }
         });
@@ -168,10 +208,20 @@ impl Studio {
         }
     }
 
-    /// The toolbar's Send: the Skitch window (connecting to the Skitch).
+    /// The toolbar's Send: the window for the document's machine (the
+    /// Skitch's, connecting to it, or the Wi-Fi one).
     fn send_button(&mut self, ui: &mut egui::Ui) {
-        if icon_button(ui, Icon::Send, "Send to Skitch", self.machine.open, 28.0)
-            .on_hover_text("Sew it on your Skitch")
+        let (label, hover, open) = if self.sends_by_window() {
+            (
+                tr("Send to Machine"),
+                tr("Send it to your machine: over the network, or by its USB cable"),
+                self.wlan.open,
+            )
+        } else {
+            (tr("Send to Skitch"), tr("Sew it on your Skitch"), self.machine.open)
+        };
+        if icon_button(ui, Icon::Send, label, open, 28.0)
+            .on_hover_text(hover)
             .clicked()
         {
             self.send_action();
@@ -208,11 +258,11 @@ impl Studio {
                         let r = icon_button(
                             ui,
                             Icon::RotateTool,
-                            "Rotate",
+                            trc("tool", "Rotate"),
                             self.tool == Tool::Rotate,
                             30.0,
                         )
-                        .on_hover_text("Rotate (Shift+R)");
+                        .on_hover_text(format!("{} (Shift+R)", trc("tool", "Rotate")));
                         if r.clicked() {
                             self.set_tool(Tool::Rotate);
                         }
@@ -237,8 +287,10 @@ impl Studio {
                     Tool::Angle => Icon::Angle,
                     _ => continue,
                 };
+                // (The names in `TOOLS`, translated here: see its note.)
+                let label = trc("tool", label);
                 let tip = if t == Tool::Text {
-                    format!("Type ({}): click to place text, click text to edit it, click a selected path to put text on it", key.name())
+                    tr!("Type ({key}): click to place text, click text to edit it, click a selected path to put text on it", key = key.name())
                 } else {
                     format!("{label} ({})", key.name())
                 };
@@ -252,7 +304,7 @@ impl Studio {
             ui.painter()
                 .hline(r.x_range(), r.center().y, Stroke::new(1.0, p.separator));
             ui.add_space(6.0);
-            if icon_button(ui, Icon::ZoomFit, "Zoom to Fit", false, 30.0).clicked() {
+            if icon_button(ui, Icon::ZoomFit, tr("Zoom to Fit"), false, 30.0).clicked() {
                 self.request_fit();
             }
             // The selection's thread, like Illustrator's fill swatch: click
@@ -271,9 +323,9 @@ impl Studio {
                     egui::Role::Button,
                     thread != SelThread::None,
                     if thread == SelThread::Mixed {
-                        "Thread Color: several"
+                        tr("Thread Color: several")
                     } else {
-                        "Thread Color"
+                        tr("Thread Color")
                     },
                 )
             });
@@ -307,14 +359,14 @@ impl Studio {
                 }
             }
             let resp = resp.on_hover_text(match thread {
-                SelThread::One(c) => format!(
-                    "Thread: {} · click to change",
-                    crate::threads::nearest(self.view_tools.brand, c).1
+                SelThread::One(c) => tr!(
+                    "Thread: {name} · click to change",
+                    name = crate::threads::named(self.view_tools.brand, c).1
                 ),
                 SelThread::Mixed => {
-                    "Several threads · click to pick one for all the selected layers".into()
+                    tr("Several threads · click to pick one for all the selected layers").into()
                 }
-                SelThread::None => "Select layers to set their thread color".into(),
+                SelThread::None => tr("Select layers to set their thread color").into(),
             });
             if resp.clicked() {
                 // (Open for an outline, it becomes the selection's.)
@@ -354,15 +406,14 @@ impl Studio {
                 if on {
                     self.agent.unread = false;
                 }
-                let r = icon_button(ui, Icon::Sparkle, "Agent", on, 30.0).on_hover_text(format!(
-                    "{} (Cmd+K){}",
-                    self.agent.kind.name(),
+                let name = self.agent.kind.name();
+                let r = icon_button(ui, Icon::Sparkle, tr("Agent"), on, 30.0).on_hover_text(
                     if self.agent.running() {
-                        " · working"
+                        tr!("{agent} (Cmd+K) · working", agent = name)
                     } else {
-                        ""
-                    }
-                ));
+                        format!("{name} (Cmd+K)")
+                    },
+                );
                 // Put away: while it works, the sparkle fills with blue from
                 // the bottom up, over and over; a reply not yet read, a dot
                 // in place of its small star.
@@ -413,11 +464,11 @@ impl Studio {
                 if icon_button(
                     ui,
                     icon,
-                    if self.playing { "Pause" } else { "Play" },
+                    if self.playing { tr("Pause") } else { tr("Play") },
                     false,
                     22.0,
                 )
-                .on_hover_text("Play the stitch-out (Space)")
+                .on_hover_text(tr("Play the stitch-out (Space)"))
                 .clicked()
                 {
                     self.toggle_play();
@@ -430,9 +481,9 @@ impl Studio {
                     total > 0,
                     egui::Slider::new(&mut pos, 0..=total.max(1)).show_value(false),
                 )
-                .on_hover_text("Scrub through the sewing order");
+                .on_hover_text(tr("Scrub through the sewing order"));
             slider.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Slider, total > 0, "Stitch position")
+                egui::WidgetInfo::labeled(egui::Role::Slider, total > 0, tr("Stitch position"))
             });
             if slider.changed() {
                 self.playing = false;
@@ -460,7 +511,7 @@ impl Studio {
                     }
                 })
                 .response
-                .on_hover_text("Playback speed");
+                .on_hover_text(tr("Playback speed"));
             ui.add_space(8.0);
             use crate::canvas::StitchView;
             crate::theme::segmented(
@@ -468,38 +519,41 @@ impl Studio {
                 "stitch-view",
                 &mut self.view_tools.stitch_view,
                 &[
-                    (StitchView::Thread, "Thread"),
-                    (StitchView::Lines, "Stitch Lines"),
+                    (StitchView::Thread, tr("Thread")),
+                    (StitchView::Lines, tr("Stitch Lines")),
                 ],
             );
             let b = self.design_bounds();
-            let stats = format!(
-                "{} · {} colors · {} trims · ~{:.0} min",
+            let stats = [
                 crate::units::fmt_size(b.width(), b.height()),
-                self.design.blocks.len(),
-                self.design.trim_count(),
-                (total as f64 / SPM).ceil()
-            );
+                trn!("{n} color", "{n} colors", n = self.design.blocks.len()),
+                trn!("{n} trim", "{n} trims", n = self.design.trim_count()),
+                tr!("~{minutes} min", minutes = (total as f64 / SPM).ceil() as u64),
+            ]
+            .join(" · ");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.issues_button(ui);
                 self.machine_chip(ui);
-                self.mcp_chip(ui);
+                if crate::platform::PROGRAMS {
+                    self.mcp_chip(ui);
+                }
                 ui.add_space(4.0);
                 self.units_picker(ui);
                 if self.planner.pending {
                     // A big design re-planning on the worker: the stitches
                     // shown are the last plan's until it's done.
                     ui.label(
-                        egui::RichText::new("Updating stitches…")
+                        egui::RichText::new(tr("Updating stitches…"))
                             .size(11.0)
                             .color(p.secondary),
                     );
                     ui.add(egui::Spinner::new().size(10.0));
                 }
                 ui.label(egui::RichText::new(stats).size(11.0).color(p.secondary))
-                    .on_hover_text(format!(
-                        "Estimate at {SPM} stitches/min. Planned in {:.1} ms.",
-                        self.plan_ms
+                    .on_hover_text(tr!(
+                        "Estimate at {spm} stitches/min. Planned in {ms} ms.",
+                        spm = SPM,
+                        ms = format!("{:.1}", self.plan_ms)
                     ));
                 ui.add_space(12.0);
                 self.status_message(ui);
@@ -515,11 +569,11 @@ impl Studio {
             .width(44.0)
             .show_ui(ui, |ui| {
                 for v in crate::units::Unit::ALL {
-                    ui.selectable_value(&mut u, v, format!("{} ({})", v.label(), v.suffix()));
+                    ui.selectable_value(&mut u, v, format!("{} ({})", tr(v.label()), v.suffix()));
                 }
             })
             .response
-            .on_hover_text("Units for sizes, positions, the grid and measuring");
+            .on_hover_text(tr("Units for sizes, positions, the grid and measuring"));
         if u != self.dock.units {
             self.set_units(u);
         }
@@ -550,7 +604,7 @@ impl Studio {
             .layout_no_wrap(text, egui::FontId::proportional(11.5), color);
         let w = 26.0 + if n == 0 { 0.0 } else { galley.size().x + 4.0 };
         let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 22.0), egui::Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Issues"));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Issues")));
         let popup_id = egui::Id::unique("issues-popover");
         let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
         if resp.hovered() || open {
@@ -573,9 +627,8 @@ impl Studio {
             );
         }
         let resp = resp.on_hover_text(match n {
-            0 => "No problems found".to_string(),
-            1 => "1 issue".to_string(),
-            n => format!("{n} issues"),
+            0 => tr("No problems found").to_string(),
+            n => trn!("{n} issue", "{n} issues", n = n),
         });
         if std::mem::take(&mut self.open_issues) && !open {
             egui::Popup::open_id(ui.ctx(), popup_id);
@@ -626,7 +679,7 @@ impl Studio {
                     |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new("Issues").size(12.0).color(p.text));
+                            ui.label(egui::RichText::new(tr("Issues")).size(12.0).color(p.text));
                             if n > 0 {
                                 ui.label(
                                     egui::RichText::new(n.to_string())
@@ -642,7 +695,7 @@ impl Studio {
                                             .add_enabled(
                                                 !busy,
                                                 egui::Button::new(
-                                                    egui::RichText::new("Fix")
+                                                    egui::RichText::new(tr("Fix"))
                                                         .size(12.0)
                                                         .color(Color32::WHITE),
                                                 )
@@ -650,11 +703,11 @@ impl Studio {
                                                 .fill(p.accent)
                                                 .stroke(Stroke::NONE),
                                             )
-                                            .on_hover_text(format!(
-                                                "Ask {} to fix these in the design",
-                                                self.agent.kind.name()
+                                            .on_hover_text(tr!(
+                                                "Ask {agent} to fix these in the design",
+                                                agent = self.agent.kind.name()
                                             ))
-                                            .on_disabled_hover_text("The agent is working");
+                                            .on_disabled_hover_text(tr("The agent is working"));
                                         fix = b.clicked();
                                     },
                                 );

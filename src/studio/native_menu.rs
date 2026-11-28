@@ -17,6 +17,7 @@ mod imp {
     use muda::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
     use std::collections::HashMap;
     use std::sync::{Mutex, mpsc};
+    use zigzag::i18n::tr;
 
     enum Handle {
         Plain(MenuItem),
@@ -103,12 +104,12 @@ mod imp {
                 match e {
                     Entry::Sep => sub.append(&PredefinedMenuItem::separator())?,
                     Entry::Sub(title, v) => {
-                        let s = Submenu::new(*title, true);
+                        let s = Submenu::new(tr(title), true);
                         self.fill(&s, v, studio)?;
                         sub.append(&s)?;
                     }
                     Entry::Recent => {
-                        let s = Submenu::new(crate::commands::RECENT_TITLE, true);
+                        let s = Submenu::new(tr(crate::commands::RECENT_TITLE), true);
                         sub.append(&s)?;
                         self.recent = Some(s);
                         self.fill_recent(studio);
@@ -120,12 +121,12 @@ mod imp {
                         let h = match checked {
                             Some(c) => {
                                 let item =
-                                    CheckMenuItem::with_id(id(*a), *label, enabled, c, accel(*sc));
+                                    CheckMenuItem::with_id(id(*a), tr(label), enabled, c, accel(*sc));
                                 sub.append(&item)?;
                                 Handle::Check(item)
                             }
                             None => {
-                                let item = MenuItem::with_id(id(*a), *label, enabled, accel(*sc));
+                                let item = MenuItem::with_id(id(*a), tr(label), enabled, accel(*sc));
                                 sub.append(&item)?;
                                 Handle::Plain(item)
                             }
@@ -157,7 +158,7 @@ mod imp {
             self.by_id.insert(id(a), a);
             let _ = sub.append(&MenuItem::with_id(
                 id(a),
-                crate::commands::CLEAR_RECENT,
+                tr(crate::commands::CLEAR_RECENT),
                 !files.is_empty(),
                 None,
             ));
@@ -193,11 +194,11 @@ mod imp {
             me.fill(&app, &[crate::commands::SETTINGS_ITEM], studio)?;
             app.append_items(&[
                 &PredefinedMenuItem::separator(),
-                &PredefinedMenuItem::services(None),
+                &PredefinedMenuItem::services(Some(tr("Services"))),
                 &PredefinedMenuItem::separator(),
-                &PredefinedMenuItem::hide(None),
-                &PredefinedMenuItem::hide_others(None),
-                &PredefinedMenuItem::show_all(None),
+                &PredefinedMenuItem::hide(Some(tr("Hide ZigZag"))),
+                &PredefinedMenuItem::hide_others(Some(tr("Hide Others"))),
+                &PredefinedMenuItem::show_all(Some(tr("Show All"))),
                 &PredefinedMenuItem::separator(),
             ])?;
             // Quit ZigZag: ZigZag's own, so that documents with unsaved
@@ -206,12 +207,12 @@ mod imp {
             me.fill(&app, &[crate::commands::QUIT_ITEM], studio)?;
             me._menu.append(&app)?;
             for (title, entries) in menus() {
-                let sub = Submenu::new(title, true);
+                let sub = Submenu::new(tr(title), true);
                 if title == "Window" {
                     sub.append_items(&[
-                        &PredefinedMenuItem::minimize(None),
-                        &PredefinedMenuItem::maximize(None),
-                        &PredefinedMenuItem::fullscreen(None),
+                        &PredefinedMenuItem::minimize(Some(tr("Minimize"))),
+                        &PredefinedMenuItem::maximize(Some(tr("Zoom"))),
+                        &PredefinedMenuItem::fullscreen(Some(tr("Enter Full Screen"))),
                         &PredefinedMenuItem::separator(),
                     ])?;
                 }
@@ -221,7 +222,7 @@ mod imp {
                 if title == "Window" {
                     sub.append_items(&[
                         &PredefinedMenuItem::separator(),
-                        &PredefinedMenuItem::bring_all_to_front(None),
+                        &PredefinedMenuItem::bring_all_to_front(Some(tr("Bring All to Front"))),
                     ])?;
                     #[cfg(target_os = "macos")]
                     sub.set_as_windows_menu_for_nsapp();

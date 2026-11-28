@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use zigzag::document::{DEFAULT_MIN_STITCH_MM, HOOP_SIDE_MM, MIN_STITCH_MM};
 use zigzag::formats::{Lock, LockStyle, MACHINE_FORMATS};
 use zigzag::machine::profile::{self, Profile};
+use zigzag::{i18n::tr, tr};
 
 /// Light, dark, or whichever the system is in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -30,9 +31,9 @@ impl Appearance {
 
     pub fn label(self) -> &'static str {
         match self {
-            Appearance::System => "Match System",
-            Appearance::Light => "Light",
-            Appearance::Dark => "Dark",
+            Appearance::System => tr("Match System"),
+            Appearance::Light => tr("Light"),
+            Appearance::Dark => tr("Dark"),
         }
     }
 
@@ -53,16 +54,60 @@ impl Appearance {
     }
 }
 
+/// What draws the window (Settings › General › Performance), read when
+/// ZigZag opens: eframe picks its renderer once, at launch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RendererChoice {
+    /// The one that's best on this computer ([`crate::automatic_renderer`]).
+    #[default]
+    Automatic,
+    /// wgpu: Metal on the Mac, Direct3D 12 or Vulkan elsewhere.
+    Wgpu,
+    OpenGl,
+}
+
+impl RendererChoice {
+    pub const ALL: [RendererChoice; 3] = [
+        RendererChoice::Automatic,
+        RendererChoice::Wgpu,
+        RendererChoice::OpenGl,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            RendererChoice::Automatic => "auto",
+            RendererChoice::Wgpu => "wgpu",
+            RendererChoice::OpenGl => "opengl",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.id() == id)
+    }
+}
+
 /// The settings that aren't kept anywhere else (`settings.json` in
 /// ZigZag's settings folder). Machines, units and the agent keep their own
 /// files, as before there was a Settings window.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
+    /// The language the interface is in, by its code (`en`, `de`…):
+    /// `None` for the system's (see `language`).
+    pub language: Option<String>,
+    /// The language last chosen in the Windows installer, once it's been
+    /// taken up (see `take_installer_language`).
+    pub installer_language: Option<String>,
     pub appearance: Appearance,
     /// How large the interface is drawn, in percent (see `ui_scale`).
     pub ui_size: u32,
+    /// The Compact layout (Appearance › Layout): slimmer bars, docks that
+    /// start at their narrowest, and panels that stack and wrap to fit them
+    /// (see `theme::compact`). This computer's, so not synced.
+    pub compact: bool,
     /// Draw stitches on the GPU when there is one.
     pub gpu: bool,
+    /// What draws the window, from the next launch.
+    pub renderer: RendererChoice,
     /// Run the server agents connect to (MCP), on this port. Read when the
     /// app starts; `--mcp-port`, `--no-mcp` and `ZIGZAG_MCP_PORT` win.
     pub agent_server: bool,
@@ -106,9 +151,13 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Prefs {
+            language: None,
+            installer_language: None,
             appearance: Appearance::System,
-            ui_size: crate::ui_scale::USUAL,
+            ui_size: crate::platform::FIRST_UI_SIZE,
+            compact: crate::platform::COMPACT_FIRST,
             gpu: true,
+            renderer: RendererChoice::Automatic,
             agent_server: true,
             agent_port: crate::mcp::DEFAULT_PORT,
             folds: Default::default(),
@@ -130,7 +179,28 @@ impl Default for Prefs {
 impl Prefs {
     /// The settings from last time; saved from now on.
     pub fn load() -> Prefs {
-        Self::load_from(crate::dock::config_file("settings.json"))
+        let mut p = Self::load_from(crate::dock::config_file("settings.json"));
+        if p.take_installer_language(crate::language::installer()) {
+            p.save();
+        }
+        p
+    }
+
+    /// The language chosen in the installer (`installed`), as the
+    /// language from now on when it's a new choice: the first install, or
+    /// an install where another was picked. The same choice again (each
+    /// update runs the installer) leaves what's been picked in Settings
+    /// since. True if anything changed.
+    pub(crate) fn take_installer_language(&mut self, installed: Option<String>) -> bool {
+        let Some(code) = installed.filter(|c| !c.is_empty()) else {
+            return false;
+        };
+        if self.installer_language.as_deref() == Some(code.as_str()) {
+            return false;
+        }
+        self.language = Some(code.clone());
+        self.installer_language = Some(code);
+        true
     }
 
     pub(crate) fn load_from(path: Option<PathBuf>) -> Prefs {
@@ -144,6 +214,12 @@ impl Prefs {
         else {
             return p;
         };
+        if let Some(code) = v["language"].as_str() {
+            p.language = Some(code.to_string());
+        }
+        if let Some(code) = v["installer_language"].as_str() {
+            p.installer_language = Some(code.to_string());
+        }
         if let Some(on) = v["advanced"].as_bool() {
             p.advanced = on;
         }
@@ -166,8 +242,16 @@ impl Prefs {
         {
             p.ui_size = size;
         }
+        match v["layout"].as_str() {
+            Some("compact") => p.compact = true,
+            Some("standard") => p.compact = false,
+            _ => {}
+        }
         if let Some(g) = v["gpu"].as_bool() {
             p.gpu = g;
+        }
+        if let Some(r) = v["renderer"].as_str().and_then(RendererChoice::from_id) {
+            p.renderer = r;
         }
         if let Some(on) = v["agent_server"].as_bool() {
             p.agent_server = on;
@@ -196,8 +280,8 @@ impl Prefs {
         if let Some(font) = v["last_font"].as_str() {
             p.last_font = Some(font.to_string());
         }
-        if v["thread_chart"].as_str() == Some("janome") {
-            p.thread_chart = crate::threads::Brand::Janome;
+        if let Some(b) = v["thread_chart"].as_str().and_then(crate::threads::Brand::from_id) {
+            p.thread_chart = b;
         }
         if v["share_defaults"].is_object() {
             p.share_defaults = Some(v["share_defaults"].clone());
@@ -216,19 +300,20 @@ impl Prefs {
         crate::sync::touched();
         let Some(path) = &self.path else { return };
         let v = serde_json::json!({
+            "language": self.language,
+            "installer_language": self.installer_language,
             "appearance": self.appearance.id(),
             "interface_size": self.ui_size,
+            "layout": if self.compact { "compact" } else { "standard" },
             "gpu": self.gpu,
+            "renderer": self.renderer.id(),
             "agent_server": self.agent_server,
             "agent_port": self.agent_port,
             "sections": self.folds,
             "agent_log": self.agent_log,
             "agent_prompts": self.agent_prompts,
             "agent_history": self.agent_history,
-            "thread_chart": match self.thread_chart {
-                crate::threads::Brand::Brother => "brother",
-                crate::threads::Brand::Janome => "janome",
-            },
+            "thread_chart": self.thread_chart.id(),
             "share_defaults": self.share_defaults,
             "auto_update": self.auto_update,
             "last_font": self.last_font,
@@ -276,19 +361,25 @@ pub enum Section {
 }
 
 impl Section {
-    const ALL: [Section; 4] = [
+    pub(crate) const ALL: [Section; 4] = [
         Section::Machines,
         Section::General,
         Section::Agent,
         Section::Account,
     ];
 
+    /// Whether there's anything in it on this device: Agent, only where
+    /// agents can run (see `platform::PROGRAMS`).
+    fn offered(self) -> bool {
+        self != Section::Agent || crate::platform::PROGRAMS
+    }
+
     fn label(self) -> &'static str {
         match self {
-            Section::Machines => "Machines",
-            Section::General => "General",
-            Section::Agent => "Agent",
-            Section::Account => "Account",
+            Section::Machines => tr("Machines"),
+            Section::General => tr("General"),
+            Section::Agent => tr("Agent"),
+            Section::Account => tr("Account"),
         }
     }
 }
@@ -302,6 +393,13 @@ pub struct SettingsUi {
     pub machine: Option<String>,
     /// The hoop being typed in to add to it, mm.
     pub new_hoop: (f64, f64),
+    /// Scroll to the machine's Connections when next drawn (opened from
+    /// Send to Machine).
+    pub to_connections: bool,
+    /// The part of a machine being changed (its id), if any.
+    pub edit: Option<(String, MachinePart)>,
+    /// The machine being renamed in its row (its id), and the name typed.
+    pub renaming: Option<(String, String)>,
 }
 
 /// The window, laid out as Illustrator's Preferences are: the sections
@@ -321,6 +419,9 @@ const SIDE_W: f32 = 168.0;
 const WELL: f32 = 6.0;
 const GUTTER: f32 = 20.0;
 const PANE_W: f32 = WIDTH - SIDE_W - GUTTER;
+/// A row in your machines, and the + menu's list's height.
+const MACHINE_ROW_H: f32 = 42.0;
+const CATALOGUE_H: f32 = 360.0;
 /// The column of row labels; a text field or menu; a hoop in a list.
 const LABEL_W: f32 = 112.0;
 const FIELD_W: f32 = 280.0;
@@ -360,6 +461,248 @@ pub(crate) fn group(ui: &mut egui::Ui, title: &str, first: bool) {
     );
 }
 
+/// What was done to a row in your machines.
+#[derive(Default)]
+struct RowDone {
+    picked: bool,
+    default_check: bool,
+    rename: bool,
+    /// While renaming: kept (Return, or a click elsewhere), or not (Escape).
+    renamed: Option<bool>,
+}
+
+/// A row in your machines: its name (a pencil beside it, with the pointer
+/// over the row: click the name to rename it), and under it its model; at
+/// its right, the default's check. `renaming`: the name being typed.
+fn machine_row(
+    ui: &mut egui::Ui,
+    name: &str,
+    line: &str,
+    on: bool,
+    default: bool,
+    renaming: Option<&mut String>,
+) -> RowDone {
+    let p = pal_ui(ui);
+    let (r, resp) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), MACHINE_ROW_H),
+        egui::Sense::click(),
+    );
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, on, name));
+    // The default's check: a blue circle on the default; a grey one, to
+    // make it the default, with the pointer over the row. Clear of the
+    // list's scroll bar at the edge, and easy to hit: the row's height.
+    let circle = egui::Rect::from_center_size(
+        egui::pos2(r.right() - 30.0, r.center().y),
+        Vec2::splat(20.0),
+    );
+    let hit = egui::Rect::from_center_size(circle.center(), Vec2::new(36.0, MACHINE_ROW_H));
+    let check = ui.interact(hit, egui::Id::unique(("default-check", name)), egui::Sense::click());
+    check.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::CheckBox, true, default, tr!("Default: {name}", name = name))
+    });
+    let check = check.on_hover_text(if default {
+        tr("ZigZag opens on this machine")
+    } else {
+        tr("Make it the default: ZigZag opens on it")
+    });
+    let row_over = resp.hovered() || check.hovered();
+    if on {
+        ui.painter().rect_filled(r, 6.0, p.pressed);
+    } else if row_over {
+        ui.painter().rect_filled(r, 6.0, p.hover);
+    }
+    // Just made the default: the check opens into "Set as Default" for a
+    // moment, then closes back to the check.
+    let said = egui::Id::unique(("default-said", name));
+    if check.clicked() && !default {
+        let now = ui.input(|i| i.time);
+        ui.data_mut(|d| d.insert_temp(said, now));
+    }
+    let since = ui
+        .data(|d| d.get_temp::<f64>(said))
+        .map(|t| ui.input(|i| i.time) - t);
+    let showing = since.is_some_and(|s| s < 1.4);
+    let open = ui.ctx().animate_bool_with_time(said, showing, 0.18);
+    if open > 0.0 {
+        let font = egui::FontId::proportional(11.5);
+        let word = ui
+            .painter()
+            .layout_no_wrap(tr("Set as Default").to_string(), font, egui::Color32::WHITE);
+        let full = word.size().x + 14.0;
+        let pill = egui::Rect::from_min_max(
+            egui::pos2(circle.right() - 18.0 - full * open, circle.top()),
+            circle.max,
+        );
+        ui.painter().rect_filled(pill, 10.0, p.accent);
+        if open > 0.6 {
+            let at = egui::pos2(pill.left() + 8.0, circle.center().y - word.size().y / 2.0);
+            let tint = egui::Color32::WHITE.gamma_multiply((open - 0.6) / 0.4);
+            ui.painter().with_clip_rect(pill).galley(at, word, tint);
+        }
+        ui.ctx().request_repaint();
+    }
+    if default || row_over {
+        let c = circle.center();
+        let radius = 9.0;
+        let (fill, mark) = if default {
+            (p.accent, egui::Color32::WHITE)
+        } else if check.hovered() {
+            (egui::Color32::TRANSPARENT, p.secondary)
+        } else {
+            (egui::Color32::TRANSPARENT, p.tertiary)
+        };
+        if default {
+            ui.painter().circle_filled(c, radius, fill);
+        } else {
+            ui.painter().circle_stroke(c, radius, egui::Stroke::new(1.2, mark));
+        }
+        crate::icons::paint(
+            ui.painter(),
+            egui::Rect::from_center_size(c, Vec2::splat(11.0)),
+            Icon::Check,
+            mark,
+        );
+    }
+    let x = r.left() + space::S;
+    let mut done = RowDone::default();
+    match renaming {
+        // The name as a field, where it was.
+        Some(text) => {
+            let field = egui::Rect::from_min_size(
+                egui::pos2(x - 4.0, r.top() + 3.0),
+                Vec2::new((r.width() * 0.62).max(160.0), 20.0),
+            );
+            let te = ui.put(
+                field,
+                egui::TextEdit::singleline(text)
+                    .font(egui::FontId::proportional(13.0))
+                    .margin(egui::Margin::symmetric(4, 1)),
+            );
+            te.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::TextInput, true, tr("Machine name"))
+            });
+            if te.lost_focus() {
+                done.renamed = Some(!ui.input(|i| i.key_pressed(egui::Key::Escape)));
+            } else {
+                te.request_focus();
+            }
+        }
+        None => {
+            let at = ui.painter().text(
+                egui::pos2(x, r.top() + 7.0),
+                egui::Align2::LEFT_TOP,
+                name,
+                egui::FontId::proportional(13.0),
+                p.text,
+            );
+            let pencil = egui::Rect::from_min_size(
+                egui::pos2(at.right() + 4.0, at.center().y - 9.0),
+                Vec2::splat(18.0),
+            );
+            let hit = ui.interact(
+                at.union(pencil).expand(2.0),
+                egui::Id::unique(("machine-name", name)),
+                egui::Sense::click(),
+            );
+            hit.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, tr!("Rename {name}", name = name))
+            });
+            let hit = hit.on_hover_text(tr("Rename"));
+            if resp.hovered() || hit.hovered() || check.hovered() {
+                if hit.hovered() {
+                    ui.painter().rect_filled(pencil, 4.0, p.pressed);
+                }
+                crate::icons::paint(
+                    ui.painter(),
+                    pencil.shrink(4.0),
+                    Icon::Pencil,
+                    if hit.hovered() { p.text } else { p.secondary },
+                );
+            }
+            done.rename = hit.clicked();
+        }
+    }
+    ui.painter().text(
+        egui::pos2(x, r.bottom() - 7.0),
+        egui::Align2::LEFT_BOTTOM,
+        line,
+        egui::FontId::proportional(11.5),
+        p.secondary,
+    );
+    done.picked = resp.clicked();
+    done.default_check = check.clicked();
+    done
+}
+
+/// Which part of a machine's settings is being changed, with its pencil.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MachinePart {
+    About,
+    Hoops,
+    Stitches,
+}
+
+/// A part's heading, drawn by [`part_head`] and closed by [`part_end`].
+struct PartHead {
+    toggled: bool,
+    top: f32,
+    key: egui::Id,
+}
+
+/// A part of a machine's settings: its name, and at its right a pencil
+/// while the pointer's over the part (Done while it's being changed).
+fn part_head(ui: &mut egui::Ui, title: &str, first: bool, editing: bool) -> PartHead {
+    if !first {
+        section_break(ui);
+    }
+    let key = egui::Id::unique(("machine-part", title));
+    let top = ui.cursor().top();
+    let over = ui
+        .data(|d| d.get_temp::<egui::Rect>(key))
+        .is_some_and(|r| ui.rect_contains_pointer(r));
+    let p = pal_ui(ui);
+    let toggled = ui
+        .horizontal(|ui| {
+            ui.set_min_height(22.0);
+            ui.label(egui::RichText::new(title).font(semibold(13.0)).color(p.text));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if editing {
+                    let b = ui.small_button(tr("Done"));
+                    // (Told apart from the window's Done.)
+                    b.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::Button,
+                            true,
+                            tr!("Done Editing {part}", part = title),
+                        )
+                    });
+                    b.clicked()
+                } else {
+                    ui.scope(|ui| {
+                        if !over {
+                            ui.set_invisible();
+                        }
+                        icon_button(ui, Icon::Pencil, &tr!("Edit {part}", part = title), false, 22.0)
+                            .clicked()
+                    })
+                    .inner
+                }
+            })
+            .inner
+        })
+        .inner;
+    PartHead { toggled, top, key }
+}
+
+/// Where a part ends: what its pencil shows over.
+fn part_end(ui: &mut egui::Ui, h: &PartHead) {
+    let r = egui::Rect::from_min_max(
+        egui::pos2(ui.max_rect().left(), h.top),
+        egui::pos2(ui.max_rect().right(), ui.cursor().top()),
+    );
+    ui.data_mut(|d| d.insert_temp(h.key, r));
+}
+
 /// One setting: its label, right-aligned in the label column, and what
 /// `add` puts beside it. Gives `add` the label's id to be `labelled_by`.
 pub(crate) fn row<R>(
@@ -376,7 +719,9 @@ pub(crate) fn row<R>(
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
                     ui.set_min_width(LABEL_W);
-                    ui.label(egui::RichText::new(label).color(p.secondary))
+                    // (A translation wider than the column is shortened, and
+                    // shown whole on hover.)
+                    ui.add(egui::Label::new(egui::RichText::new(label).color(p.secondary)).truncate())
                 },
             )
             .inner;
@@ -408,9 +753,9 @@ fn value(ui: &mut egui::Ui, text: &str) -> egui::Response {
 
 fn lock_name(s: LockStyle) -> &'static str {
     match s {
-        LockStyle::Back => "Back and forth",
-        LockStyle::Triangle => "Triangle",
-        LockStyle::None => "None",
+        LockStyle::Back => tr("Back and forth"),
+        LockStyle::Triangle => tr("Triangle"),
+        LockStyle::None => tr("None"),
     }
 }
 
@@ -420,7 +765,11 @@ impl Studio {
     pub fn open_settings(&mut self, section: Section) {
         let ui = &mut self.settings_ui;
         ui.open = true;
-        ui.section = section;
+        ui.section = if section.offered() {
+            section
+        } else {
+            Section::General
+        };
         let known = |id: &Option<String>| {
             id.as_deref()
                 .filter(|id| self.machines.find(id).is_some())
@@ -456,6 +805,23 @@ impl Studio {
         if let Some(ctx) = self.egui_ctx.as_ref().filter(|_| !forced) {
             ctx.set_theme(self.prefs.appearance.theme());
         }
+        // (Not in tests: they run side by side, in English, whatever this
+        // computer's language is.)
+        if !cfg!(test) {
+            let was = zigzag::i18n::language();
+            let now = crate::language::apply(self.prefs.language.as_deref());
+            // The menu bar, made again in the new language (the window's
+            // own text is in it from the next frame).
+            #[cfg(target_os = "macos")]
+            if now != was
+                && self.native_menu.is_some()
+                && let Some(ctx) = self.egui_ctx.clone()
+                && let Ok(m) = crate::native_menu::NativeMenu::new(ctx, self)
+            {
+                self.native_menu = Some(m);
+            }
+            let _ = (was, now);
+        }
     }
 
     /// One of your machines as it now is, from Settings: kept, and the
@@ -482,13 +848,16 @@ impl Studio {
             return;
         }
         let mut done = false;
+        // (Escape while a machine's being renamed ends the renaming, not
+        // Settings.)
+        let renaming = self.settings_ui.renaming.is_some();
         let modal = dialog::show(
             ctx,
             egui::Id::unique("settings"),
             dialog::Place::Center,
             |ui| {
                 ui.set_width(WIDTH);
-                dialog::heading(ui, "Settings");
+                dialog::heading(ui, tr("Settings"));
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = GUTTER;
                     let p = pal_ui(ui);
@@ -501,7 +870,7 @@ impl Studio {
                                 ui.set_width(SIDE_W - 2.0 * WELL);
                                 ui.set_min_height(BODY_H - 2.0 * WELL);
                                 ui.spacing_mut().item_spacing.y = 2.0;
-                                for s in Section::ALL {
+                                for s in Section::ALL.into_iter().filter(|s| s.offered()) {
                                     if section_row(ui, s.label(), self.settings_ui.section == s)
                                         .clicked()
                                     {
@@ -540,84 +909,165 @@ impl Studio {
                         ui.allocate_ui_with_layout(
                             Vec2::new(PANE_W, dialog::BUTTON_H),
                             egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| done = dialog::primary(ui, "Done", true).clicked(),
+                            |ui| done = dialog::primary(ui, tr("Done"), true).clicked(),
                         );
                     });
                 });
             },
         );
-        if done || modal.should_close() {
+        if done || (modal.should_close() && !renaming) {
             self.settings_ui.open = false;
         }
     }
 
-    /// Machines: which machine is shown (with making, copying and
-    /// forgetting one), and under a rule, everything about it.
+    /// Machines: your machines, each with how it's reached; + adds one
+    /// (from ZigZag's catalogue, or one of your own), − takes one off. The
+    /// one chosen, under a rule, with everything about it.
     fn settings_machines(&mut self, ui: &mut egui::Ui) {
         let top = ui.cursor().top();
-        let selected = self.settings_ui.machine.clone();
-        let shown = selected
-            .as_deref()
-            .and_then(|id| self.machines.find(id))
-            .cloned();
-        let mine = selected
-            .as_deref()
-            .is_some_and(|id| self.machines.is_mine(id));
+        let p = pal_ui(ui);
+        let yours: Vec<Profile> = self.machines.yours().into_iter().cloned().collect();
+        // (The one shown: as chosen here, else the one in use, else the
+        // first.)
+        let selected = self
+            .settings_ui
+            .machine
+            .clone()
+            .filter(|id| self.machines.is_yours(id))
+            .or_else(|| self.machines.current.clone().filter(|id| self.machines.is_yours(id)))
+            .or_else(|| yours.first().map(|m| m.id.clone()));
         let mut select: Option<String> = None;
-        let (mut add, mut copy, mut delete) = (false, false, false);
+        let mut toggle_default: Option<String> = None;
+        let mut rename: Option<(String, String)> = None;
+        let mut renamed: Option<(String, bool)> = None;
+        let mut adding: Option<Option<String>> = None;
+        let mut remove = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::XS;
-            egui::ComboBox::from_id_salt("settings-machines")
-                .selected_text(shown.as_ref().map_or("No machine", |p| p.name.as_str()))
-                .width(FIELD_W)
-                .height(360.0)
-                .show_ui(ui, |ui| {
-                    // ZigZag's, then yours.
-                    for (k, p) in self.machines.all().enumerate() {
-                        if k == 0 {
-                            caption(ui, "Comes with ZigZag");
-                        }
-                        if k == profile::builtin().len() {
-                            ui.separator();
-                            caption(ui, "Yours");
-                        }
-                        let on = selected.as_deref() == Some(p.id.as_str());
-                        if ui.selectable_label(on, &p.name).clicked() {
-                            select = Some(p.id.clone());
-                        }
-                    }
-                })
-                .response
-                .on_hover_text(if mine {
-                    "One of your machines. A change reaches the document in front, if it's set up for this machine."
-                } else {
-                    "Comes with ZigZag, and stays as it is. Duplicate it for one of your own to change."
-                });
+            ui.label(
+                egui::RichText::new(tr("Your Machines"))
+                    .font(semibold(13.0))
+                    .color(p.text),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                copy = ui
-                    .add_enabled(shown.is_some(), egui::Button::new("Duplicate"))
-                    .on_hover_text("A machine of your own that starts as a copy of this one")
-                    .clicked();
-                ui.add_space(space::XS);
-                delete = ui
-                    .add_enabled_ui(mine, |ui| {
-                        icon_button(ui, Icon::Minus, "Delete Machine", false, ROW_H)
-                            .on_hover_text(
-                                "Forget this machine. Designs set up for it keep their hoop.",
-                            )
+                remove = ui
+                    .add_enabled_ui(selected.is_some(), |ui| {
+                        icon_button(ui, Icon::Minus, tr("Remove Machine"), false, ROW_H)
+                            .on_hover_text(tr(
+                                "Take this machine off your machines. Designs set up for it keep their hoop.",
+                            ))
                             .clicked()
                     })
                     .inner;
-                add = icon_button(ui, Icon::Plus, "New Machine", false, ROW_H)
-                    .on_hover_text("A machine of your own, starting with this document's hoop")
-                    .clicked();
+                let plus = icon_button(ui, Icon::Plus, tr("Add Machine…"), false, ROW_H)
+                    .on_hover_text(tr("Add a machine: one ZigZag knows, or one of your own"));
+                egui::Popup::menu(&plus)
+                    // (Opening a brand doesn't close the list: choosing does.)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| {
+                    // (One size: a brand opened scrolls the list, rather
+                    // than the menu growing.)
+                    ui.set_width(260.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(CATALOGUE_H)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            if let Some(id) = self.brand_menus(ui, "settings", None) {
+                                adding = Some(Some(id));
+                            }
+                        });
+                    ui.separator();
+                    if ui
+                        .button(tr("Custom Machine…"))
+                        .on_hover_text(tr("One of your own, starting with this document's hoop"))
+                        .clicked()
+                    {
+                        adding = Some(None);
+                        ui.close();
+                    }
+                });
             });
         });
-        if shown.is_none() {
-            caption(ui, "Choose a machine, or add one of your own.");
+        if yours.is_empty() {
+            caption(
+                ui,
+                tr("Add your machine with +: one ZigZag knows, or one of your own."),
+            );
+        }
+        // Your machines, a row each: its name, and its model.
+        let list_h = (yours.len() as f32 * MACHINE_ROW_H).min(3.5 * MACHINE_ROW_H);
+        egui::ScrollArea::vertical()
+            .id_salt("settings-your-machines")
+            .max_height(list_h)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let default = self.machines.default_machine().map(str::to_string);
+                for m in &yours {
+                    let on = selected.as_deref() == Some(m.id.as_str());
+                    // Its name, then what it is (ZigZag's model: two of the
+                    // same are named apart). How it's reached is on its page.
+                    let line = self
+                        .machines
+                        .model_of(m)
+                        .map_or_else(|| tr("Custom machine").to_string(), |b| b.name.clone());
+                    let is_default = default.as_deref() == Some(m.id.as_str());
+                    let typing = match &mut self.settings_ui.renaming {
+                        Some((id, text)) if *id == m.id => Some(text),
+                        _ => None,
+                    };
+                    let done = machine_row(ui, &m.name, &line, on, is_default, typing);
+                    if done.default_check {
+                        toggle_default = Some(m.id.clone());
+                    } else if done.rename {
+                        rename = Some((m.id.clone(), m.name.clone()));
+                    } else if done.picked {
+                        select = Some(m.id.clone());
+                    }
+                    if let Some(keep) = done.renamed {
+                        renamed = Some((m.id.clone(), keep));
+                    }
+                }
+            });
+        // Its name clicked: typed in place; kept, a name of yours (one of
+        // ZigZag's first made yours, as its pencil does).
+        if let Some((id, name)) = rename {
+            self.settings_ui.machine = Some(id.clone());
+            self.settings_ui.renaming = Some((id, name));
+        }
+        if let Some((id, keep)) = renamed {
+            let text = self.settings_ui.renaming.take().map(|r| r.1).unwrap_or_default();
+            let text = text.trim();
+            let now = self.machines.find(&id).map(|m| m.name.clone());
+            if keep && !text.is_empty() && now.as_deref() != Some(text) {
+                if let Some(own) = self.machines.make_own(&id) {
+                    if let Some(mut m) = self.machines.find(&own).cloned() {
+                        m.name = text.to_string();
+                        self.update_machine(m);
+                    }
+                    self.settings_ui.machine = Some(own);
+                }
+            }
+        }
+        // The check on a row: that machine is the default (ZigZag opens on
+        // it, and it's the one in use from now, for new documents too);
+        // on the default, back to Automatic. (Your only machine is the
+        // default anyway.)
+        if let Some(id) = toggle_default {
+            if self.machines.default.as_deref() == Some(id.as_str()) {
+                self.machines.default = None;
+                self.machines.save();
+            } else if self.machines.default_machine() != Some(id.as_str())
+                || self.machines.default.is_some()
+            {
+                self.machines.default = Some(id.clone());
+                self.machines.save();
+                self.choose_machine(Some(&id));
+            }
         }
         hline(ui);
-        if let Some(p) = shown {
+        let shown = selected.as_deref().and_then(|id| self.machines.find(id)).cloned();
+        if let Some(m) = shown {
             let room = (PANE_H - (ui.cursor().top() - top)).max(ROW_H);
             egui::ScrollArea::vertical()
                 .id_salt("settings-machine")
@@ -625,76 +1075,86 @@ impl Studio {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.add_space(space::XS);
-                    self.settings_machine(ui, p);
+                    self.settings_machine(ui, m);
                     ui.add_space(space::XS);
                 });
         }
         if let Some(id) = select {
             self.settings_ui.machine = Some(id);
+            self.settings_ui.edit = None;
         }
-        if add {
-            let id = self
-                .machines
-                .add_from("New Machine", &self.doc.settings.clone());
-            self.settings_ui.machine = Some(id);
-        }
-        if copy && let Some(id) = selected.as_deref() {
-            self.settings_ui.machine = self.machines.duplicate(id);
-        }
-        if delete && let Some(id) = selected.as_deref() {
-            self.machines.remove(id);
-            if self.doc.settings.machine.as_deref() == Some(id) {
-                self.doc.settings.machine = None;
+        match adding {
+            // One of ZigZag's (another of one you have: yours, numbered).
+            Some(Some(id)) => {
+                if let Some(id) = self.machines.add_model(&id) {
+                    self.settings_ui.machine = Some(id);
+                }
+                self.settings_ui.edit = None;
             }
-            self.settings_ui.machine = self
-                .machines
-                .current
-                .clone()
-                .or_else(|| profile::builtin().first().map(|p| p.id.clone()));
+            // One of your own: from the document's hoop, named first.
+            Some(None) => {
+                let id = self
+                    .machines
+                    .add_from(tr("New Machine"), &self.doc.settings.clone());
+                self.settings_ui.machine = Some(id.clone());
+                self.settings_ui.edit = Some((id, MachinePart::About));
+            }
+            None => {}
+        }
+        if remove && let Some(id) = selected.as_deref() {
+            self.machines.let_go(id);
+            self.settings_ui.machine = None;
+            self.settings_ui.edit = None;
         }
     }
 
     /// One machine: everything about it, to change if it's yours.
     fn settings_machine(&mut self, ui: &mut egui::Ui, was: Profile) {
-        let mine = self.machines.is_mine(&was.id);
+        let editing = |part| {
+            matches!(&self.settings_ui.edit, Some((id, x)) if *id == was.id && *x == part)
+        };
+        let (e_about, e_hoops, e_stitches) = (
+            editing(MachinePart::About),
+            editing(MachinePart::Hoops),
+            editing(MachinePart::Stitches),
+        );
+        let mut toggle: Option<MachinePart> = None;
         let mut p = was.clone();
-        let mut yours = self.machines.current.as_deref() == Some(p.id.as_str());
-        let started_yours = yours;
         let mut new_hoop = self.settings_ui.new_hoop;
         let format_name = |f: Option<&'static str>| match f {
             Some(f) => MACHINE_FORMATS
                 .iter()
                 .find(|(ext, _)| *ext == f)
-                .map_or_else(|| f.to_uppercase(), |(_, label)| label.to_string()),
-            None => "Not set".to_string(),
+                .map_or_else(|| f.to_uppercase(), |(_, label)| tr(label).to_string()),
+            None => tr("Not set").to_string(),
         };
 
-        group(ui, "Machine", true);
-        row(ui, "Name", |ui, lid| {
-            if mine {
+        let head = part_head(ui, tr("Machine"), true, e_about);
+        row(ui, tr("Name"), |ui, lid| {
+            if e_about {
                 ui.add(egui::TextEdit::singleline(&mut p.name).desired_width(FIELD_W))
                     .labelled_by(lid)
                     .widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Machine name")
+                        egui::WidgetInfo::labeled(egui::Role::TextInput, true, tr("Machine name"))
                     });
             } else {
                 value(ui, &p.name).labelled_by(lid);
             }
         });
-        row(ui, "File format", |ui, lid| {
-            if mine {
+        row(ui, tr("File format"), |ui, lid| {
+            if e_about {
                 egui::ComboBox::from_id_salt("settings-format")
                     .selected_text(format_name(p.format))
                     .width(FIELD_W)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut p.format, None, "Not set");
+                        ui.selectable_value(&mut p.format, None, tr("Not set"));
                         for (ext, label) in MACHINE_FORMATS {
-                            ui.selectable_value(&mut p.format, Some(ext), label);
+                            ui.selectable_value(&mut p.format, Some(ext), tr(label));
                         }
                     })
                     .response
                     .labelled_by(lid)
-                    .on_hover_text("The file this machine reads: Export offers it first");
+                    .on_hover_text(tr("The file this machine reads: Export offers it first"));
             } else {
                 value(ui, &format_name(p.format)).labelled_by(lid);
             }
@@ -703,34 +1163,34 @@ impl Studio {
         // (which is what puts Send in the toolbar and the File menu).
         let link_name = |l: Option<&'static str>| {
             l.and_then(|l| profile::LINKS.iter().find(|k| k.0 == l))
-                .map_or("By file", |k| k.1)
+                .map_or(tr("By file"), |k| tr(k.1))
         };
-        row(ui, "Connection", |ui, lid| {
-            if mine {
+        row(ui, tr("Connection"), |ui, lid| {
+            if e_about {
                 egui::ComboBox::from_id_salt("settings-link")
                     .selected_text(link_name(p.link))
                     .width(FIELD_W)
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut p.link, None, link_name(None));
                         for (id, label) in profile::LINKS {
-                            ui.selectable_value(&mut p.link, Some(id), label);
+                            ui.selectable_value(&mut p.link, Some(id), tr(label));
                         }
                     })
                     .response
                     .labelled_by(lid)
-                    .on_hover_text("How a design gets to this machine. One ZigZag connects to has Send in the toolbar and the File menu; the rest take an exported file.");
+                    .on_hover_text(tr("How a design gets to this machine. One ZigZag connects to has Send in the toolbar and the File menu; the rest take an exported file."));
             } else {
                 value(ui, link_name(p.link)).labelled_by(lid);
             }
         });
-        row(ui, "New documents", |ui, _| {
-            ui.checkbox(&mut yours, "Start on this machine").on_hover_text(
-                "New documents begin in this machine's hoop, with its shortest stitch and locks",
-            );
-        });
 
-        group(ui, "Hoops", false);
-        row(ui, "Sizes", |ui, _| {
+        part_end(ui, &head);
+        if head.toggled {
+            toggle = Some(MachinePart::About);
+        }
+
+        let head = part_head(ui, tr("Hoops"), false, e_hoops);
+        row(ui, tr("Sizes"), |ui, _| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let mut drop: Option<usize> = None;
@@ -738,10 +1198,10 @@ impl Studio {
                     let first = profile::same_hoop(h, p.default_hoop);
                     ui.horizontal(|ui| {
                         ui.set_min_height(ROW_H);
-                        if !mine {
+                        if !e_hoops {
                             value(ui, &hoop_name(h));
                             if first && p.hoops.len() > 1 {
-                                caption(ui, "new documents start in this one");
+                                caption(ui, tr("new documents start in this one"));
                             }
                             return;
                         }
@@ -752,7 +1212,7 @@ impl Studio {
                                 ui.set_min_width(HOOP_W);
                                 if ui
                                     .radio(first, hoop_name(h))
-                                    .on_hover_text("The hoop a new document starts in")
+                                    .on_hover_text(tr("The hoop a new document starts in"))
                                     .clicked()
                                 {
                                     p.default_hoop = h;
@@ -760,7 +1220,7 @@ impl Studio {
                             },
                         );
                         if p.hoops.len() > 1
-                            && icon_button(ui, Icon::Close, "Remove Hoop", false, 20.0).clicked()
+                            && icon_button(ui, Icon::Close, tr("Remove Hoop"), false, 20.0).clicked()
                         {
                             drop = Some(k);
                         }
@@ -774,24 +1234,24 @@ impl Studio {
                 }
             });
         });
-        if mine {
+        if e_hoops {
             if p.hoops.len() > 1 {
-                note(ui, "New documents start in the chosen hoop.");
+                note(ui, tr("New documents start in the chosen hoop."));
             }
-            row(ui, "Add", |ui, _| {
+            row(ui, tr("Add"), |ui, _| {
                 ui.add(crate::units::drag_mm(&mut new_hoop.0, HOOP_SIDE_MM, 1.0))
-                    .on_hover_text("Width of the hoop's sewing field")
+                    .on_hover_text(tr("Width of the hoop's sewing field"))
                     .widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::SpinButton, true, "New hoop width")
+                        egui::WidgetInfo::labeled(egui::Role::SpinButton, true, tr("New hoop width"))
                     });
                 ui.label("×");
                 ui.add(crate::units::drag_mm(&mut new_hoop.1, HOOP_SIDE_MM, 1.0))
-                    .on_hover_text("Height of the hoop's sewing field")
+                    .on_hover_text(tr("Height of the hoop's sewing field"))
                     .widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::SpinButton, true, "New hoop height")
+                        egui::WidgetInfo::labeled(egui::Role::SpinButton, true, tr("New hoop height"))
                     });
                 if ui
-                    .add_enabled(!p.has_hoop(new_hoop), egui::Button::new("Add Hoop"))
+                    .add_enabled(!p.has_hoop(new_hoop), egui::Button::new(tr("Add Hoop")))
                     .clicked()
                 {
                     p.hoops.push(new_hoop);
@@ -799,21 +1259,26 @@ impl Studio {
             });
         }
 
-        group(ui, "Stitches", false);
-        row(ui, "Min stitch", |ui, lid| {
+        part_end(ui, &head);
+        if head.toggled {
+            toggle = Some(MachinePart::Hoops);
+        }
+
+        let head = part_head(ui, tr("Stitches"), false, e_stitches);
+        row(ui, tr("Min stitch"), |ui, lid| {
             let mut v = p.min_stitch_mm.unwrap_or(DEFAULT_MIN_STITCH_MM);
-            if mine {
+            if e_stitches {
                 ui.add(crate::units::drag_mm(&mut v, MIN_STITCH_MM, 0.01))
                     .labelled_by(lid)
-                    .on_hover_text("No stitch shorter than this, for machines that drop short stitches. Fill rows closer together than this are sewn every second row and then the rows between, and other short stitches are merged into their neighbours.");
+                    .on_hover_text(tr("No stitch shorter than this, for machines that drop short stitches. Fill rows closer together than this are sewn every second row and then the rows between, and other short stitches are merged into their neighbours."));
                 p.min_stitch_mm = (v != DEFAULT_MIN_STITCH_MM).then_some(v);
             } else {
                 value(ui, &format!("{} mm", zigzag::params::fmt_num(v))).labelled_by(lid);
             }
         });
-        row(ui, "Locks", |ui, lid| {
+        row(ui, tr("Locks"), |ui, lid| {
             let mut lock = p.lock.unwrap_or_default();
-            if mine {
+            if e_stitches {
                 egui::ComboBox::from_id_salt("settings-lock")
                     .selected_text(lock_name(lock.style))
                     .width(132.0)
@@ -824,17 +1289,17 @@ impl Studio {
                     })
                     .response
                     .labelled_by(lid)
-                    .on_hover_text("The small stitches that hold the thread where sewing starts and before each cut, in the files you export. (The Skitch has locks of its own.)");
+                    .on_hover_text(tr("The small stitches that hold the thread where sewing starts and before each cut, in the files you export. (The Skitch has locks of its own.)"));
                 if lock.style != LockStyle::None {
                     ui.add(crate::units::drag_mm(&mut lock.len_mm, Lock::LEN_MM, 0.01))
                         .on_hover_text(
-                            "How long each lock stitch is (never shorter than the shortest stitch)",
+                            tr("How long each lock stitch is (never shorter than the shortest stitch)"),
                         )
                         .widget_info(|| {
                             egui::WidgetInfo::labeled(
                                 egui::Role::SpinButton,
                                 true,
-                                "Lock stitch length",
+                                tr("Lock stitch length"),
                             )
                         });
                     ui.label("×");
@@ -844,10 +1309,10 @@ impl Studio {
                             .speed(0.05),
                     )
                     .on_hover_text(
-                        "How many lock stitches: twos back and forth, threes round a triangle",
+                        tr("How many lock stitches: twos back and forth, threes round a triangle"),
                     )
                     .widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::SpinButton, true, "Lock stitches")
+                        egui::WidgetInfo::labeled(egui::Role::SpinButton, true, tr("Lock stitches"))
                     });
                 }
                 let lock = Lock::new(lock.style, lock.len_mm, lock.count);
@@ -856,7 +1321,7 @@ impl Studio {
                 value(
                     ui,
                     &match lock.style {
-                        LockStyle::None => "None".to_string(),
+                        LockStyle::None => tr("None").to_string(),
                         s => format!(
                             "{}, {} × {} mm",
                             lock_name(s),
@@ -868,18 +1333,42 @@ impl Studio {
                 .labelled_by(lid);
             }
         });
+        part_end(ui, &head);
+        if head.toggled {
+            toggle = Some(MachinePart::Stitches);
+        }
+
+        // Machines sent to over Wi-Fi: those found or added, for one that
+        // ZigZag sends to that way.
+        if p.link == Some("brother-wlan") {
+            group(ui, tr("Connections"), false);
+            if std::mem::take(&mut self.settings_ui.to_connections) {
+                ui.scroll_to_cursor(Some(egui::Align::TOP));
+            }
+            self.settings_connections(ui);
+        }
 
         self.settings_ui.new_hoop = new_hoop;
-        if yours != started_yours {
-            self.machines.current = yours.then(|| p.id.clone());
-            self.machines.save();
-        }
         // (A name can't be nothing: what was there stays until it's something.)
         if p.name.trim().is_empty() {
             p.name = was.name.clone();
         }
+        let mine = self.machines.is_mine(&was.id);
         if mine && p != was {
             self.update_machine(p);
+        }
+        // A pencil: change that part (one of ZigZag's machines first made
+        // yours to change, under the same name); Done: it's kept.
+        if let Some(part) = toggle {
+            let now = self.settings_ui.edit.as_ref().map(|(_, x)| *x);
+            self.settings_ui.edit = if now == Some(part) {
+                None
+            } else {
+                self.machines.make_own(&was.id).map(|id| {
+                    self.settings_ui.machine = Some(id.clone());
+                    (id, part)
+                })
+            };
         }
     }
 
@@ -888,37 +1377,65 @@ impl Studio {
         let mut units = self.dock.units;
         let gpu = self.gpu.is_some();
 
-        group(ui, "Measurements", true);
-        row(ui, "Units", |ui, lid| {
-            egui::ComboBox::from_id_salt("settings-units")
-                .selected_text(units.label())
+        group(ui, tr("Language"), true);
+        row(ui, tr("Language"), |ui, lid| {
+            let system = crate::language::name(crate::language::system().unwrap_or("en"));
+            let match_system = tr!("Match System ({language})", language = system);
+            let shown = match prefs.language.as_deref() {
+                None => match_system.clone(),
+                Some(code) => crate::language::name(code).to_string(),
+            };
+            egui::ComboBox::from_id_salt("settings-language")
+                .selected_text(shown)
                 .width(160.0)
                 .show_ui(ui, |ui| {
-                    for u in crate::units::Unit::ALL {
-                        ui.selectable_value(&mut units, u, u.label());
+                    ui.selectable_value(&mut prefs.language, None, match_system);
+                    for (code, name) in crate::language::choices() {
+                        ui.selectable_value(&mut prefs.language, Some(code.to_string()), name);
                     }
                 })
                 .response
                 .labelled_by(lid)
-                .on_hover_text("What lengths are shown and typed in");
-        });
-
-        group(ui, "Panels", false);
-        row(ui, "Settings", |ui, _| {
-            ui.checkbox(&mut prefs.advanced, "Show advanced settings");
+                .on_hover_text(tr("The language of the menus and panels"));
         });
         note(
             ui,
-            "Off, the Stitch and Document panels show the few settings most designs need, and the fabric sets the rest. A setting that's been changed still shows.",
+            tr(
+                "Translations are new: some panels are still in English. Agents, and the files ZigZag makes, use English.",
+            ),
         );
 
-        group(ui, "Appearance", false);
-        row(ui, "Theme", |ui, _| {
+        group(ui, tr("Measurements"), false);
+        row(ui, tr("Units"), |ui, lid| {
+            egui::ComboBox::from_id_salt("settings-units")
+                .selected_text(tr(units.label()))
+                .width(160.0)
+                .show_ui(ui, |ui| {
+                    for u in crate::units::Unit::ALL {
+                        ui.selectable_value(&mut units, u, tr(u.label()));
+                    }
+                })
+                .response
+                .labelled_by(lid)
+                .on_hover_text(tr("What lengths are shown and typed in"));
+        });
+
+        group(ui, tr("Panels"), false);
+        row(ui, tr("Settings"), |ui, _| {
+            ui.checkbox(&mut prefs.advanced, tr("Show advanced settings"));
+        });
+        note(
+            ui,
+            tr("Off, the Stitch and Document panels show the few settings most designs need, and the fabric sets the rest. A setting that's been changed still shows."),
+        );
+
+        group(ui, tr("Appearance"), false);
+        row(ui, tr("Theme"), |ui, _| {
             let options = Appearance::ALL.map(|a| (a, a.label()));
             crate::theme::segmented(ui, "settings-appearance", &mut prefs.appearance, &options);
         });
         let monitor = self.ui_scale.monitor;
-        row(ui, "Interface size", |ui, lid| {
+        row(ui, tr("Interface size"), |ui, lid| {
             egui::ComboBox::from_id_salt("settings-interface-size")
                 .selected_text(format!("{}%", prefs.ui_size))
                 .width(160.0)
@@ -933,53 +1450,115 @@ impl Studio {
                             ui.selectable_value(&mut prefs.ui_size, size, format!("{size}%"))
                         })
                         .response
-                        .on_disabled_hover_text("This display doesn't have room for it.");
+                        .on_disabled_hover_text(tr("This display doesn't have room for it."));
                     }
                 })
                 .response
                 .labelled_by(lid)
-                .on_hover_text("How large everything in the window is drawn");
+                .on_hover_text(tr("How large everything in the window is drawn"));
         });
         let in_use = self.ui_size_in_use();
         note(
             ui,
             &if in_use < prefs.ui_size {
-                format!(
-                    "Shown at {in_use}%, the most this display has room for. Panels, text, buttons and the handles on the canvas; your design stays the size it is."
+                tr!(
+                    "Shown at {size}%, the most this display has room for. Panels, text, buttons and the handles on the canvas; your design stays the size it is.",
+                    size = in_use
                 )
             } else {
-                "Panels, text, buttons and the handles on the canvas. Your design stays the size it is.".to_string()
+                tr("Panels, text, buttons and the handles on the canvas. Your design stays the size it is.").to_string()
             },
         );
 
-        group(ui, "Performance", false);
-        row(ui, "Stitches", |ui, _| {
-            ui.add_enabled(
-                gpu,
-                egui::Checkbox::new(&mut prefs.gpu, "Draw stitches on the GPU"),
-            )
-            .on_disabled_hover_text(
-                "This computer's graphics can't draw them: they're drawn by the CPU.",
+        row(ui, tr("Layout"), |ui, _| {
+            crate::theme::segmented(
+                ui,
+                "settings-layout",
+                &mut prefs.compact,
+                &[(false, tr("Standard")), (true, tr("Compact"))],
             );
         });
         note(
             ui,
-            "Faster for big designs. Turn it off if stitches don't show, or show wrongly, on this computer.",
+            tr("Compact has slimmer bars, and panels that fit a narrow dock, leaving more of the window to your design."),
         );
 
-        group(ui, "Updates", false);
-        let mut check = false;
-        row(ui, "Automatic", |ui, _| {
-            ui.checkbox(&mut prefs.auto_update, "Look for updates when ZigZag opens")
-                .on_hover_text("Asks GitHub for ZigZag's latest release, when it opens and once a day. Nothing about you or your designs is sent.");
-        });
-        row(ui, "This version", |ui, lid| {
-            value(ui, env!("CARGO_PKG_VERSION")).labelled_by(lid);
-            check = ui.button("Check Now").clicked();
-        });
-        if check {
-            let ctx = ui.ctx().clone();
-            self.updater.check(&ctx, true);
+        // (Only where there's a choice: see `platform`.)
+        if crate::platform::STITCH_RENDERER_CHOICE {
+            group(ui, tr("Performance"), false);
+            row(ui, tr("Stitches"), |ui, _| {
+                ui.add_enabled(
+                    gpu,
+                    egui::Checkbox::new(&mut prefs.gpu, tr("Draw stitches on the GPU")),
+                )
+                .on_disabled_hover_text(
+                    tr("This computer's graphics can't draw them: they're drawn by the CPU."),
+                );
+            });
+            note(
+                ui,
+                tr("Faster for big designs. Turn it off if stitches don't show, or show wrongly, on this computer."),
+            );
+            let running = self.renderer;
+            row(ui, tr("Renderer"), |ui, lid| {
+                let label = |r: RendererChoice| match r {
+                    RendererChoice::Automatic => tr!(
+                        "Automatic ({renderer})",
+                        renderer = crate::gpu::label(crate::gpu::resolve(RendererChoice::Automatic))
+                    ),
+                    RendererChoice::Wgpu => crate::gpu::label(crate::gpu::Renderer::Wgpu).to_string(),
+                    RendererChoice::OpenGl => "OpenGL".to_string(),
+                };
+                egui::ComboBox::from_id_salt("settings-renderer")
+                    .selected_text(label(prefs.renderer))
+                    .width(160.0)
+                    .show_ui(ui, |ui| {
+                        for r in RendererChoice::ALL {
+                            ui.add_enabled_ui(
+                                r != RendererChoice::Wgpu || crate::gpu::HAS_WGPU,
+                                |ui| ui.selectable_value(&mut prefs.renderer, r, label(r)),
+                            )
+                            .response
+                            .on_disabled_hover_text(tr("This build of ZigZag has OpenGL only."));
+                        }
+                    })
+                    .response
+                    .labelled_by(lid)
+                    .on_hover_text(tr("What draws ZigZag's window"));
+            });
+            let wanted = crate::gpu::resolve(prefs.renderer);
+            note(
+                ui,
+                &if wanted != running {
+                    tr!(
+                        "Drawn with {running} now; with {wanted} from the next time ZigZag opens.",
+                        running = crate::gpu::label(running),
+                        wanted = crate::gpu::label(wanted)
+                    )
+                } else {
+                    tr!(
+                        "Drawn with {running}. A change takes effect the next time ZigZag opens; if it can't start, ZigZag opens with the other.",
+                        running = crate::gpu::label(running)
+                    )
+                },
+            );
+        }
+
+        if crate::platform::UPDATES {
+            group(ui, tr("Updates"), false);
+            let mut check = false;
+            row(ui, tr("Automatic"), |ui, _| {
+                ui.checkbox(&mut prefs.auto_update, tr("Look for updates when ZigZag opens"))
+                    .on_hover_text(tr("Asks GitHub for ZigZag's latest release, when it opens and once a day. Nothing about you or your designs is sent."));
+            });
+            row(ui, tr("This version"), |ui, lid| {
+                value(ui, env!("CARGO_PKG_VERSION")).labelled_by(lid);
+                check = ui.button(tr("Check Now")).clicked();
+            });
+            if check {
+                let ctx = ui.ctx().clone();
+                self.updater.check(&ctx, true);
+            }
         }
 
         if units != self.dock.units {
@@ -999,14 +1578,14 @@ impl Studio {
         let mut prefs = self.prefs.clone();
         let mut kind = self.agent.kind;
 
-        group(ui, "Agent Panel", true);
-        row(ui, "Runs", |ui, _| {
+        group(ui, tr("Agent Panel"), true);
+        row(ui, tr("Runs"), |ui, _| {
             let options = AgentKind::ALL.map(|k| (k, k.name()));
             crate::theme::segmented(ui, "settings-agent-kind", &mut kind, &options);
         });
         note(
             ui,
-            "The agent the Agent panel talks to. Changing it starts a new chat.",
+            tr("The agent the Agent panel talks to. Changing it starts a new chat."),
         );
         // Its model and effort (also /model and /effort in its prompt).
         let ctx = ui.ctx().clone();
@@ -1015,18 +1594,18 @@ impl Studio {
         let mut model = self.agent.model().map(str::to_string);
         let mut effort = self.agent.effort().map(str::to_string);
         let name_of = |m: &Option<String>| match m {
-            None => "Default".to_string(),
+            None => tr("Default").to_string(),
             Some(id) => models
                 .iter()
                 .find(|x| x.id.eq_ignore_ascii_case(id))
                 .map_or(id.clone(), |x| x.name.clone()),
         };
-        row(ui, "Model", |ui, lid| {
+        row(ui, tr("Model"), |ui, lid| {
             egui::ComboBox::from_id_salt("settings-agent-model")
                 .selected_text(name_of(&model))
                 .width(180.0)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut model, None, "Default");
+                    ui.selectable_value(&mut model, None, tr("Default"));
                     for m in &models {
                         ui.selectable_value(&mut model, Some(m.id.clone()), &m.name)
                             .on_hover_text(&m.about);
@@ -1035,12 +1614,12 @@ impl Studio {
                 .response
                 .labelled_by(lid);
         });
-        row(ui, "Effort", |ui, lid| {
+        row(ui, tr("Effort"), |ui, lid| {
             egui::ComboBox::from_id_salt("settings-agent-effort")
-                .selected_text(effort.clone().unwrap_or_else(|| "Default".into()))
+                .selected_text(effort.clone().unwrap_or_else(|| tr("Default").into()))
                 .width(180.0)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut effort, None, "Default");
+                    ui.selectable_value(&mut effort, None, tr("Default"));
                     for e in &efforts {
                         ui.selectable_value(&mut effort, Some(e.clone()), e);
                     }
@@ -1050,29 +1629,29 @@ impl Studio {
         });
         note(
             ui,
-            "Default is what the agent uses on its own. A change applies from the next message. Each agent keeps its own.",
+            tr("Default is what the agent uses on its own. A change applies from the next message. Each agent keeps its own."),
         );
-        row(ui, "Prompts", |ui, _| {
+        row(ui, tr("Prompts"), |ui, _| {
             ui.checkbox(
                 &mut prefs.agent_prompts,
-                "Keep the prompt with what the agent makes",
+                tr("Keep the prompt with what the agent makes"),
             );
         });
         note(
             ui,
-            "Saved in the design with each object the agent adds, so it can look back at what was asked for. Shared files carry them too.",
+            tr("Saved in the design with each object the agent adds, so it can look back at what was asked for. Shared files carry them too."),
         );
         let mut clear = false;
-        row(ui, "History", |ui, _| {
-            ui.checkbox(&mut prefs.agent_history, "Keep chats on this computer");
+        row(ui, tr("History"), |ui, _| {
+            ui.checkbox(&mut prefs.agent_history, tr("Keep chats on this computer"));
             clear = ui
-                .add_enabled(self.agent.store.kept(), egui::Button::new("Clear History"))
-                .on_hover_text("Forget every kept chat")
+                .add_enabled(self.agent.store.kept(), egui::Button::new(tr("Clear History")))
+                .on_hover_text(tr("Forget every kept chat"))
                 .clicked();
         });
         note(
             ui,
-            "Each design's chats with the agent, kept in ZigZag's settings folder (not in the file). A design's last chat comes back with it for a day; older ones are under the clock in the Agent panel.",
+            tr("Each design's chats with the agent, kept in ZigZag's settings folder (not in the file). A design's last chat comes back with it for a day; older ones are under the clock in the Agent panel."),
         );
         if clear {
             self.agent.store.clear();
@@ -1088,15 +1667,15 @@ impl Studio {
             self.agent.set_effort(effort);
         }
 
-        group(ui, "Agent Server", false);
-        row(ui, "Connections", |ui, _| {
-            ui.checkbox(&mut prefs.agent_server, "Let agents connect");
+        group(ui, tr("Agent Server"), false);
+        row(ui, tr("Connections"), |ui, _| {
+            ui.checkbox(&mut prefs.agent_server, tr("Let agents connect"));
         });
         note(
             ui,
-            "For Claude Code, Claude Desktop, Codex and other agents on this computer (MCP). It listens to this computer only.",
+            tr("For Claude Code, Claude Desktop, Codex and other agents on this computer (MCP). It listens to this computer only."),
         );
-        row(ui, "Port", |ui, lid| {
+        row(ui, tr("Port"), |ui, lid| {
             ui.add_enabled(
                 prefs.agent_server,
                 egui::DragValue::new(&mut prefs.agent_port)
@@ -1105,35 +1684,35 @@ impl Studio {
             )
             .labelled_by(lid);
         });
-        row(ui, "Status", |ui, lid| {
+        row(ui, tr("Status"), |ui, lid| {
             value(
                 ui,
                 &match (&self.mcp_ui.start_error, self.mcp_ui.port) {
-                    (Some(e), _) => format!("Not running ({e})"),
-                    (None, Some(port)) => format!("Listening on port {port}"),
-                    (None, None) => "Off".to_string(),
+                    (Some(e), _) => tr!("Not running ({error})", error = e),
+                    (None, Some(port)) => tr!("Listening on port {port}", port = port),
+                    (None, None) => tr("Off").to_string(),
                 },
             )
             .labelled_by(lid);
         });
         note(
             ui,
-            "A change to the server takes effect the next time ZigZag opens.",
+            tr("A change to the server takes effect the next time ZigZag opens."),
         );
 
-        group(ui, "Log", false);
+        group(ui, tr("Log"), false);
         let mut show = false;
-        row(ui, "Tool calls", |ui, _| {
-            ui.checkbox(&mut prefs.agent_log, "Keep a log of what agents do");
+        row(ui, tr("Tool calls"), |ui, _| {
+            ui.checkbox(&mut prefs.agent_log, tr("Keep a log of what agents do"));
             let file = self.agent_log.file().is_some();
             show = ui
-                .add_enabled(file, egui::Button::new("Show Log"))
-                .on_disabled_hover_text("Nothing has been logged yet.")
+                .add_enabled(file, egui::Button::new(tr("Show Log")))
+                .on_disabled_hover_text(tr("Nothing has been logged yet."))
                 .clicked();
         });
         note(
             ui,
-            "Every tool call: when, which tool, what it was asked and what it answered. Kept on this computer, in ZigZag's settings folder.",
+            tr("Every tool call: when, which tool, what it was asked and what it answered. Kept on this computer, in ZigZag's settings folder."),
         );
         if show && let Some(file) = self.agent_log.file() {
             crate::agent_log::open_text(file);
@@ -1170,9 +1749,13 @@ mod tests {
         assert!(p.fold_open("before-you-sew", true) && !p.fold_open("machine-details", false));
         assert_eq!(p.agent_port(), Some(crate::mcp::DEFAULT_PORT));
         assert_eq!(p.ui_size, 100);
+        assert!(!p.compact, "the Standard layout, on a computer");
         p.ui_size = 125;
+        p.compact = true;
         p.appearance = Appearance::Dark;
         p.gpu = false;
+        assert_eq!(p.renderer, RendererChoice::Automatic);
+        p.renderer = RendererChoice::OpenGl;
         p.agent_port = 9000;
         p.agent_log = false;
         p.agent_prompts = false;
@@ -1193,12 +1776,13 @@ mod tests {
         // as it comes.
         std::fs::write(
             &file,
-            r#"{"appearance":"plaid","gpu":"yes","agent_port":80,"interface_size":400}"#,
+            r#"{"appearance":"plaid","gpu":"yes","agent_port":80,"interface_size":400,"layout":"tiny","renderer":"vulkan"}"#,
         )
         .unwrap();
         let odd = Prefs::load_from(Some(file.clone()));
         assert!(odd.folds.is_empty());
         assert!(odd.advanced, "settings that don't say: every setting");
+        assert!(!odd.compact, "a layout that isn't offered");
         std::fs::write(
             &file,
             r#"{"sew_checklist":false,"sections":{"mcp-tools":true,"x":"open"}}"#,
@@ -1210,6 +1794,7 @@ mod tests {
         assert_eq!(odd.appearance, Appearance::System);
         assert_eq!(odd.ui_size, 100, "a size that isn't offered");
         assert!(odd.gpu);
+        assert_eq!(odd.renderer, RendererChoice::Automatic, "a renderer that isn't offered");
         assert_eq!(odd.agent_port, crate::mcp::DEFAULT_PORT);
         let _ = std::fs::remove_file(&file);
     }

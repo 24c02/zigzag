@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use zigzag::trace::{Image, TraceOptions, Traced};
+use zigzag::{i18n::tr, tr, trn};
 
 /// Open the trace as a new design, or place it in this one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,14 +112,14 @@ impl Studio {
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
             Err(e) => {
-                self.status = format!("Couldn't read {}: {e}", path.display());
+                self.status = tr!("Couldn't read {file}: {error}", file = path.display(), error = e);
                 return;
             }
         };
         let image = match Image::decode(&bytes) {
             Ok(i) => i,
             Err(e) => {
-                self.status = format!("Couldn't open {}: {e:#}", path.display());
+                self.status = tr!("Couldn't open {file}: {error}", file = path.display(), error = format!("{e:#}"));
                 return;
             }
         };
@@ -151,7 +152,7 @@ impl Studio {
             shown: 0,
             traced: None,
         });
-        self.status = format!("Tracing {}…", path.display());
+        self.status = tr!("Tracing {file}…", file = path.display());
     }
 
     fn trace_threads(&self) -> Vec<[u8; 3]> {
@@ -212,7 +213,7 @@ impl Studio {
             let r = zigzag::trace::trace(&image, &opts)
                 .map_err(|e| format!("{e:#}"))
                 .and_then(|t| {
-                    let img = rasterize(&t.svg, PREVIEW).ok_or("couldn't draw the preview")?;
+                    let img = rasterize(&t.svg, PREVIEW).ok_or(tr("couldn't draw the preview"))?;
                     Ok((t, img))
                 });
             let _ = tx.send((n, r));
@@ -228,7 +229,11 @@ impl Studio {
             return;
         }
         self.trace_work(ctx);
-        let palette_name = self.palettes.name(self.palettes.source);
+        // ("Use Brother thread colors", for a chart: its maker's name.)
+        let palette_name = match self.palettes.source {
+            crate::palettes::Source::Chart(b) => b.label().to_string(),
+            s => self.palettes.name(s),
+        };
         let cloth = self.doc.settings.cloth;
         let Some(t) = self.trace.as_mut() else {
             return;
@@ -243,7 +248,8 @@ impl Studio {
         let mut open = true;
         let (mut ok, mut cancel) = (false, false);
         let busy = t.running.is_some();
-        egui::Window::new("Trace Image")
+        egui::Window::new(tr("Trace Image"))
+            .id(egui::Id::unique("trace-image-window"))
             .title_frame(crate::theme::title_frame(ctx))
             .open(&mut open)
             .resizable(false)
@@ -258,7 +264,7 @@ impl Studio {
                             ui,
                             "trace-view",
                             &mut t.show_original,
-                            &[(false, "Traced"), (true, "Original")],
+                            &[(false, tr("Traced")), (true, tr("Original"))],
                         );
                         ui.add_space(space::S);
                         let (r, _) = ui.allocate_exact_size(PREVIEW, egui::Sense::hover());
@@ -285,16 +291,20 @@ impl Studio {
                         }
                         ui.add_space(space::S);
                         let line = match &t.result {
-                            Some(Ok(r)) => format!(
-                                "{} {} · {} shapes{} · {}",
-                                r.colors.len(),
-                                if r.colors.len() == 1 { "color" } else { "colors" },
-                                r.shapes,
-                                if r.lines > 0 { format!(" · {} lines", r.lines) } else { String::new() },
-                                r.method
-                            ),
+                            Some(Ok(r)) => {
+                                let mut parts = vec![
+                                    trn!("{n} color", "{n} colors", n = r.colors.len()),
+                                    trn!("{n} shape", "{n} shapes", n = r.shapes),
+                                ];
+                                if r.lines > 0 {
+                                    parts.push(trn!("{n} line", "{n} lines", n = r.lines));
+                                }
+                                // (How it was traced: a table in zigzag::trace.)
+                                parts.push(tr(r.method).to_string());
+                                parts.join(" · ")
+                            }
                             Some(Err(e)) => e.clone(),
-                            None => "Tracing…".into(),
+                            None => tr("Tracing…").into(),
                         };
                         theme::caption(ui, line);
                         // The thread colors (a row kept even while tracing, so nothing moves).
@@ -315,8 +325,8 @@ impl Studio {
                         ui.set_width(280.0);
                         let o = &mut t.opts;
                         theme::form(ui, "trace-form", |f| {
-                            f.row("Colors", |ui, l| {
-                                let label = |n: u32| if n == 0 { "Auto".to_string() } else { n.to_string() };
+                            f.row(tr("Colors"), |ui, l| {
+                                let label = |n: u32| if n == 0 { tr("Auto").to_string() } else { n.to_string() };
                                 egui::ComboBox::from_id_salt("trace-colors")
                                     .width(80.0)
                                     .selected_text(label(o.colors))
@@ -328,28 +338,28 @@ impl Studio {
                                     .response
                                     .labelled_by(l);
                             });
-                            f.row("Width", |ui, l| {
+                            f.row(tr("Width"), |ui, l| {
                                 ui.add(crate::units::drag_mm(&mut o.width_mm, 5.0..=400.0, 0.5))
                                     .labelled_by(l);
                                 theme::caption(ui, format!("× {}", crate::units::fmt_mm(o.width_mm * t.aspect)));
                             });
-                            f.row("Detail", |ui, l| {
+                            f.row(tr("Detail"), |ui, l| {
                                 ui.add(egui::Slider::new(&mut o.detail, 0.0..=100.0).show_value(false)).labelled_by(l);
                             });
-                            f.row("Ignore specks", |ui, l| {
+                            f.row(tr("Ignore specks"), |ui, l| {
                                 ui.add(crate::units::drag_mm(&mut o.speckle_mm, 0.0..=10.0, 0.05))
                                     .labelled_by(l);
                             });
                         });
                         ui.add_space(space::S);
                         ui.spacing_mut().item_spacing.y = space::S;
-                        ui.checkbox(&mut o.remove_background, "Remove white background");
-                        ui.checkbox(&mut t.use_threads, format!("Use {palette_name} thread colors"));
-                        ui.checkbox(&mut o.lines, "Sew thin lines as lines");
+                        ui.checkbox(&mut o.remove_background, tr("Remove white background"));
+                        ui.checkbox(&mut t.use_threads, tr!("Use {palette} thread colors", palette = palette_name));
+                        ui.checkbox(&mut o.lines, tr("Sew thin lines as lines"));
                         theme::form(ui, "trace-lines", |f| {
                             if o.lines {
-                                f.row("Up to", |ui, l| {
-                                    ui.add(egui::DragValue::new(&mut o.line_width_mm).range(0.3..=5.0).speed(0.05).fixed_decimals(1).suffix(" mm wide"))
+                                f.row(tr("Up to"), |ui, l| {
+                                    ui.add(egui::DragValue::new(&mut o.line_width_mm).range(0.3..=5.0).speed(0.05).fixed_decimals(1).suffix(format!(" {}", tr("mm wide"))))
                                         .labelled_by(l);
                                 });
                             }
@@ -357,7 +367,7 @@ impl Studio {
                         ui.add_space(space::S);
                         theme::caption(
                             ui,
-                            "Flat logos trace best: a few solid colors, crisp edges. Photos are posterized.",
+                            tr("Flat logos trace best: a few solid colors, crisp edges. Photos are posterized."),
                         );
                     });
                 });
@@ -369,8 +379,8 @@ impl Studio {
                         let accent = theme::pal_ui(ui).accent;
                         let ready = matches!(t.result, Some(Ok(_))) && !busy;
                         let label = match t.target {
-                            Target::Open => "Open",
-                            Target::Place => "Place",
+                            Target::Open => tr("Open"),
+                            Target::Place => tr("Place"),
                         };
                         ok = ui
                             .add_enabled(
@@ -379,7 +389,7 @@ impl Studio {
                             )
                             .clicked()
                             || (ready && ui.input(|i| i.key_pressed(Key::Enter)));
-                        cancel = ui.button("Cancel").clicked();
+                        cancel = ui.button(tr("Cancel")).clicked();
                     },
                 );
             });
@@ -397,24 +407,24 @@ impl Studio {
             }
         } else if cancel || !open {
             self.trace = None;
-            self.status = "Trace canceled.".into();
+            self.status = tr("Trace canceled.").into();
         }
     }
 
     fn finish_trace(&mut self, r: &Traced, path: &Path, name: &str, target: Target) {
-        let what = format!(
-            "{} ({} colors, {} objects)",
-            path.display(),
-            r.colors.len(),
-            r.shapes + r.lines
+        let what = tr!(
+            "{file} ({colors}, {objects})",
+            file = path.display(),
+            colors = trn!("{n} color", "{n} colors", n = r.colors.len()),
+            objects = trn!("{n} object", "{n} objects", n = r.shapes + r.lines)
         );
         match target {
             Target::Open => match zigzag::document::Document::from_svg(&r.svg, name, None) {
                 Ok(doc) => {
                     self.open_document(doc);
-                    self.status = format!("Traced {what}. Save to keep it as SVG.");
+                    self.status = tr!("Traced {what}. Save to keep it as SVG.", what = what);
                 }
-                Err(e) => self.status = format!("Couldn't open the trace: {e:#}"),
+                Err(e) => self.status = tr!("Couldn't open the trace: {error}", error = format!("{e:#}")),
             },
             Target::Place => {
                 let mut added = Vec::new();
@@ -424,9 +434,9 @@ impl Studio {
                 }) {
                     Ok(()) => {
                         self.set_selection(&added);
-                        self.status = format!("Placed traced {what}.");
+                        self.status = tr!("Placed traced {what}.", what = what);
                     }
-                    Err(e) => self.status = format!("Couldn't place the trace: {e:#}"),
+                    Err(e) => self.status = tr!("Couldn't place the trace: {error}", error = format!("{e:#}")),
                 }
             }
         }

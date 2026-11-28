@@ -34,6 +34,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
+use zigzag::{i18n::tr, tr};
 
 /// What the panel is doing to set the agent up.
 #[derive(Default)]
@@ -138,7 +139,7 @@ impl Setup {
             Err(e) => Step::Failed {
                 kind,
                 install: true,
-                why: format!("Couldn't start the installer: {e}"),
+                why: tr!("Couldn't start the installer: {error}", error = e),
             },
         };
     }
@@ -182,7 +183,7 @@ impl Setup {
             Err(e) => Step::Failed {
                 kind,
                 install: false,
-                why: format!("Couldn't start {}: {e}", kind.name()),
+                why: tr!("Couldn't start {agent}: {error}", agent = kind.name(), error = e),
             },
         };
     }
@@ -249,11 +250,11 @@ impl Setup {
                 kind,
                 install: false,
                 why: if said("token exchange") || said("invalid_grant") {
-                    "Google didn't accept that code. Click Sign In to try again, and paste the new code it shows.".into()
+                    tr("Google didn't accept that code. Click Sign In to try again, and paste the new code it shows.").into()
                 } else if why.contains("timed out") && !job.code_sent {
-                    "Signing in took longer than a minute, so Antigravity gave up. Click Sign In to try again.".into()
+                    tr("Signing in took longer than a minute, so Antigravity gave up. Click Sign In to try again.").into()
                 } else {
-                    format!("Signing in didn't finish: {why}.")
+                    tr!("Signing in didn't finish: {why}.", why = why)
                 },
             };
             return Outcome::Failed;
@@ -295,15 +296,11 @@ impl Setup {
                 .collect();
             let tail = tail[tail.len().saturating_sub(3)..].join(" ");
             let why = if install {
-                format!(
-                    "The {} installer stopped{}.",
-                    kind.name(),
-                    if tail.is_empty() {
-                        String::new()
-                    } else {
-                        format!(": {tail}")
-                    }
-                )
+                if tail.is_empty() {
+                    tr!("The {agent} installer stopped.", agent = kind.name())
+                } else {
+                    tr!("The {agent} installer stopped: {why}.", agent = kind.name(), why = tail)
+                }
             } else {
                 sign_in_failure(&job.lines)
             };
@@ -449,7 +446,7 @@ pub fn agy_result(line: &str) -> Option<Result<(), String>> {
         Some(Err(r["error"]
             .as_str()
             .or(r["status"].as_str())
-            .unwrap_or("it stopped")
+            .unwrap_or(tr("it stopped"))
             .to_string()))
     }
 }
@@ -570,8 +567,8 @@ pub fn plain(s: &str) -> String {
 pub fn sign_in_failure(lines: &[String]) -> String {
     let all = lines.join(" ").to_lowercase();
     if all.contains("keychain") {
-        return "You signed in, but your Mac's keychain wouldn't save it. Unlock the keychain \
-(Keychain Access, or restart your Mac), then click Sign In again."
+        return tr("You signed in, but your Mac's keychain wouldn't save it. Unlock the keychain \
+(Keychain Access, or restart your Mac), then click Sign In again.")
             .into();
     }
     let said: Vec<String> = lines
@@ -589,9 +586,9 @@ pub fn sign_in_failure(lines: &[String]) -> String {
         .collect();
     let tail = said[said.len().saturating_sub(2)..].join(" ");
     if tail.is_empty() {
-        "Signing in didn't finish. Click Sign In to try again.".into()
+        tr("Signing in didn't finish. Click Sign In to try again.").into()
     } else {
-        format!("Signing in didn't finish: {tail}")
+        tr!("Signing in didn't finish: {why}", why = tail)
     }
 }
 

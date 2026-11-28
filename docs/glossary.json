@@ -1,0 +1,392 @@
+{
+  "stitches": [
+    {
+      "id": "fill",
+      "key": "F",
+      "name": "Fill",
+      "sample": "glossary/fill.zzplan",
+      "summary": "Rows of stitches, back and forth, covering the whole shape.",
+      "use_for": "Large areas. Set the rows' direction with the Fill Angle tool."
+    },
+    {
+      "id": "satin",
+      "key": "S",
+      "name": "Satin",
+      "sample": "glossary/satin.zzplan",
+      "summary": "Long, smooth stitches from one side of a shape to the other.",
+      "use_for": "Borders, lettering and narrow shapes, up to about 10 mm wide: they shine."
+    },
+    {
+      "id": "run",
+      "key": "R",
+      "name": "Run",
+      "sample": "glossary/run.zzplan",
+      "summary": "A single line of stitches along the outline.",
+      "use_for": "Outlines, fine details and lines. Choose Triple for a bolder line."
+    },
+    {
+      "id": "contour",
+      "key": "C",
+      "name": "Contour Fill",
+      "sample": "glossary/contour.zzplan",
+      "summary": "Rows that follow the outline in, ring by ring.",
+      "use_for": "Round shapes, and fills that should follow their shape."
+    },
+    {
+      "id": "blanket",
+      "key": "",
+      "name": "Blanket",
+      "sample": "glossary/blanket.zzplan",
+      "summary": "A line with prongs into the shape, like a blanket's edge.",
+      "use_for": "Edging appliqué, and a hand-sewn look."
+    },
+    {
+      "id": "applique",
+      "key": "",
+      "name": "Appliqué",
+      "sample": "glossary/applique.zzplan",
+      "summary": "Sews a placement line, stops for you to lay fabric, tacks it down, stops for you to trim it, then covers the edge in satin.",
+      "use_for": "Big areas in fabric instead of thread: quicker to sew, and softer."
+    },
+    {
+      "id": "meander",
+      "key": "",
+      "name": "Meander Fill",
+      "sample": "glossary/meander.zzplan",
+      "summary": "One wandering line through the shape, like quilting.",
+      "use_for": "A light, textured fill that lets the fabric show."
+    },
+    {
+      "id": "ripple",
+      "key": "",
+      "name": "Ripple Fill",
+      "sample": "glossary/ripple.zzplan",
+      "summary": "Open rows of running stitch following the outline, or one spiral.",
+      "use_for": "Light fills with a hand-drawn feel."
+    },
+    {
+      "id": "cross",
+      "key": "",
+      "name": "Cross-Stitch",
+      "sample": "glossary/cross.zzplan",
+      "summary": "A grid of little X's.",
+      "use_for": "The look of hand cross-stitch."
+    },
+    {
+      "id": "tartan",
+      "key": "",
+      "name": "Tartan",
+      "sample": "glossary/tartan.zzplan",
+      "summary": "Woven stripes in several threads.",
+      "use_for": "Plaid and tartan patterns."
+    },
+    {
+      "id": "motif",
+      "key": "",
+      "name": "Motif Fill",
+      "sample": "glossary/motif.zzplan",
+      "summary": "A small motif repeated over the shape, in rows of running stitch.",
+      "use_for": "Decorative fills, from a little drawing of your own: draw it, then **Object › Use as Motif**."
+    },
+    {
+      "id": "manual",
+      "key": "",
+      "name": "Manual Stitches",
+      "sample": "glossary/manual.zzplan",
+      "summary": "Every point of the path is where the needle goes in.",
+      "use_for": "Stitches from a machine file you opened, and digitizing stitch by stitch."
+    },
+    {
+      "id": "skip",
+      "key": "X",
+      "name": "Don't Stitch",
+      "sample": null,
+      "summary": "The object stays in your design but isn't sewn.",
+      "use_for": "Guides, and parts you want to keep but not sew."
+    }
+  ],
+  "tools": [
+    {
+      "group": null,
+      "how": [
+        "Click an object to select it; {Shift}-click to add another, or take one away.",
+        "Drag a box around objects to select them all.",
+        "Drag a selected object to move it. Drag a handle on its box to resize it, or just outside a corner to turn it.",
+        "Double-click a group to work inside it; double-click empty canvas to come back out. Double-click lettering to edit its text."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polygon points=\"6,1.92 6,19.68 10.32,15.6 13.44,22.8 16.32,21.6 13.2,14 19.2,14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "select",
+      "key": "V",
+      "name": "Select",
+      "summary": "Pick whole objects to move, resize, turn or change."
+    },
+    {
+      "group": "Direct Selection Tools",
+      "how": [
+        "Click an object to see its points. Drag a point, or a curve's handle, to reshape it.",
+        "Drag a segment between two points to move it.",
+        "{Shift}-click to select more than one point, then drag them together."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polygon points=\"4,1.44 4,16.8 7.92,13.44 10.56,19.2 12.96,18.24 10.56,12 15.36,12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><rect x=\"15.84\" y=\"16.32\" width=\"6.24\" height=\"6.24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "direct",
+      "key": "A",
+      "name": "Direct Selection",
+      "summary": "Change the shape of an object, point by point."
+    },
+    {
+      "group": "Direct Selection Tools",
+      "how": [
+        "Draw a loop: whatever it goes round is selected.",
+        "{Shift} adds to the selection; {alt} takes away from it.",
+        "Catch part of one object and just those points are selected, ready to move with Direct Selection."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polygon points=\"22.08,9.6 21.83,11.1 21.08,12.52 19.88,13.79 18.28,14.85 16.37,15.65 14.24,16.15 12,16.32 9.76,16.15 7.63,15.65 5.72,14.85 4.12,13.79 2.92,12.52 2.17,11.1 1.92,9.6 2.17,8.1 2.92,6.68 4.12,5.41 5.72,4.35 7.63,3.55 9.76,3.05 12,2.88 14.24,3.05 16.37,3.55 18.28,4.35 19.88,5.41 21.08,6.68 21.83,8.1\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><circle cx=\"7.2\" cy=\"15.84\" r=\"1.68\" fill=\"currentColor\"/><polyline points=\"7.2,15.84 5.76,19.2 8.16,22.56\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "lasso",
+      "key": "Q",
+      "name": "Lasso",
+      "summary": "Draw a loop round points or objects to select them."
+    },
+    {
+      "group": null,
+      "how": [
+        "Drag the canvas to look at another part of it.",
+        "With any tool, hold {Space} and drag to do the same."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"10,7.2 10,4.32 10.1,3.7 10.38,3.14 10.82,2.7 11.38,2.42 12,2.32 12.62,2.42 13.18,2.7 13.62,3.14 13.9,3.7 14,4.32 14,10.8\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"14,5.16 14.07,4.7 14.29,4.28 14.62,3.95 15.04,3.73 15.5,3.66 15.96,3.73 16.38,3.95 16.71,4.28 16.93,4.7 17,5.16 17,10.8\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"17,7.92 17.07,7.46 17.29,7.04 17.62,6.71 18.04,6.49 18.5,6.42 18.96,6.49 19.38,6.71 19.71,7.04 19.93,7.46 20,7.92 20,14.4 19.94,15.56 19.76,16.63 19.48,17.61 19.1,18.5 18.63,19.3 18.07,20 17.44,20.6 16.74,21.1 15.98,21.49 15.18,21.77 14.33,21.94 13.44,22 10.8,22 10.3,21.94 9.78,21.77 9.24,21.5 8.69,21.16 8.14,20.75 7.61,20.28 7.09,19.78 6.62,19.26 6.18,18.73 5.8,18.21 5.49,17.72 5.25,17.26 3.03,12.46 2.89,11.96 2.91,11.43 3.09,10.94 3.42,10.53 3.86,10.23 4.36,10.09 4.89,10.11 5.38,10.29 5.79,10.62 6.09,11.06 7,13.04 7,7.2 7.07,6.74 7.29,6.32 7.62,5.99 8.04,5.77 8.5,5.7 8.96,5.77 9.38,5.99 9.71,6.32 9.93,6.74 10,7.2 10,10.8\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "hand",
+      "key": "H",
+      "name": "Hand",
+      "summary": "Move your view of the design around."
+    },
+    {
+      "group": "Pen Tools",
+      "how": [
+        "Click for a corner point. Click and drag for a smooth curve.",
+        "Click the first point again to close the shape: closed shapes can be filled.",
+        "Press {Return} or {Esc} to end an open line.",
+        "With a path selected, click its outline to add a point, or a point to take it out."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polygon points=\"12,1.2 19.2,10.8 14.88,22 9.12,22 4.8,10.8\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"12,1.2 12,12.48\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><circle cx=\"12\" cy=\"13.92\" r=\"1.44\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "pen",
+      "key": "P",
+      "name": "Pen",
+      "summary": "Draw shapes and lines precisely, point by point."
+    },
+    {
+      "group": "Pen Tools",
+      "how": [
+        "Click points and the curve runs smoothly through them.",
+        "{alt}-click for a sharp corner. Double-click a point to change it between smooth and corner.",
+        "Drag a point and the whole curve follows.",
+        "Click the first point to close the shape, or press {Return} to end the line."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polygon points=\"16.08,0.79 20.83,7.13 17.98,14.5 14.18,14.5 11.33,7.13\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1\"/><polyline points=\"16.5,0.79 16.5,8.24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1\"/><circle cx=\"16.08\" cy=\"9.19\" r=\"0.95\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1\"/><polyline points=\"1.92,20.16 3.18,19.24 4.44,18.46 5.7,17.94 6.96,17.76 8.22,17.94 9.48,18.46 10.74,19.24 12,20.16 13.26,21.08 14.52,21.86 15.78,22.38 17.04,22.56 18.3,22.38 19.56,21.86 20.82,21.08 22.08,20.16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><circle cx=\"1.92\" cy=\"20.16\" r=\"1.8\" fill=\"currentColor\"/><circle cx=\"12\" cy=\"20.16\" r=\"1.8\" fill=\"currentColor\"/><circle cx=\"22.08\" cy=\"20.16\" r=\"1.8\" fill=\"currentColor\"/></svg>",
+      "id": "curvature",
+      "key": "Shift+`",
+      "name": "Curvature",
+      "summary": "Draw smooth curves by clicking, with no handles to pull."
+    },
+    {
+      "group": "Pen Tools",
+      "how": [
+        "Click a selected path's outline to add a point there."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polygon points=\"16.56,3.82 22.18,11.3 18.81,20 14.31,20 10.94,11.3\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"17,3.82 17,12.61\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><circle cx=\"16.56\" cy=\"13.74\" r=\"1.12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"0.96,5 8.64,5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"5,1.44 5,9.12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "addanchor",
+      "key": "+",
+      "name": "Add Anchor Point",
+      "summary": "Add a point to a path."
+    },
+    {
+      "group": "Pen Tools",
+      "how": [
+        "Click a point of a selected path to take it out. The path closes the gap."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polygon points=\"16.56,3.82 22.18,11.3 18.81,20 14.31,20 10.94,11.3\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"17,3.82 17,12.61\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><circle cx=\"16.56\" cy=\"13.74\" r=\"1.12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"0.96,5 8.64,5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "deleteanchor",
+      "key": "-",
+      "name": "Delete Anchor Point",
+      "summary": "Take a point out of a path."
+    },
+    {
+      "group": "Pen Tools",
+      "how": [
+        "Click a smooth point to make it a corner.",
+        "Drag from a corner to pull out handles and make it smooth.",
+        "Drag a segment to bend it, or a handle to move it on its own."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"3.36,20.64 12,4.8 20.64,20.64\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><rect x=\"9.6\" y=\"2.4\" width=\"4.8\" height=\"4.8\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "anchor",
+      "key": "Shift+C",
+      "name": "Anchor Point",
+      "summary": "Change points between sharp corners and smooth curves."
+    },
+    {
+      "group": "Brush Tools",
+      "how": [
+        "Drag to paint. The wobble of your hand is smoothed out; sharp turns stay sharp.",
+        "Set the line's width and its stitch in the bar above the canvas.",
+        "End where you began to close the shape."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"22.08,1.92 12.48,11.52\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polygon points=\"12,10.08 13.92,12 11.04,14.88 9.12,12.96\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polygon points=\"9.12,12.96 11.04,14.88 8.16,19.2 2.88,21.6 4.8,16.32\" fill=\"currentColor\"/></svg>",
+      "id": "brush",
+      "key": "B",
+      "name": "Brush",
+      "summary": "Paint a line freehand; it comes out smooth, sewn as satin or a running stitch."
+    },
+    {
+      "group": "Brush Tools",
+      "how": [
+        "Drag to paint a filled shape in the selection's thread.",
+        "Paint over a fill in the same thread and the two become one shape.",
+        "{[} and {]} make the brush smaller and bigger."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"22.66,1.34 15.94,8.06\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1\"/><polygon points=\"15.6,7.06 16.94,8.4 14.93,10.42 13.58,9.07\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1\"/><polygon points=\"13.58,9.07 14.93,10.42 12.91,13.44 9.22,15.12 10.56,11.42\" fill=\"currentColor\"/><polygon points=\"15.84,18.72 15.49,19.91 14.46,20.98 12.87,21.83 10.86,22.37 8.64,22.56 6.42,22.37 4.41,21.83 2.82,20.98 1.79,19.91 1.44,18.72 1.79,17.53 2.82,16.46 4.41,15.61 6.42,15.07 8.64,14.88 10.86,15.07 12.87,15.61 14.46,16.46 15.49,17.53\" fill=\"currentColor\"/></svg>",
+      "id": "blob",
+      "key": "Shift+B",
+      "name": "Blob Brush",
+      "summary": "Paint a filled shape, like colouring in."
+    },
+    {
+      "group": "Brush Tools",
+      "how": [
+        "Select a path, then drag along it. Go over it again for smoother still."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"22.77,1.23 16.63,7.37\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1\"/><polygon points=\"16.32,6.45 17.55,7.68 15.71,9.52 14.48,8.29\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1\"/><polygon points=\"14.48,8.29 15.71,9.52 13.86,12.29 10.48,13.82 11.71,10.44\" fill=\"currentColor\"/><polyline points=\"1.44,20.16 2.64,18.96 3.84,18.08 5.04,17.76 6.24,18.08 7.44,18.96 8.64,20.16 9.84,21.36 11.04,22.24 12.24,22.56 13.44,22.24 14.64,21.36 15.84,20.16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "smooth",
+      "key": "",
+      "name": "Smooth",
+      "summary": "Take the wobble out of a path."
+    },
+    {
+      "group": "Brush Tools",
+      "how": [
+        "Select a path, then drag across the part you don't want."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"0.96,21 5.28,21\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"14.88,21 23.04,21\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polygon points=\"14.88,1.92 21.6,8.64 13.44,16.8 6.72,10.08\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polygon points=\"6.72,10.08 10.08,13.44 8.16,15.36 4.8,12\" fill=\"currentColor\"/><polyline points=\"10.08,13.44 18.24,5.28\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "patheraser",
+      "key": "",
+      "name": "Path Eraser",
+      "summary": "Rub out part of a path."
+    },
+    {
+      "group": "Brush Tools",
+      "how": [
+        "Scrub back and forth between two open ends to join them."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"1.92,20.64 12,7.2\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"22.08,20.64 12,7.2\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><circle cx=\"12\" cy=\"7.2\" r=\"2.16\" fill=\"currentColor\"/><circle cx=\"1.92\" cy=\"20.64\" r=\"1.44\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><circle cx=\"22.08\" cy=\"20.64\" r=\"1.44\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "join",
+      "key": "",
+      "name": "Join",
+      "summary": "Join two loose ends of a line."
+    },
+    {
+      "group": null,
+      "how": [
+        "Drag to draw from a corner; hold {alt} to draw from the centre, {Shift} for a square or circle.",
+        "While drawing a polygon or star, {↑} and {↓} add or take away sides or points.",
+        "Click without dragging to type an exact size.",
+        "Press and hold the tool, or right-click it, to pick another shape: Rectangle ({M}), Ellipse ({L}), Polygon, Star or Line ({\\})."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3.36\" y=\"5.28\" width=\"17.28\" height=\"13.44\" rx=\"1\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "shape",
+      "key": "M",
+      "name": "Shapes",
+      "summary": "Draw a rectangle, ellipse, polygon, star or line."
+    },
+    {
+      "group": null,
+      "how": [
+        "Drag anywhere to turn the selection about its centre. {Shift} turns in 45° steps.",
+        "Click first to move the point it turns around.",
+        "Hold {alt} as you let go to keep the original and add a turned copy. Then {cmd}{D} repeats it: a quick way to make a ring.",
+        "Double-click the tool for an exact angle."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"3,12 3.17,13.76 3.69,15.44 4.52,17 5.64,18.36 7,19.48 8.56,20.31 10.24,20.83 12,21 13.76,20.83 15.44,20.31 17,19.48 18.36,18.36 19.48,17 20.31,15.44 20.83,13.76 21,12 20.83,10.24 20.31,8.56 19.48,7 18.36,5.64 17,4.52 15.44,3.69 13.76,3.17 12,3 10.24,3.17 8.56,3.69 7,4.52 5.64,5.64 3,7.99\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"3,3 3,8 7.99,8\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "rotate",
+      "key": "Shift+R",
+      "name": "Rotate",
+      "summary": "Turn the selection round a point you choose."
+    },
+    {
+      "group": "Shape Builder Tools",
+      "how": [
+        "Select the overlapping shapes, then drag across the parts you want joined.",
+        "Click one part to make it a shape of its own.",
+        "Hold {alt} and drag across a part to take it away."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polygon points=\"15.36,12 15.11,13.86 14.4,15.6 13.25,17.09 11.76,18.24 10.02,18.95 8.16,19.2 6.3,18.95 4.56,18.24 3.07,17.09 1.92,15.6 1.21,13.86 0.96,12 1.21,10.14 1.92,8.4 3.07,6.91 4.56,5.76 6.3,5.05 8.16,4.8 10.02,5.05 11.76,5.76 13.25,6.91 14.4,8.4 15.11,10.14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polygon points=\"23.04,12 22.79,13.86 22.08,15.6 20.93,17.09 19.44,18.24 17.7,18.95 15.84,19.2 13.98,18.95 12.24,18.24 10.75,17.09 9.6,15.6 8.89,13.86 8.64,12 8.89,10.14 9.6,8.4 10.75,6.91 12.24,5.76 13.98,5.05 15.84,4.8 17.7,5.05 19.44,5.76 20.93,6.91 22.08,8.4 22.79,10.14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polygon points=\"12,5.91 13.4,7.06 14.46,8.52 15.13,10.2 15.36,12 15.13,13.8 14.46,15.48 13.4,16.94 12,18.09 12,18.09 10.6,16.94 9.54,15.48 8.87,13.8 8.64,12 8.87,10.2 9.54,8.52 10.6,7.06 12,5.91\" fill=\"currentColor\"/></svg>",
+      "id": "shapebuilder",
+      "key": "Shift+M",
+      "name": "Shape Builder",
+      "summary": "Make one shape out of overlapping ones."
+    },
+    {
+      "group": "Shape Builder Tools",
+      "how": [
+        "Draw a cut right across a filled shape to part it.",
+        "Hold {alt} as you start for a straight cut.",
+        "With shapes selected it cuts only those; with nothing selected, anything it crosses."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polygon points=\"17.28,1.44 22.56,6.72 18.72,10.56 13.44,5.28\" fill=\"currentColor\"/><polygon points=\"13.44,5.28 18.72,10.56 2.4,21.6\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "knife",
+      "key": "K",
+      "name": "Knife",
+      "summary": "Cut filled shapes in two."
+    },
+    {
+      "group": null,
+      "how": [
+        "Select a fill, then drag across it in the direction you want the stitches to go.",
+        "{Shift} keeps to 15° steps. {Esc} when you're done.",
+        "Stitches that follow the shape's direction, like the length of a leaf, catch the light better."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"2.4,21 22.08,21\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"2.4,21.12 18.72,4.8\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"10.04,13.48 10.4,13.87 10.75,14.27 11.07,14.69 11.38,15.12 11.66,15.57 11.92,16.03 12.16,16.5 12.38,16.99 12.57,17.48 12.73,17.98 12.88,18.5 12.99,19.01 13.08,19.54 13.15,20.06 13.19,20.59 13.2,21.12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "angle",
+      "key": "G",
+      "name": "Fill Angle",
+      "summary": "Set the direction a fill's stitches run."
+    },
+    {
+      "group": "Eyedropper Tools",
+      "how": [
+        "Select what you want to change, then click the object whose look you want.",
+        "{Shift}-click to take only the thread colour.",
+        "{alt}-click to go the other way: the object you click takes the selection's look."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polygon points=\"16.8,1.44 22.56,7.2 19.68,10.08 13.92,4.32\" fill=\"currentColor\"/><polyline points=\"11.04,4.8 19.2,12.96\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"13.44,7.2 4.8,15.84 3.36,20.64 8.16,19.2 16.8,10.56\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"3.36,20.64 1.44,22.56\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "eyedropper",
+      "key": "E",
+      "name": "Eyedropper",
+      "summary": "Give the selection another object's thread and stitch settings."
+    },
+    {
+      "group": "Eyedropper Tools",
+      "how": [
+        "Drag between two points to read the distance, the angle, and the width and height.",
+        "The ends snap to points and edges. {Shift} keeps to 45° steps.",
+        "Measuring never changes your design."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polygon points=\"1,8 23,8 23,16 1,16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"5,7.68 5,12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"9,7.68 9,10.56\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"13,7.68 13,12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"17,7.68 17,10.56\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"21,7.68 21,12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "measure",
+      "key": "I",
+      "name": "Measure",
+      "summary": "Measure distances and angles on your design."
+    },
+    {
+      "group": null,
+      "how": [
+        "Click where the text should go, and type. {Return} starts a new line; {Esc} finishes.",
+        "Click lettering to edit it.",
+        "Select a path first, then click it, to set your text along it.",
+        "Choose the font and size in the **Lettering** panel. Keep letters at least 5 mm tall to sew clearly."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"4.32,3 19.68,3\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"4,2.88 4,5.76\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"20,2.88 20,5.76\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"12,2.88 12,21.6\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"8.64,22 15.36,22\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "text",
+      "key": "T",
+      "name": "Type",
+      "summary": "Add lettering."
+    }
+  ],
+  "version": "0.1.13"
+}

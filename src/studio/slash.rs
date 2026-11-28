@@ -7,9 +7,11 @@ use crate::agent::{AgentKind, Entry};
 use crate::app::Studio;
 use crate::theme::{pal_ui, space};
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Stroke, Vec2};
+use zigzag::{i18n::tr, tr, trn};
 
 /// A command: its name (without the slash), whether it takes a choice,
-/// and what it does.
+/// and what it does. (What it takes and does are shown translated:
+/// `tr(c.about)`.)
 pub struct Command {
     pub name: &'static str,
     pub takes: Option<&'static str>,
@@ -88,8 +90,8 @@ fn choices(
     let default = |name: &str, current: bool| {
         (
             "default".to_string(),
-            "Default".to_string(),
-            format!("Whatever {name} uses on its own"),
+            tr("Default").to_string(),
+            tr!("Whatever {agent} uses on its own", agent = name),
             current,
         )
     };
@@ -105,7 +107,7 @@ fn choices(
             if let Some(n) = now
                 && !out.iter().any(|c| c.0.eq_ignore_ascii_case(&n))
             {
-                out.push((n.clone(), n, "Chosen by name".into(), true));
+                out.push((n.clone(), n, tr("Chosen by name").into(), true));
             }
             out
         }
@@ -124,7 +126,7 @@ fn choices(
             .map(|m| {
                 let on = studio.agent.hist_id.as_deref() == Some(m.id.as_str());
                 let title = if m.title.is_empty() {
-                    "Untitled chat".to_string()
+                    tr("Untitled chat").to_string()
                 } else {
                     m.title.clone()
                 };
@@ -183,8 +185,8 @@ pub fn rows(studio: &mut Studio, prompt: &str, ctx: &egui::Context) -> Vec<Row> 
         .filter(|c| c.name.starts_with(&body.to_lowercase()))
         .map(|c| Row {
             label: format!("/{}", c.name),
-            hint: c.takes.unwrap_or("").to_string(),
-            about: c.about.to_string(),
+            hint: c.takes.map_or("", tr).to_string(),
+            about: tr(c.about).to_string(),
             fill: if c.takes.is_some() {
                 format!("/{} ", c.name)
             } else {
@@ -222,20 +224,25 @@ impl Studio {
         let Some(cmd) = command(name) else {
             say(
                 self,
-                format!("There's no /{name} command. Type / to see them."),
+                tr!("There's no /{name} command. Type / to see them.", name = name),
             );
             return;
         };
         match cmd.name {
             "model" if arg.is_empty() => {
-                let now = self.agent.model().unwrap_or("its default").to_string();
-                say(
-                    self,
-                    format!(
-                        "{} is on {now}. Type /model and a name to change it.",
-                        self.agent.kind.name()
+                let agent = self.agent.kind.name();
+                let said = match self.agent.model() {
+                    Some(model) => tr!(
+                        "{agent} is on {model}. Type /model and a name to change it.",
+                        agent = agent,
+                        model = model
                     ),
-                );
+                    None => tr!(
+                        "{agent} is on its default model. Type /model and a name to change it.",
+                        agent = agent
+                    ),
+                };
+                say(self, said);
             }
             "model" => {
                 let list = choices(self, "model", ctx);
@@ -247,37 +254,46 @@ impl Studio {
                     .map(|c| c.0.clone())
                     .unwrap_or_else(|| arg.to_string());
                 let model = (pick != "default").then_some(pick);
-                let shown = model.clone().unwrap_or_else(|| "its default model".into());
+                let shown = model.clone();
                 let note = self.agent.set_model(model, ctx);
-                say(
-                    self,
-                    format!(
-                        "{} will use {shown} from the next message.",
-                        self.agent.kind.name()
+                let agent = self.agent.kind.name();
+                let said = match shown {
+                    Some(model) => tr!(
+                        "{agent} will use {model} from the next message.",
+                        agent = agent,
+                        model = model
                     ),
-                );
+                    None => tr!(
+                        "{agent} will use its default model from the next message.",
+                        agent = agent
+                    ),
+                };
+                say(self, said);
                 if let Some(n) = note {
                     say(self, n);
                 }
             }
             "effort" if arg.is_empty() => {
-                let now = self.agent.effort().unwrap_or("its default").to_string();
-                say(
-                    self,
-                    format!("Effort is {now}. Type /effort and a level to change it."),
-                );
+                let said = match self.agent.effort() {
+                    Some(effort) => tr!(
+                        "Effort is {effort}. Type /effort and a level to change it.",
+                        effort = effort
+                    ),
+                    None => tr("Effort is its default. Type /effort and a level to change it.").into(),
+                };
+                say(self, said);
             }
             "effort" => {
                 let arg = arg.to_lowercase();
                 if arg == "default" {
                     self.agent.set_effort(None);
-                    say(self, "Effort is back to the default.".into());
+                    say(self, tr("Effort is back to the default.").into());
                 } else if self.agent.efforts(ctx).contains(&arg) {
                     self.agent.set_effort(Some(arg.clone()));
-                    say(self, format!("Effort {arg} from the next message."));
+                    say(self, tr!("Effort {effort} from the next message.", effort = arg));
                 } else {
                     let all = self.agent.efforts(ctx).join(", ");
-                    say(self, format!("Effort can be {all} or default."));
+                    say(self, tr!("Effort can be {efforts} or default.", efforts = all));
                 }
             }
             "agent" => {
@@ -286,10 +302,10 @@ impl Studio {
                 });
                 match want {
                     Some(k) if k == self.agent.kind => {
-                        say(self, format!("Already talking to {}.", k.name()));
+                        say(self, tr!("Already talking to {agent}.", agent = k.name()));
                     }
                     Some(k) => self.agent.set_kind(k),
-                    None => say(self, "Type /agent codex, /agent claude or /agent antigravity.".into()),
+                    None => say(self, tr("Type /agent codex, /agent claude or /agent antigravity.").into()),
                 }
             }
             "history" if arg.is_empty() => {
@@ -297,11 +313,12 @@ impl Studio {
                 say(
                     self,
                     if n == 0 {
-                        "No earlier chats about this design yet.".into()
+                        tr("No earlier chats about this design yet.").into()
                     } else {
-                        format!(
-                            "{n} earlier chat{} about this design: type /history and pick one, or use the clock above.",
-                            if n == 1 { "" } else { "s" }
+                        trn!(
+                            "{n} earlier chat about this design: type /history and pick one, or use the clock above.",
+                            "{n} earlier chats about this design: type /history and pick one, or use the clock above.",
+                            n = n
                         )
                     },
                 );
@@ -314,7 +331,7 @@ impl Studio {
                     .map(|m| m.id.clone());
                 match pick {
                     Some(id) => self.open_chat(&id),
-                    None => say(self, "There's no such chat about this design.".into()),
+                    None => say(self, tr("There's no such chat about this design.").into()),
                 }
             }
             "new" => self.agent.new_chat(),
@@ -329,17 +346,21 @@ impl Studio {
                     self.tabs.list[i].chat = chat;
                     say(
                         self,
-                        format!("Stopped {} working on {name}.", self.agent.kind.name()),
+                        tr!(
+                            "Stopped {agent} working on {name}.",
+                            agent = self.agent.kind.name(),
+                            name = name
+                        ),
                     );
                 } else {
-                    say(self, "The agent isn't working on anything.".into());
+                    say(self, tr("The agent isn't working on anything.").into());
                 }
             }
             "fix" => {
                 if self.agent.running() {
-                    say(self, "The agent is busy: /stop it first, or wait.".into());
+                    say(self, tr("The agent is busy: /stop it first, or wait.").into());
                 } else if self.issues.is_empty() {
-                    say(self, "The design has no problems to fix.".into());
+                    say(self, tr("The design has no problems to fix.").into());
                 } else {
                     self.fix_issues_with_agent(ctx);
                 }
@@ -348,8 +369,8 @@ impl Studio {
                 let list: Vec<String> = COMMANDS
                     .iter()
                     .map(|c| match c.takes {
-                        Some(t) => format!("/{} {t}: {}", c.name, c.about),
-                        None => format!("/{}: {}", c.name, c.about),
+                        Some(t) => format!("/{} {}: {}", c.name, tr(t), tr(c.about)),
+                        None => format!("/{}: {}", c.name, tr(c.about)),
                     })
                     .collect();
                 say(self, list.join("\n"));

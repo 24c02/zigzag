@@ -10,6 +10,7 @@ use zigzag::bezier::{self, BezPath};
 use zigzag::document::{CleanUp, CleanUpReport, Document};
 use zigzag::geom::P;
 use zigzag::pathtools::{self, End};
+use zigzag::{i18n::tr, tr, trn};
 
 /// Smooth's reach either side of the drag (screen points), as VectorCraft's.
 const SMOOTH_REACH: f64 = 12.0;
@@ -213,11 +214,11 @@ impl Studio {
         }
         let msg = match tool {
             Tool::Smooth => {
-                "Drag along a selected path to smooth it: fewer points, smoother curves · drag again for more"
+                tr("Drag along a selected path to smooth it: fewer points, smoother curves · drag again for more")
             }
-            Tool::PathEraser => "Drag across a selected path to erase that part of it",
+            Tool::PathEraser => tr("Drag across a selected path to erase that part of it"),
             _ => {
-                "Scrub between two open ends to join them (selected paths, or any) · an open path's own ends close it"
+                tr("Scrub between two open ends to join them (selected paths, or any) · an open path's own ends close it")
             }
         };
         self.hud(painter, rect, msg);
@@ -244,7 +245,7 @@ impl Studio {
                             let p = crate::theme::pal_ui(ui);
                             crate::theme::keep_together(ui, "smoothness", |ui| {
                                 ui.label(
-                                    egui::RichText::new("Smoothness")
+                                    egui::RichText::new(tr("Smoothness"))
                                         .size(12.0)
                                         .color(p.secondary),
                                 );
@@ -252,9 +253,9 @@ impl Studio {
                                     egui::Slider::new(&mut self.brush.smooth_tool, 0.0..=100.0)
                                         .show_value(false),
                                 )
-                                .on_hover_text(
+                                .on_hover_text(tr(
                                     "How far a stroke may move the path to smooth it: right for smoother, left to stay closer",
-                                );
+                                ));
                             });
                         });
                     });
@@ -265,7 +266,7 @@ impl Studio {
     fn finish_brushing(&mut self, tool: Tool, trail: &[P], px: f64) {
         let idx = self.sel_indices();
         if idx.is_empty() {
-            self.status = "Select a path first (or start the drag on one).".into();
+            self.status = tr("Select a path first (or start the drag on one).").into();
             return;
         }
         let uids: Vec<usize> = idx.iter().map(|&i| self.doc.shapes[i].uid).collect();
@@ -293,23 +294,23 @@ impl Studio {
             Ok(()) if result == (0, 0) => {
                 self.undo.pop();
                 self.status = if tool == Tool::Smooth {
-                    "Already smooth there.".into()
+                    tr("Already smooth there.").into()
                 } else {
-                    "Nothing of the selected paths under the eraser.".into()
+                    tr("Nothing of the selected paths under the eraser.").into()
                 };
             }
             Ok(()) => {
                 self.restore_selection(&uids);
                 let (changed, gone) = result;
                 self.status = match (tool, gone) {
-                    (Tool::Smooth, _) => format!("Smoothed {changed} path(s)."),
-                    (_, 0) => format!("Erased part of {changed} path(s)."),
-                    _ => format!("Erased {gone} path(s) entirely."),
+                    (Tool::Smooth, _) => trn!("Smoothed {n} path.", "Smoothed {n} paths.", n = changed),
+                    (_, 0) => trn!("Erased part of {n} path.", "Erased part of {n} paths.", n = changed),
+                    _ => trn!("Erased {n} path entirely.", "Erased {n} paths entirely.", n = gone),
                 };
             }
             Err(e) => {
                 self.undo.pop();
-                self.status = format!("Couldn't change the path: {e:#}");
+                self.status = tr!("Couldn't change the path: {error}", error = format!("{e:#}"));
             }
         }
     }
@@ -373,7 +374,7 @@ impl Studio {
         let pick = self.join_pick(JOIN_REACH / px);
         self.gesture = Gesture::default();
         let [(ua, ea, _), (ub, eb, _)] = pick[..] else {
-            self.status = "Scrub from one open end to another to join them.".into();
+            self.status = tr("Scrub from one open end to another to join them.").into();
             return;
         };
         let find = |s: &Studio, uid| s.doc.shapes.iter().position(|x| x.uid == uid);
@@ -388,14 +389,14 @@ impl Studio {
             Ok(()) => {
                 self.set_selection(&[joined]);
                 self.status = if ua == ub && ea.0 == eb.0 {
-                    "Closed the path.".into()
+                    tr("Closed the path.").into()
                 } else {
-                    "Joined.".into()
+                    tr("Joined.").into()
                 };
             }
             Err(e) => {
                 self.undo.pop();
-                self.status = format!("Couldn't join: {e:#}");
+                self.status = tr!("Couldn't join: {error}", error = format!("{e:#}"));
             }
         }
     }
@@ -444,11 +445,11 @@ impl Studio {
         use crate::dialog;
         let id = egui::Id::unique("simplify");
         dialog::show(ctx, id, dialog::Place::Top, |ui| {
-            dialog::heading(ui, "Simplify");
+            dialog::heading(ui, tr("Simplify"));
             ui.horizontal(|ui| {
                 let p = crate::theme::pal_ui(ui);
                 ui.label(
-                    egui::RichText::new("Fewer points")
+                    egui::RichText::new(tr("Fewer points"))
                         .size(12.0)
                         .color(p.secondary),
                 );
@@ -458,19 +459,19 @@ impl Studio {
                             .show_value(false)
                             .step_by(1.0),
                     )
-                    .on_hover_text("Left for fewer points, right to keep closer to the original");
+                    .on_hover_text(tr("Left for fewer points, right to keep closer to the original"));
                 if r.changed() {
                     d.auto = false;
                 }
                 ui.label(
-                    egui::RichText::new("More detail")
+                    egui::RichText::new(tr("More detail"))
                         .size(12.0)
                         .color(p.secondary),
                 );
             });
             if ui
-                .checkbox(&mut d.auto, "Auto-Simplify")
-                .on_hover_text("The level for the selection's size")
+                .checkbox(&mut d.auto, tr("Auto-Simplify"))
+                .on_hover_text(tr("The level for the selection's size"))
                 .changed()
                 && d.auto
             {
@@ -479,15 +480,24 @@ impl Studio {
             crate::theme::caption(
                 ui,
                 &if d.after < d.before {
-                    format!("{} points, {} after simplifying.", d.before, d.after)
+                    trn!(
+                        "{n} point, {after} after simplifying.",
+                        "{n} points, {after} after simplifying.",
+                        n = d.before,
+                        after = d.after
+                    )
                 } else {
-                    format!("{} points: already as simple as this level gets.", d.before)
+                    trn!(
+                        "{n} point: already as simple as this level gets.",
+                        "{n} points: already as simple as this level gets.",
+                        n = d.before
+                    )
                 },
             );
             dialog::buttons(ui, |ui| {
-                ok = dialog::primary(ui, "OK", true).clicked()
+                ok = dialog::primary(ui, tr("OK"), true).clicked()
                     || ui.input(|i| i.key_pressed(Key::Enter));
-                cancel = dialog::secondary(ui, "Cancel").clicked()
+                cancel = dialog::secondary(ui, tr("Cancel")).clicked()
                     || ui.input(|i| i.key_pressed(Key::Escape));
             });
         });
@@ -513,7 +523,12 @@ impl Studio {
                     *doc = after;
                     Ok(())
                 });
-                self.status = format!("Simplified: {} points, {} before.", d.after, d.before);
+                self.status = trn!(
+                    "Simplified: {n} point, {before} before.",
+                    "Simplified: {n} points, {before} before.",
+                    n = d.after,
+                    before = d.before
+                );
             }
             self.restore_selection(&uids);
             self.dirty = true;
@@ -564,7 +579,8 @@ impl Studio {
         let found = d.found.map(|f| f.1).unwrap_or_default();
         let (mut ok, mut cancel) = (false, false);
         let mut open = true;
-        egui::Window::new("Clean Up")
+        egui::Window::new(tr("Clean Up"))
+            .id(egui::Id::unique("clean-up-window"))
             .title_frame(crate::theme::title_frame(ctx))
             .open(&mut open)
             .resizable(false)
@@ -573,19 +589,19 @@ impl Studio {
             .show(ctx, |ui| {
                 let count = |n: usize| {
                     if n == 0 {
-                        " (none)".to_string()
+                        format!(" ({})", tr("none"))
                     } else {
                         format!(" ({n})")
                     }
                 };
                 ui.checkbox(
                     &mut d.opt.stray,
-                    format!("Stray points{}", count(found.stray)),
+                    format!("{}{}", tr("Stray points"), count(found.stray)),
                 )
-                .on_hover_text("Objects with only one point, or no size at all");
+                .on_hover_text(tr("Objects with only one point, or no size at all"));
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut d.opt.specks, "Objects smaller than")
-                        .on_hover_text("Too small to sew: they stitch as a knot");
+                    ui.checkbox(&mut d.opt.specks, tr("Objects smaller than"))
+                        .on_hover_text(tr("Too small to sew: they stitch as a knot"));
                     let mut mm = d.opt.speck / 10.0;
                     if ui
                         .add_enabled(
@@ -600,11 +616,11 @@ impl Studio {
                 });
                 ui.checkbox(
                     &mut d.opt.points,
-                    format!("Extra points{}", count(found.points)),
+                    format!("{}{}", tr("Extra points"), count(found.points)),
                 )
-                .on_hover_text(
+                .on_hover_text(tr(
                     "Points on top of each other, and points in the middle of straight lines",
-                );
+                ));
                 ui.add_space(space::S);
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width().max(240.0), 24.0),
@@ -614,12 +630,12 @@ impl Studio {
                         ok = ui
                             .add_enabled(
                                 found.total() > 0,
-                                egui::Button::new(egui::RichText::new("OK").color(Color32::WHITE))
+                                egui::Button::new(egui::RichText::new(tr("OK")).color(Color32::WHITE))
                                     .fill(accent),
                             )
                             .clicked()
                             || (found.total() > 0 && ui.input(|i| i.key_pressed(Key::Enter)));
-                        cancel = ui.button("Cancel").clicked()
+                        cancel = ui.button(tr("Cancel")).clicked()
                             || ui.input(|i| i.key_pressed(Key::Escape));
                     },
                 );
@@ -633,11 +649,11 @@ impl Studio {
             }) {
                 Ok(()) => {
                     self.set_selection(&[]);
-                    self.status = cleanup_summary(&done);
+                    self.status = cleanup_status(&done);
                 }
                 Err(e) => {
                     self.undo.pop();
-                    self.status = format!("Couldn't clean up: {e:#}");
+                    self.status = tr!("Couldn't clean up: {error}", error = format!("{e:#}"));
                 }
             }
         } else if !(cancel || !open) {
@@ -646,7 +662,28 @@ impl Studio {
     }
 }
 
-/// "Removed 2 stray points and 14 extra points."
+/// What Clean Up took out, in the status bar (in the interface's language:
+/// [`cleanup_summary`] is what agents are told).
+fn cleanup_status(r: &CleanUpReport) -> String {
+    let mut parts = Vec::new();
+    if r.stray > 0 {
+        parts.push(trn!("{n} stray point", "{n} stray points", n = r.stray));
+    }
+    if r.specks > 0 {
+        parts.push(trn!("{n} tiny object", "{n} tiny objects", n = r.specks));
+    }
+    if r.points > 0 {
+        parts.push(trn!("{n} extra point", "{n} extra points", n = r.points));
+    }
+    if parts.is_empty() {
+        tr("Nothing to clean up.").into()
+    } else {
+        tr!("Removed {list}.", list = parts.join(", "))
+    }
+}
+
+/// "Removed 2 stray point(s), 14 extra point(s)." (In English: agents
+/// are told it.)
 pub fn cleanup_summary(r: &CleanUpReport) -> String {
     let mut parts = Vec::new();
     if r.stray > 0 {

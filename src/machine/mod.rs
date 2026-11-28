@@ -3,5 +3,7 @@ pub mod profile;
 pub mod protocol;
 pub mod session;
 pub mod sim;
+pub mod usb;
 #[cfg(feature = "ble")]
 pub mod skitch;
+pub mod wlan;

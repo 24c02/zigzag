@@ -22,6 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use zigzag::{i18n::tr, tr, trn};
 
 /// The chats kept for one document; older ones go.
 pub const PER_DOCUMENT: usize = 20;
@@ -83,11 +84,11 @@ impl Meta {
     pub fn ago(&self) -> String {
         let s = now().saturating_sub(self.updated);
         match s {
-            0..60 => "just now".into(),
-            60..3600 => format!("{} min ago", s / 60),
-            3600..86400 => format!("{} h ago", s / 3600),
-            86400..172800 => "yesterday".into(),
-            _ => format!("{} days ago", s / 86400),
+            0..60 => tr("just now").into(),
+            60..3600 => tr!("{min} min ago", min = s / 60),
+            3600..86400 => tr!("{h} h ago", h = s / 3600),
+            86400..172800 => tr("yesterday").into(),
+            _ => trn!("{n} day ago", "{n} days ago", n = s / 86400),
         }
     }
 }
@@ -549,7 +550,7 @@ impl Studio {
             None => {
                 let Some(title) = a.log[..settled].iter().find_map(|e| match e {
                     Entry::You(t) => Some(t.clone()),
-                    Entry::Images(_) => Some("Image".to_string()),
+                    Entry::Images(_) => Some(tr("Image").to_string()),
                     // (Sent with canvas notes alone: the first of them.)
                     Entry::Notes(n) => n.first().cloned(),
                     _ => None,
@@ -660,7 +661,7 @@ impl Studio {
     pub(crate) fn open_chat(&mut self, id: &str) {
         if self.agent.running() {
             self.agent.log.push(Entry::Info(
-                "The agent is working: open an earlier chat once it's done.".into(),
+                tr("The agent is working: open an earlier chat once it's done.").into(),
             ));
             return;
         }
@@ -690,10 +691,10 @@ impl Studio {
         self.agent.doc_key = Some(m.doc.clone());
         self.agent.resume(m.session.clone(), m.agent);
         if m.agent != self.agent.kind {
-            self.agent.log.push(Entry::Info(format!(
-                "This chat was with {}: {} will start a new session from here.",
-                m.agent.name(),
-                self.agent.kind.name()
+            self.agent.log.push(Entry::Info(tr!(
+                "This chat was with {agent}: {now} will start a new session from here.",
+                agent = m.agent.name(),
+                now = self.agent.kind.name()
             )));
         }
     }

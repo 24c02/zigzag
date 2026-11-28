@@ -213,7 +213,7 @@ impl Studio {
         let (design, issues) = match d.result {
             Ok(x) => x,
             Err(e) => {
-                self.status = format!("Couldn't update the stitches ({e}); showing the last plan.");
+                self.status = zigzag::tr!("Couldn't update the stitches ({error}); showing the last plan.", error = e);
                 return;
             }
         };

@@ -45,6 +45,10 @@ pub enum Icon {
     /// The Rotate tool, as VectorCraft draws it (Lucide's rotate-ccw):
     /// most of a circle, round to an arrowhead at the top left.
     RotateTool,
+    /// Look again (Lucide's rotate-cw): the Rotate tool's arrow, mirrored.
+    Refresh,
+    /// Send (Lucide's send): a paper airplane, flying up and right.
+    PaperPlane,
     Target,
     LeftPanel,
     RightPanel,
@@ -940,6 +944,22 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, c: Color32) {
             pts.push(at(0.125, 0.333));
             p.add(Shape::line(pts, s));
             line(&[(0.125, 0.125), (0.125, 0.333), (0.333, 0.333)]);
+        }
+        Icon::PaperPlane => {
+            closed(&[(0.92, 0.08), (0.06, 0.42), (0.42, 0.58), (0.58, 0.94)], None);
+            line(&[(0.42, 0.58), (0.92, 0.08)]);
+        }
+        Icon::Refresh => {
+            let n = 28;
+            let mut pts: Vec<Pos2> = (0..=n)
+                .map(|k| {
+                    let a = PI - 1.75 * PI * k as f32 / n as f32;
+                    at(0.5 - 0.375 * a.cos(), 0.5 + 0.375 * a.sin())
+                })
+                .collect();
+            pts.push(at(0.875, 0.333));
+            p.add(Shape::line(pts, s));
+            line(&[(0.875, 0.125), (0.875, 0.333), (0.667, 0.333)]);
         }
         Icon::Target => {
             p.circle_stroke(at(0.5, 0.5), side * 0.3, s);

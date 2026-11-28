@@ -14,7 +14,9 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use zigzag::checks::Level;
 use zigzag::design;
 use zigzag::params::{FABRICS, Kind, Params, defaults, underlay};
+use zigzag::i18n::{tr, trc};
 use zigzag::svg::Geometry;
+use zigzag::{tr, trn};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PanelId {
@@ -107,6 +109,23 @@ pub fn divider(ui: &mut egui::Ui) {
 }
 pub const FLOAT_W: f32 = 300.0;
 
+/// A layer's name in its row, inside `rect`: a name too long for it ends
+/// in "…" rather than being cut off mid-letter.
+fn row_name(painter: &egui::Painter, rect: Rect, name: &str, color: Color32) {
+    if rect.width() <= 0.0 {
+        return;
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        name.to_string(),
+        egui::FontId::proportional(13.0),
+        color,
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
+    let galley = painter.layout_job(job);
+    let at = Pos2::new(rect.left(), rect.center().y - galley.size().y / 2.0);
+    painter.galley(at, galley, color);
+}
+
 /// Whether this is a touch screen, where nothing is hovered to find a
 /// dock's edge by: an iPad or Android device, or any screen touched since
 /// ZigZag started.
@@ -177,7 +196,7 @@ const DOCK_EDGE: f32 = 32.0;
 /// An on/off item in a panel's menu: its words where the other items'
 /// are, a box at the far right with a tick when it's on, and the whole
 /// row to click.
-fn menu_toggle(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
+pub(crate) fn menu_toggle(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
     // (A menu's items fill its width; this one asks for room at the right
     // for the box, beyond its words.)
     let words = egui::WidgetText::from(label)
@@ -314,6 +333,8 @@ impl PanelId {
         }
     }
 
+    /// Its name, in English: a saved layout's key too, so translated where
+    /// it's shown (`tr(id.title())`).
     pub fn title(self) -> &'static str {
         match self {
             PanelId::Objects => "Layers",
@@ -344,6 +365,12 @@ pub struct DockState {
     /// as the Threads panel does and embroidery software's object lists.
     /// Off by default: what's on top is at the top, as in Illustrator.
     pub layers_sewing_order: bool,
+    /// The Stitch panel keeps its stitch types to one row, the rest
+    /// behind "…" (its menu's Auto-Adjust); off, they all show, wrapping.
+    pub stitch_types_collapse: bool,
+    /// The stitch types' order in the Stitch panel, as dragged there (every
+    /// type; empty for the usual order). Kept until Window › Reset Panels.
+    pub stitch_order: Vec<Kind>,
     /// The floating Agent panel steps out of the way when you click the
     /// canvas or pick another tool (its menu's Auto-Hide); the
     /// Agent button brings it back. On by default.
@@ -420,6 +447,8 @@ impl Default for DockState {
             collapsed: [false; N],
             show_palette: false,
             layers_sewing_order: false,
+            stitch_types_collapse: true,
+            stitch_order: Vec::new(),
             agent_auto_hide: true,
             units: Default::default(),
             place: ALL.map(default_place),
@@ -546,6 +575,16 @@ impl DockState {
         d.right = v["right"].as_bool().unwrap_or(true);
         d.show_palette = v["show_palette"].as_bool().unwrap_or(false);
         d.layers_sewing_order = v["layers_sewing_order"].as_bool().unwrap_or(false);
+        d.stitch_types_collapse = v["stitch_types_collapse"].as_bool().unwrap_or(true);
+        d.stitch_order = v["stitch_order"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|n| n.as_str())
+                    .filter_map(|n| ALL_KINDS.iter().copied().find(|k| kind_name(*k) == n))
+                    .collect()
+            })
+            .unwrap_or_default();
         d.agent_auto_hide = v["agent_auto_hide"].as_bool().unwrap_or(true);
         d.units = v["units"]
             .as_str()
@@ -648,6 +687,8 @@ impl DockState {
             "right": self.right,
             "show_palette": self.show_palette,
             "layers_sewing_order": self.layers_sewing_order,
+            "stitch_types_collapse": self.stitch_types_collapse,
+            "stitch_order": self.stitch_order.iter().map(|k| kind_name(*k)).collect::<Vec<_>>(),
             "agent_auto_hide": self.agent_auto_hide,
             "units": self.units.suffix(),
             "task_bar": self.task_bar,
@@ -783,10 +824,12 @@ impl DockState {
         let path = self.path.take();
         let (show_palette, units) = (self.show_palette, self.units);
         let (layers_sewing_order, agent_auto_hide) = (self.layers_sewing_order, self.agent_auto_hide);
+        let stitch_types_collapse = self.stitch_types_collapse;
         *self = DockState {
             path,
             show_palette,
             layers_sewing_order,
+            stitch_types_collapse,
             agent_auto_hide,
             units,
             ..DockState::default()
@@ -818,9 +861,9 @@ impl Studio {
     /// ("Claude Code", "Codex").
     pub fn panel_name(&self, p: PanelId) -> &'static str {
         if p == PanelId::Agent {
-            if self.agent.setup_page() { "Setup" } else { self.agent.kind.name() }
+            if self.agent.setup_page() { tr("Setup") } else { self.agent.kind.name() }
         } else {
-            p.title()
+            tr(p.title())
         }
     }
 }
@@ -874,7 +917,11 @@ impl Studio {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
         resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{} panel", id.title()))
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                true,
+                tr!("{panel} panel", panel = tr(id.title())),
+            )
         });
         if let Some((what, figure)) = &detail {
             resp.clone().on_hover_text(format!("{what} · {figure}"));
@@ -946,7 +993,7 @@ impl Studio {
                 let a = painter.text(
                     Pos2::new(title_x, rect.center().y),
                     egui::Align2::LEFT_CENTER,
-                    "Agent:",
+                    tr("Agent:"),
                     font.clone(),
                     p.secondary,
                 );
@@ -987,17 +1034,17 @@ impl Studio {
                         Pos2::new(x + galley.size().x + 16.0, rect.bottom()),
                     );
                     let front = t == id;
-                    let tr = ui.interact(
+                    let tresp = ui.interact(
                         tab,
                         ui.make_persistent_id(("panel-tab", lead.index(), t.index())),
                         Sense::click_and_drag(),
                     );
-                    tr.widget_info(|| {
+                    tresp.widget_info(|| {
                         egui::WidgetInfo::selected(
                             egui::Role::Tab,
                             true,
                             front,
-                            format!("{} tab", t.title()),
+                            tr!("{panel} tab", panel = tr(t.title())),
                         )
                     });
                     if front {
@@ -1008,7 +1055,7 @@ impl Studio {
                             se: 0,
                         };
                         ui.painter().rect_filled(tab, r, p.dock);
-                    } else if tr.hovered() {
+                    } else if tresp.hovered() {
                         let r = egui::CornerRadius {
                             nw: 5,
                             ne: 5,
@@ -1022,11 +1069,11 @@ impl Studio {
                         galley,
                         if front { p.text } else { p.secondary },
                     );
-                    if tr.clicked() {
+                    if tresp.clicked() {
                         self.dock.active[lead.index()] = Some(t);
                         self.dock.collapsed[lead.index()] = false;
                     }
-                    if tr.drag_started_by(egui::PointerButton::Primary)
+                    if tresp.drag_started_by(egui::PointerButton::Primary)
                         && let Some(at) = ui.input(|i| i.pointer.press_origin())
                     {
                         self.begin_panel_drag(t, tab, at, false);
@@ -1080,7 +1127,7 @@ impl Studio {
             );
             let presp = ui.interact(pick, ui.make_persistent_id("agent-pick"), Sense::click());
             presp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, "Choose Agent")
+                egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Choose Agent"))
             });
             let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&presp));
             if presp.hovered() || open {
@@ -1096,7 +1143,7 @@ impl Studio {
                     use crate::agent::AgentKind;
                     // Setup: installing and signing in, for any of them.
                     let setup = self.agent.setup_page();
-                    if ui.add(egui::Button::new("Setup").selected(setup)).clicked() {
+                    if ui.add(egui::Button::new(tr("Setup")).selected(setup)).clicked() {
                         // (Leaving a sign-in for Setup stops it: Setup can
                         // start another.)
                         if matches!(self.agent.setup.step, crate::agent_setup::Step::SigningIn(_)) {
@@ -1134,7 +1181,7 @@ impl Studio {
                 Sense::click(),
             );
             cresp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, "Collapse to Icons")
+                egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Collapse to Icons"))
             });
             if cresp.hovered() {
                 ui.painter().rect_filled(crect, 4.0, p.hover);
@@ -1149,7 +1196,7 @@ impl Studio {
                 },
                 if cresp.hovered() { p.text } else { p.secondary },
             );
-            if cresp.on_hover_text("Collapse to icons").clicked() {
+            if cresp.on_hover_text(tr("Collapse to icons")).clicked() {
                 self.dock.iconic[side.side()] = true;
                 collapse_clicked = true;
             }
@@ -1160,7 +1207,11 @@ impl Studio {
             Sense::click(),
         );
         mresp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{} menu", id.title()))
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                true,
+                tr!("{panel} menu", panel = tr(id.title())),
+            )
         });
         // (Held open, for a screenshot that only shows it.)
         if self.dock_ui.peek_menu == Some(id)
@@ -1194,7 +1245,7 @@ impl Studio {
                 ui.make_persistent_id("agent-new-chat"),
                 if some { Sense::click() } else { Sense::hover() },
             );
-            nresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, some, "New Chat"));
+            nresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, some, tr("New Chat")));
             if some && nresp.hovered() {
                 ui.painter().rect_filled(nrect, 4.0, p.hover);
             }
@@ -1211,7 +1262,7 @@ impl Studio {
                 },
             );
             if nresp
-                .on_hover_text("New chat: the agent forgets this conversation")
+                .on_hover_text(tr("New chat: the agent forgets this conversation"))
                 .clicked()
             {
                 self.agent.new_chat();
@@ -1227,7 +1278,7 @@ impl Studio {
                 Sense::click(),
             );
             hresp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, "Chat History")
+                egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Chat History"))
             });
             let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&hresp));
             if hresp.hovered() || open {
@@ -1243,7 +1294,7 @@ impl Studio {
                     p.secondary
                 },
             );
-            let hresp = hresp.on_hover_text("Earlier chats about this design");
+            let hresp = hresp.on_hover_text(tr("Earlier chats about this design"));
             let mut pick: Option<String> = None;
             egui::Popup::menu(&hresp)
                 .align(egui::RectAlign::BOTTOM_END)
@@ -1253,21 +1304,26 @@ impl Studio {
                     let chats = self.doc_chats();
                     if chats.is_empty() {
                         ui.label(
-                            egui::RichText::new("No earlier chats about this design yet.")
+                            egui::RichText::new(tr("No earlier chats about this design yet."))
                                 .color(p.secondary),
                         );
                     }
                     for m in &chats {
                         let current = self.agent.hist_id.as_deref() == Some(m.id.as_str());
                         let title = if m.title.is_empty() {
-                            "Untitled chat"
+                            tr("Untitled chat")
                         } else {
                             &m.title
                         };
                         let text = format!("{title}  ·  {}", m.ago());
                         if ui
                             .add(egui::Button::new(text).selected(current).truncate())
-                            .on_hover_text(format!("{} · {} lines", m.agent.name(), m.entries))
+                            .on_hover_text(trn!(
+                                "{agent} · {n} line",
+                                "{agent} · {n} lines",
+                                n = m.entries,
+                                agent = m.agent.name()
+                            ))
                             .clicked()
                         {
                             pick = Some(m.id.clone());
@@ -1287,16 +1343,16 @@ impl Studio {
                 ui.set_min_width(170.0);
                 if id == PanelId::Agent {
                     // (Which agent: the name in the header.)
-                    if ui.button("New Chat").clicked() {
+                    if ui.button(tr("New Chat")).clicked() {
                         self.agent.new_chat();
                         ui.close();
                     }
                     // (Floating over the canvas, it can step out of the way.)
                     if self.dock.place_of(key) == Place::Float {
-                        if menu_toggle(ui, &mut self.dock.agent_auto_hide, "Auto-Hide")
-                            .on_hover_text(
+                        if menu_toggle(ui, &mut self.dock.agent_auto_hide, tr("Auto-Hide"))
+                            .on_hover_text(tr(
                                 "Put the panel away when you click the canvas or pick another tool. The Agent button brings it back, with a dot when there's a reply.",
-                            )
+                            ))
                             .clicked()
                         {
                             ui.close();
@@ -1305,10 +1361,21 @@ impl Studio {
                     ui.separator();
                 }
                 if id == PanelId::Objects {
-                    if menu_toggle(ui, &mut self.dock.layers_sewing_order, "List in Sewing Order")
-                        .on_hover_text(
+                    if menu_toggle(ui, &mut self.dock.layers_sewing_order, tr("List in Sewing Order"))
+                        .on_hover_text(tr(
                             "List the layers as they sew, the first at the top. Off: what's on top is at the top, as in Illustrator.",
-                        )
+                        ))
+                        .clicked()
+                    {
+                        ui.close();
+                    }
+                    ui.separator();
+                }
+                if id == PanelId::Stitch {
+                    if menu_toggle(ui, &mut self.dock.stitch_types_collapse, tr("Auto-Adjust"))
+                        .on_hover_text(tr(
+                            "Keep the stitch types to one row: those that don't fit are behind …. Off: they all show, on more rows.",
+                        ))
                         .clicked()
                     {
                         ui.close();
@@ -1316,15 +1383,15 @@ impl Studio {
                     ui.separator();
                 }
                 if id == PanelId::Threads {
-                    if menu_toggle(ui, &mut self.dock.show_palette, "Show Palette").clicked() {
+                    if menu_toggle(ui, &mut self.dock.show_palette, tr("Show Palette")).clicked() {
                         ui.close();
                     }
                     let name = self.palettes.name(self.palettes.source);
                     if ui
-                        .button(format!("Match All to {name}"))
-                        .on_hover_text(
+                        .button(tr!("Match All to {palette}", palette = name))
+                        .on_hover_text(tr(
                             "Change every color in the design to the nearest one in this palette",
-                        )
+                        ))
                         .clicked()
                     {
                         self.match_all_to_palette();
@@ -1334,7 +1401,7 @@ impl Studio {
                 }
                 if !alone {
                     if ui
-                        .button(if collapsed { "Expand" } else { "Collapse" })
+                        .button(if collapsed { tr("Expand") } else { tr("Collapse") })
                         .clicked()
                     {
                         self.dock.collapsed[key.index()] = !collapsed;
@@ -1344,9 +1411,9 @@ impl Studio {
                 }
                 let here = self.dock.place_of(key);
                 for (to, label) in [
-                    (Place::Left, "Dock Left"),
-                    (Place::Right, "Dock Right"),
-                    (Place::Float, "Float"),
+                    (Place::Left, tr("Dock Left")),
+                    (Place::Right, tr("Dock Right")),
+                    (Place::Float, tr("Float")),
                 ] {
                     if to != here && ui.button(label).clicked() {
                         if to == Place::Float {
@@ -1357,7 +1424,9 @@ impl Studio {
                         ui.close();
                     }
                 }
-                if tabs.is_some() && ui.button(format!("Separate {}", id.title())).clicked() {
+                if tabs.is_some()
+                    && ui.button(tr!("Separate {panel}", panel = tr(id.title()))).clicked()
+                {
                     // Out of the group, just below it.
                     let place = self.dock.place_of(key);
                     let group = self.dock.members(key);
@@ -1375,7 +1444,7 @@ impl Studio {
                     ui.close();
                 }
                 ui.separator();
-                if ui.button("Hide Panel").clicked() {
+                if ui.button(tr("Hide Panel")).clicked() {
                     self.dock.toggle(id);
                     self.dock_ui.flyout = None;
                     ui.close();
@@ -1681,7 +1750,7 @@ impl Studio {
             egui::WidgetInfo::labeled(
                 egui::Role::Splitter,
                 true,
-                format!("{} panel height", front.title()),
+                tr!("{panel} panel height", panel = tr(front.title())),
             )
         });
         if resp.hovered() || resp.dragged() {
@@ -1736,7 +1805,7 @@ impl Studio {
         if resp.double_clicked() {
             self.dock.heights[k] = None;
         }
-        resp.on_hover_text("Drag to set this panel's height; double-click to fit what's in it");
+        resp.on_hover_text(tr("Drag to set this panel's height; double-click to fit what's in it"));
     }
 
     /// A dock: its panels in a column, or (collapsed) a strip of icons.
@@ -1763,7 +1832,7 @@ impl Studio {
                 Sense::click(),
             );
             resp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, "Expand Panels")
+                egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Expand Panels"))
             });
             if resp.hovered() {
                 ui.painter().rect_filled(b, 4.0, p.hover);
@@ -1778,7 +1847,7 @@ impl Studio {
                 },
                 if resp.hovered() { p.text } else { p.secondary },
             );
-            if resp.on_hover_text("Expand the panels").clicked() {
+            if resp.on_hover_text(tr("Expand the panels")).clicked() {
                 self.dock.iconic[side.side()] = false;
                 self.dock_ui.flyout = None;
             }
@@ -1791,7 +1860,7 @@ impl Studio {
                     let (rect, r) =
                         ui.allocate_exact_size(Vec2::splat(30.0), Sense::click_and_drag());
                     r.widget_info(|| {
-                        egui::WidgetInfo::selected(egui::Role::Button, true, on, id.title())
+                        egui::WidgetInfo::selected(egui::Role::Button, true, on, tr(id.title()))
                     });
                     let bg = if on {
                         Some(if p.dark {
@@ -1822,7 +1891,7 @@ impl Studio {
                     {
                         self.begin_panel_drag(id, rect, at, false);
                     }
-                    if r.on_hover_text(id.title()).clicked() {
+                    if r.on_hover_text(tr(id.title())).clicked() {
                         self.dock_ui.flyout = if on { None } else { Some(id) };
                         // A tab opens with its group, itself in front.
                         let lead = self.dock.lead_of(id);
@@ -1889,7 +1958,7 @@ impl Studio {
                 let (r, resp) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), DIVIDER), Sense::drag());
                 resp.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Splitter, true, "Agent panel divider")
+                    egui::WidgetInfo::labeled(egui::Role::Splitter, true, tr("Agent panel divider"))
                 });
                 let on = resp.hovered() || resp.dragged();
                 if on && !self.dock.collapsed(lead) {
@@ -2172,10 +2241,11 @@ impl Studio {
         let window = ctx.content_rect();
         let panel = self.floating_rect(pos, d);
         for side in [Place::Left, Place::Right] {
+            let tools = crate::chrome::bars(&ctx).tools;
             let at_edge = match side {
                 Place::Left => {
-                    pos.x < window.left() + crate::chrome::TOOLS_W + DOCK_EDGE
-                        || panel.is_some_and(|r| r.left() < window.left() + crate::chrome::TOOLS_W)
+                    pos.x < window.left() + tools + DOCK_EDGE
+                        || panel.is_some_and(|r| r.left() < window.left() + tools)
                 }
                 _ => {
                     pos.x > window.right() - DOCK_EDGE
@@ -2217,7 +2287,7 @@ impl Studio {
                     painter.text(
                         r.left_center() + Vec2::new(10.0, 0.0),
                         egui::Align2::LEFT_CENTER,
-                        d.id.title(),
+                        tr(d.id.title()),
                         egui::FontId::proportional(12.0),
                         pal.text,
                     );
@@ -2481,7 +2551,7 @@ impl Studio {
                     ui.add_space(8.0);
                     caption(
                         ui,
-                        "No layers yet. Open or drop an SVG, add text, or draw with the pen.",
+                        tr("No layers yet. Open or drop an SVG, add text, or draw with the pen."),
                     );
                 }
                 for row in &rows[range] {
@@ -2644,17 +2714,11 @@ impl Studio {
                                 Pos2::new(rect.left() + indent + 44.0, rect.top()),
                                 Pos2::new(right - cw - 6.0, rect.bottom()),
                             );
-                            painter.with_clip_rect(name_rect).text(
-                                Pos2::new(name_rect.left(), rect.center().y),
-                                egui::Align2::LEFT_CENTER,
-                                // (Its name, or "Group" for one nobody
-                                // named, as Illustrator has "<Group>". How
-                                // many layers, and how many of them are under
-                                // this row, is in its tooltip.)
-                                &label,
-                                egui::FontId::proportional(13.0),
-                                fg,
-                            );
+                            // (Its name, or "Group" for one nobody named,
+                            // as Illustrator has "<Group>". How many layers,
+                            // and how many of them are under this row, is
+                            // in its tooltip.)
+                            row_name(painter, name_rect, &label, fg);
                             let on_chevron = resp
                                 .interact_pointer_pos()
                                 .is_some_and(|q| q.x < rect.left() + indent + 18.0);
@@ -2671,17 +2735,21 @@ impl Studio {
                                 group_click = Some(members.clone());
                             }
                             resp.on_hover_text(if part.len() < whole.len() {
-                                format!(
-                                    "{label}: {} layers, {} stitches. Click to select them. (In the file they're grouped with {} more, listed apart: other layers are sewn between.)",
-                                    part.len(),
-                                    fmt_int(stitches),
-                                    whole.len() - part.len()
+                                trn!(
+                                    "{label}: {n} layer, {stitches} stitches. Click to select them. (In the file they're grouped with {more} more, listed apart: other layers are sewn between.)",
+                                    "{label}: {n} layers, {stitches} stitches. Click to select them. (In the file they're grouped with {more} more, listed apart: other layers are sewn between.)",
+                                    n = part.len(),
+                                    label = label,
+                                    stitches = fmt_int(stitches),
+                                    more = whole.len() - part.len()
                                 )
                             } else {
-                                format!(
-                                    "{label}: {} layers, {} stitches. Click to select the group.",
-                                    members.len(),
-                                    fmt_int(stitches)
+                                trn!(
+                                    "{label}: {n} layer, {stitches} stitches. Click to select the group.",
+                                    "{label}: {n} layers, {stitches} stitches. Click to select the group.",
+                                    n = members.len(),
+                                    label = label,
+                                    stitches = fmt_int(stitches)
                                 )
                             })
                             .context_menu(|ui| self.object_menu_items(ui));
@@ -2774,9 +2842,9 @@ impl Studio {
                     };
                     let right = rect.right() - 8.0;
                     let count_text = if hidden {
-                        "hidden".to_string()
+                        tr("hidden").to_string()
                     } else if kind == Kind::Skip {
-                        "off".to_string()
+                        tr("off").to_string()
                     } else {
                         fmt_int(count)
                     };
@@ -2825,7 +2893,7 @@ impl Studio {
                             })
                             .inner;
                         out.response.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Layer name")
+                            egui::WidgetInfo::labeled(egui::Role::TextInput, true, tr("Layer name"))
                         });
                         if *fresh {
                             // Just opened: the keyboard, and the whole name
@@ -2848,13 +2916,7 @@ impl Studio {
                             renamed = Some((!escaped).then(|| (uid, text.clone())));
                         }
                     } else {
-                        painter.with_clip_rect(name_rect).text(
-                            Pos2::new(name_rect.left(), rect.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            &label,
-                            egui::FontId::proportional(13.0),
-                            name_color,
-                        );
+                        row_name(painter, name_rect, &label, name_color);
                     }
                     // A double-click on the name itself renames it (as in
                     // Illustrator's Layers). One click only selects, however
@@ -2880,7 +2942,7 @@ impl Studio {
                         drag_start = Some(if selected && all_sel.len() > 1 {
                             (
                                 all_sel.iter().copied().collect(),
-                                format!("{} layers", all_sel.len()),
+                                trn!("{n} layer", "{n} layers", n = all_sel.len()),
                                 None,
                             )
                         } else {
@@ -3005,30 +3067,30 @@ impl Studio {
         theme::hline(ui);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            let add = icon_button(ui, Icon::Plus, "Add", false, theme::PANEL_ICON);
+            let add = icon_button(ui, Icon::Plus, tr("Add"), false, theme::PANEL_ICON);
             egui::Popup::menu(&add).show(|ui| {
-                if ui.button("Add Text…").clicked() {
+                if ui.button(tr("Add Text…")).clicked() {
                     self.open_text_window();
                 }
-                if ui.button("Place…").clicked() {
+                if ui.button(tr("Place…")).clicked() {
                     self.run_action(crate::commands::Action::Place);
                 }
-                if ui.button("Draw with Pen").clicked() {
+                if ui.button(tr("Draw with Pen")).clicked() {
                     self.set_tool(Tool::Pen);
                 }
             });
             let has = !self.sel_indices().is_empty();
             ui.add_enabled_ui(has, |ui| {
-                if icon_button(ui, Icon::Minus, "Delete", false, theme::PANEL_ICON).clicked() {
+                if icon_button(ui, Icon::Minus, tr("Delete"), false, theme::PANEL_ICON).clicked() {
                     self.delete_selection();
                 }
                 ui.add_space(theme::space::S);
                 // Up the list is up the stack, sewn later; in sewing
                 // order it's sewn earlier.
                 let (up, down) = if self.dock.layers_sewing_order {
-                    (("Sew earlier", -1), ("Sew later", 1))
+                    ((tr("Sew earlier"), -1), (tr("Sew later"), 1))
                 } else {
-                    (("Sew later", 1), ("Sew earlier", -1))
+                    ((tr("Sew later"), 1), (tr("Sew earlier"), -1))
                 };
                 if icon_button(ui, Icon::ArrowUp, up.0, false, theme::PANEL_ICON).clicked() {
                     self.move_selected(up.1);
@@ -3039,10 +3101,7 @@ impl Studio {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let n = self.doc.shapes.len();
-                caption(
-                    ui,
-                    format!("{n} {}", if n == 1 { "layer" } else { "layers" }),
-                );
+                caption(ui, trn!("{n} layer", "{n} layers", n = n));
             });
         });
         // (Less the list as it was drawn, not as it was asked for.)
@@ -3161,9 +3220,9 @@ impl Studio {
                     self.set_selection(&[at]);
                 }
                 self.names = self.doc.object_names();
-                self.status = format!("Renamed to {name}.");
+                self.status = tr!("Renamed to {name}.", name = name);
             }
-            Err(e) => self.status = format!("Couldn't rename it: {e}."),
+            Err(e) => self.status = tr!("Couldn't rename it: {error}.", error = e),
         }
     }
 
@@ -3171,16 +3230,16 @@ impl Studio {
         use crate::commands::Action as A;
         use crate::flyout::{RowIcon, menu_heading, menu_row, menu_separator};
         let Some(i) = self.sel_index() else {
-            ui.label("Nothing selected");
+            ui.label(tr("Nothing selected"));
             return;
         };
         ui.set_min_width(240.0);
         ui.spacing_mut().item_spacing.y = 0.0;
         // Stitch types, each with its icon; a square beside the current one.
-        menu_heading(ui, "Stitch Type");
+        menu_heading(ui, tr("Stitch Type"));
         let current = self.doc.shapes[i].params.kind.unwrap_or(Kind::Fill);
         for k in allowed_kinds(&self.doc.shapes[i]) {
-            if menu_row(ui, RowIcon::Kind(k), kind_name(k), "", current == k, true).clicked() {
+            if menu_row(ui, RowIcon::Kind(k), kind_label(k), "", current == k, true).clicked() {
                 self.set_kind_selected(k);
                 ui.close();
             }
@@ -3189,25 +3248,25 @@ impl Studio {
         self.action_row(
             ui,
             A::Duplicate,
-            "Duplicate",
+            tr("Duplicate"),
             RowIcon::Icon(Icon::Duplicate),
         );
-        self.action_row(ui, A::Copy, "Copy", RowIcon::None);
-        self.action_row(ui, A::Paste, "Paste", RowIcon::None);
+        self.action_row(ui, A::Copy, tr("Copy"), RowIcon::None);
+        self.action_row(ui, A::Paste, tr("Paste"), RowIcon::None);
         menu_separator(ui);
-        self.action_row(ui, A::Group, "Group", RowIcon::None);
-        self.action_row(ui, A::Ungroup, "Ungroup", RowIcon::None);
+        self.action_row(ui, A::Group, tr("Group"), RowIcon::None);
+        self.action_row(ui, A::Ungroup, tr("Ungroup"), RowIcon::None);
         menu_separator(ui);
-        self.action_row(ui, A::FlipH, "Flip Horizontal", RowIcon::Icon(Icon::FlipH));
-        self.action_row(ui, A::FlipV, "Flip Vertical", RowIcon::Icon(Icon::FlipV));
+        self.action_row(ui, A::FlipH, tr("Flip Horizontal"), RowIcon::Icon(Icon::FlipH));
+        self.action_row(ui, A::FlipV, tr("Flip Vertical"), RowIcon::Icon(Icon::FlipV));
         // The arrows point where it goes in the Layers list.
         let (last, first) = if self.dock.layers_sewing_order {
             (Icon::ArrowDown, Icon::ArrowUp)
         } else {
             (Icon::ArrowUp, Icon::ArrowDown)
         };
-        self.action_row(ui, A::BringToFront, "Sew Last", RowIcon::Icon(last));
-        self.action_row(ui, A::SendToBack, "Sew First", RowIcon::Icon(first));
+        self.action_row(ui, A::BringToFront, tr("Sew Last"), RowIcon::Icon(last));
+        self.action_row(ui, A::SendToBack, tr("Sew First"), RowIcon::Icon(first));
         // One path drawing several shapes: offer to split it up.
         let compound = match &self.doc.shapes[i].geometry {
             zigzag::svg::Geometry::Fill { rings, .. } => rings.len() > 1,
@@ -3218,7 +3277,7 @@ impl Studio {
             self.action_row(
                 ui,
                 A::ReleaseCompound,
-                "Release Compound Path",
+                tr("Release Compound Path"),
                 RowIcon::None,
             );
         }
@@ -3228,7 +3287,7 @@ impl Studio {
             self.action_row(
                 ui,
                 A::AddOutline,
-                "Add Outline",
+                tr("Add Outline"),
                 RowIcon::Icon(Icon::AddOutline),
             );
         } else if self.outline_index(i).is_some() {
@@ -3236,12 +3295,12 @@ impl Studio {
             self.action_row(
                 ui,
                 A::RemoveOutline,
-                "Remove Outline",
+                tr("Remove Outline"),
                 RowIcon::Icon(Icon::NoOutline),
             );
         }
         menu_separator(ui);
-        if menu_row(ui, RowIcon::Icon(Icon::Close), "Delete", "", false, true).clicked() {
+        if menu_row(ui, RowIcon::Icon(Icon::Close), tr("Delete"), "", false, true).clicked() {
             self.delete_selection();
             ui.close();
         }
@@ -3253,7 +3312,7 @@ impl Studio {
         let p = pal_ui(ui);
         if self.issues.is_empty() {
             egui::Frame::new().inner_margin(ISSUE_PAD).show(ui, |ui| {
-                caption(ui, "No problems found.");
+                caption(ui, tr("No problems found."));
             });
             return;
         }
@@ -3321,7 +3380,7 @@ impl Studio {
                             egui::WidgetInfo::labeled(
                                 egui::Role::Button,
                                 true,
-                                format!("Issue: {name}"),
+                                tr!("Issue: {name}", name = name),
                             )
                         });
                         if r.hovered() {
@@ -3354,8 +3413,13 @@ impl Studio {
                 // (The group, or the run of it that Layers lists as one.)
                 .find(|g| self.group_members(g) == sel || self.group_run(g, i) == sel)
             {
-                Some(g) => format!("{} · {count} objects", self.group_label(g)),
-                None => format!("{count} objects"),
+                Some(g) => trn!(
+                    "{group} · {n} object",
+                    "{group} · {n} objects",
+                    n = count,
+                    group = self.group_label(g)
+                ),
+                None => trn!("{n} object", "{n} objects", n = count),
             }
         } else {
             self.names.get(i).cloned().unwrap_or_default()
@@ -3369,7 +3433,11 @@ impl Studio {
             .iter()
             .map(|&j| self.design.per_shape.get(j).copied().unwrap_or(0))
             .sum();
-        Some((what, format!("{} stitches", fmt_int(stitches))))
+        // (The count as `fmt_int` writes it: "12,480".)
+        Some((
+            what,
+            trn!("{count} stitch", "{count} stitches", n = stitches, count = fmt_int(stitches)),
+        ))
     }
 
     fn stitch_body(&mut self, ui: &mut egui::Ui) {
@@ -3378,7 +3446,8 @@ impl Studio {
         // (A shape selected with its own outline is the shape.)
         let subjects = self.subjects();
         let Some(&i) = subjects.first() else {
-            stitch_type_guide(ui);
+            let collapse = self.dock.stitch_types_collapse;
+            stitch_type_guide(ui, collapse, &mut self.dock.stitch_order);
             return;
         };
         let count = subjects.len();
@@ -3386,37 +3455,64 @@ impl Studio {
         if count > 1 {
             caption(
                 ui,
-                format!("Showing {name}'s settings. Stitch types apply to all."),
+                tr!("Showing {name}'s settings. Stitch types apply to all.", name = name),
             );
         }
         // The stitch type: the main decision for every object.
         let allowed = allowed_kinds(&self.doc.shapes[i]);
         let current = self.doc.shapes[i].params.kind.unwrap_or(Kind::Fill);
+        // (All selected sewn the same way: then clicking it again turns them
+        // off. Mixed, it makes them all this type, as any other tile does.)
+        let all_current = subjects
+            .iter()
+            .all(|&j| self.doc.shapes[j].params.kind.unwrap_or(Kind::Fill) == current);
         let filled = matches!(self.doc.shapes[i].geometry, Geometry::Fill { .. });
         let mut kind_clicked = None;
-        // Tiles in four even columns that fill the width.
+        // Tiles in four even columns that fill the width; three in a
+        // narrow panel, so each name has room.
         let gap = theme::space::XS;
-        let tile_w = ((ui.available_width() - 3.0 * gap) / 4.0).floor();
+        let cols = if theme::narrow(ui) { 3 } else { 4 };
+        let tile_w = ((ui.available_width() - (cols - 1) as f32 * gap) / cols as f32).floor();
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(gap);
             // (Every type, always in the same place: the ones this object
             // can't take are dimmed, and say why.)
-            for row in crate::widgets::ALL_KINDS.chunks(4) {
+            // (In the order the row has them, as dragged there. No tile for
+            // Off: the stitch type in use, clicked again, turns it off.)
+            let kinds: Vec<Kind> =
+                crate::widgets::in_order(&crate::widgets::ALL_KINDS, &self.dock.stitch_order)
+                    .into_iter()
+                    .filter(|&k| k != Kind::Skip)
+                    .collect();
+            for row in kinds.chunks(cols) {
                 ui.horizontal(|ui| {
                     for &k in row {
                         if !allowed.contains(&k) {
                             kind_tile(ui, k, false, false, tile_w, 52.0)
                                 .on_hover_text(crate::widgets::kind_unavailable(k));
-                        } else if kind_tile(ui, k, k == current, true, tile_w, 52.0)
-                            .on_hover_text(kind_help(k, filled))
-                            .clicked()
-                        {
-                            kind_clicked = Some(k);
+                        } else {
+                            let on = k == current;
+                            let r = kind_tile(ui, k, on, true, tile_w, 52.0);
+                            let r = if on && all_current {
+                                r.on_hover_text(format!(
+                                    "{}\n{}",
+                                    kind_help(k, filled),
+                                    tr("Click again to turn its stitching off.")
+                                ))
+                            } else {
+                                r.on_hover_text(kind_help(k, filled))
+                            };
+                            if r.clicked() {
+                                kind_clicked = Some(if on && all_current { Kind::Skip } else { k });
+                            }
                         }
                     }
                 });
             }
         });
+        if current == Kind::Skip {
+            caption(ui, tr("Off: not stitched. Pick a stitch type to stitch it."));
+        }
         if let Some(k) = kind_clicked {
             self.set_kind_selected(k);
         }
@@ -3443,10 +3539,10 @@ impl Studio {
         let pr = &mut self.doc.shapes[i].params;
         let left_out = form_for(ui, "stitch-form", advanced, |fm| match current {
             Kind::Fill => {
-                fm.row("Angle", |ui, lid| {
+                fm.row(tr("Angle"), |ui, lid| {
                     let shown = pr.angle.unwrap_or(defaults::FILL_ANGLE);
                     let mut v = shown;
-                    ui.spacing_mut().slider_width = 100.0;
+                    ui.spacing_mut().slider_width = theme::slider_w(ui, 100.0);
                     let r = ui
                         .add(
                             egui::Slider::new(&mut v, -90.0..=90.0)
@@ -3467,8 +3563,8 @@ impl Studio {
                         pr.angle = Some(v);
                     }
                     if ui
-                        .add(egui::Button::new("Draw").small())
-                        .on_hover_text("Drag across the shape to set the angle (G)")
+                        .add(egui::Button::new(tr("Draw")).small())
+                        .on_hover_text(tr("Drag across the shape to set the angle (G)"))
                         .clicked()
                     {
                         to_angle_tool = true;
@@ -3476,47 +3572,47 @@ impl Studio {
                 });
                 value_row(
                     fm,
-                    "Spacing",
+                    tr("Spacing"),
                     &mut pr.spacing,
                     f.fill_spacing,
                     0.15..=0.8,
                     " mm",
                     0.01,
-                    "Row spacing: smaller is denser",
+                    tr("Row spacing: smaller is denser"),
                 );
                 if fm.advanced(pr.len.is_some()) {
                     value_row(
                         fm,
-                        "Length",
+                        tr("Length"),
                         &mut pr.len,
                         f.fill_len,
                         1.5..=7.0,
                         " mm",
                         0.1,
-                        "Longest stitch in a row",
+                        tr("Longest stitch in a row"),
                     );
                 }
                 if fm.advanced(pr.pull.is_some()) {
                     value_row(
                         fm,
-                        "Pull comp.",
+                        tr("Pull comp."),
                         &mut pr.pull,
                         f.fill_pull,
                         0.0..=0.6,
                         " mm",
                         0.05,
-                        "Extends rows at the edges to counter fabric pulling in",
+                        tr("Extends rows at the edges to counter fabric pulling in"),
                     );
                 }
                 if fm.advanced(pr.underlay.is_some()) {
-                    fm.row("Underlay", |ui, _| {
+                    fm.row(tr("Underlay"), |ui, _| {
                         underlay_box(
                             ui,
                             pr,
                             if f.fill_edge_walk {
-                                "Edge walk + rows"
+                                tr("Edge walk + rows")
                             } else {
-                                "Stabilizing rows"
+                                tr("Stabilizing rows")
                             },
                         )
                     });
@@ -3528,25 +3624,25 @@ impl Studio {
                 if fm.advanced(pr.len.is_some()) {
                     value_row(
                         fm,
-                        "Length",
+                        tr("Length"),
                         &mut pr.len,
                         f.run_len,
                         1.0..=5.0,
                         " mm",
                         0.1,
-                        "Longest stitch along the motif",
+                        tr("Longest stitch along the motif"),
                     );
                 }
             }
             Kind::Satin => {
                 if filled {
-                    fm.row("Shape", |ui, _| {
+                    fm.row(tr("Shape"), |ui, _| {
                         let mut border = pr.is_border();
                         if theme::segmented(
                             ui,
                             "satin-shape",
                             &mut border,
-                            &[(false, "Column"), (true, "Border")],
+                            &[(false, tr("Column")), (true, tr("Border"))],
                         ) {
                             pr.border = border.then_some(true);
                         }
@@ -3556,17 +3652,17 @@ impl Studio {
                 // with seams and satin piled three deep than columns do. An
                 // object that has them can be put back.)
                 if filled && !pr.is_border() && pr.satin_overlap() {
-                    fm.row("Columns", |ui, _| {
+                    fm.row(trc("satin", "Columns"), |ui, _| {
                         let mut overlap = pr.satin_overlap();
                         let r = ui.scope(|ui| {
                             theme::segmented(
                                 ui,
                                 "satin-columns",
                                 &mut overlap,
-                                &[(false, "Strokes"), (true, "Overlapping")],
+                                &[(false, tr("Strokes")), (true, tr("Overlapping"))],
                             )
                         });
-                        r.response.on_hover_text("This text is set to overlapping strokes, which are no longer offered: they leave more seams and piled satin than columns. Strokes puts it back.");
+                        r.response.on_hover_text(tr("This text is set to overlapping strokes, which are no longer offered: they leave more seams and piled satin than columns. Strokes puts it back."));
                         if r.inner {
                             pr.overlap = overlap.then_some(true);
                         }
@@ -3581,7 +3677,7 @@ impl Studio {
                     && !pr.satin_overlap()
                     && fm.advanced(pr.cut.is_some() || pr.mitred.is_some())
                 {
-                    fm.row("Corners", |ui, _| {
+                    fm.row(tr("Corners"), |ui, _| {
                         // (0 Auto, 1 Mitred, 2 Cut.)
                         let mut how: u8 = if pr.satin_cut() {
                             2
@@ -3595,10 +3691,14 @@ impl Studio {
                                 ui,
                                 "satin-corners",
                                 &mut how,
-                                &[(0, "Auto"), (1, "Mitred"), (2, "Cut")],
+                                &[
+                                    (0, tr("Auto")),
+                                    (1, trc("corners", "Mitred")),
+                                    (2, trc("corners", "Cut")),
+                                ],
                             )
                         });
-                        r.response.on_hover_text("Mitred: each stroke of a letter is its own column, and where two meet at a corner both end on the line between them. Cut: the shape is cut into columns where its strokes part, corners squared, one stroke running on and the other ending against it. Auto: mitred, unless a corner is too sharp for a mitre to sew cleanly (the point of a V) or a join can't be read clearly, when it's cut. Cut is the default.");
+                        r.response.on_hover_text(tr("Mitred: each stroke of a letter is its own column, and where two meet at a corner both end on the line between them. Cut: the shape is cut into columns where its strokes part, corners squared, one stroke running on and the other ending against it. Auto: mitred, unless a corner is too sharp for a mitre to sew cleanly (the point of a V) or a join can't be read clearly, when it's cut. Cut is the default."));
                         if r.inner {
                             // (Cut, the default, is nothing set.)
                             pr.cut = (how != 2).then_some(false);
@@ -3606,7 +3706,7 @@ impl Studio {
                         }
                     });
                 }
-                fm.row("Stitch", |ui, _| {
+                fm.row(tr("Stitch"), |ui, _| {
                     use zigzag::stitch::satin::SatinStyle;
                     let mut st = pr.satin_style();
                     if theme::segmented(
@@ -3614,16 +3714,16 @@ impl Studio {
                         "satin-stitch",
                         &mut st,
                         &[
-                            (SatinStyle::Plain, "Satin"),
-                            (SatinStyle::SStitch, "S-stitch"),
-                            (SatinStyle::Zigzag, "Zig-zag"),
+                            (SatinStyle::Plain, tr("Satin")),
+                            (SatinStyle::SStitch, tr("S-stitch")),
+                            (SatinStyle::Zigzag, tr("Zig-zag")),
                         ],
                     ) {
                         pr.style = (st != SatinStyle::Plain).then_some(st);
                     }
                 });
                 if fm.advanced(pr.colors.is_some()) {
-                    fm.row("Threads", |ui, _| {
+                    fm.row(tr("Threads"), |ui, _| {
                     // Multicolor satin: the threads across the column.
                     let mut colors = pr.colors.clone().unwrap_or_default();
                     let mut changed = false;
@@ -3633,7 +3733,7 @@ impl Studio {
                     if colors.len() < 4
                         && ui
                             .add(egui::Button::new("+").small())
-                            .on_hover_text("Add a thread: the column is split across its width, one strip per thread")
+                            .on_hover_text(tr("Add a thread: the column is split across its width, one strip per thread"))
                             .clicked()
                     {
                         let last = colors.last().copied().unwrap_or(color_now);
@@ -3646,7 +3746,7 @@ impl Studio {
                     if !colors.is_empty()
                         && ui
                             .add(egui::Button::new("−").small())
-                            .on_hover_text("Remove the last thread")
+                            .on_hover_text(tr("Remove the last thread"))
                             .clicked()
                     {
                         colors.pop();
@@ -3656,7 +3756,7 @@ impl Studio {
                         changed = true;
                     }
                     if colors.is_empty() {
-                        caption(ui, "one");
+                        caption(ui, tr("one"));
                     }
                     if changed {
                         pr.colors = (colors.len() >= 2).then_some(colors);
@@ -3667,7 +3767,7 @@ impl Studio {
                 if !filled || pr.is_border() {
                     value_row(
                         fm,
-                        "Width",
+                        tr("Width"),
                         &mut pr.width,
                         default_width,
                         0.6..=10.0,
@@ -3678,34 +3778,34 @@ impl Studio {
                 }
                 value_row(
                     fm,
-                    "Density",
+                    tr("Density"),
                     &mut pr.spacing,
                     f.satin_spacing,
                     0.2..=1.0,
                     " mm",
                     0.01,
-                    "Distance between zigzags (auto-adjusted for width unless set)",
+                    tr("Distance between zigzags (auto-adjusted for width unless set)"),
                 );
                 if fm.advanced(pr.pull.is_some()) {
                     value_row(
                         fm,
-                        "Pull comp.",
+                        tr("Pull comp."),
                         &mut pr.pull,
                         f.satin_pull,
                         0.0..=0.6,
                         " mm",
                         0.05,
-                        "Extra width per side; satins pull in narrower than drawn",
+                        tr("Extra width per side; satins pull in narrower than drawn"),
                     );
                 }
                 if fm.advanced(pr.satin_underlay.is_some() || pr.underlay.is_some()) {
-                    fm.row("Underlay", |ui, _| {
+                    fm.row(tr("Underlay"), |ui, _| {
                     let mut auto = pr.satin_underlay.is_none() && pr.underlay_on();
                     if ui
-                        .checkbox(&mut auto, "Automatic")
-                        .on_hover_text(format!(
-                            "None under {} mm on this fabric, center walk to 4 mm, contour + zigzag above",
-                            zigzag::params::fmt_num(f.satin_underlay_from)
+                        .checkbox(&mut auto, tr("Automatic"))
+                        .on_hover_text(tr!(
+                            "None under {width} mm on this fabric, center walk to 4 mm, contour + zigzag above",
+                            width = zigzag::params::fmt_num(f.satin_underlay_from)
                         ))
                         .changed()
                     {
@@ -3722,18 +3822,18 @@ impl Studio {
                         for (bit, name, tip) in [
                             (
                                 underlay::CENTER,
-                                "Center",
-                                "A run down the middle: anchors narrow columns",
+                                trc("underlay", "Center"),
+                                tr("A run down the middle: anchors narrow columns"),
                             ),
                             (
                                 underlay::CONTOUR,
-                                "Contour",
-                                "Runs just inside both edges: crisp edges on wide columns",
+                                tr("Contour"),
+                                tr("Runs just inside both edges: crisp edges on wide columns"),
                             ),
                             (
                                 underlay::ZIGZAG,
-                                "Zigzag",
-                                "Sparse zigzag: lifts and supports wide columns",
+                                tr("Zigzag"),
+                                tr("Sparse zigzag: lifts and supports wide columns"),
                             ),
                         ] {
                             let mut on = current_ul & bit != 0;
@@ -3749,12 +3849,12 @@ impl Studio {
                     });
                 }
                 if fm.advanced(pr.short_stitches.is_some()) {
-                    fm.row("Curves", |ui, _| {
+                    fm.row(tr("Curves"), |ui, _| {
                         let mut short = pr.short_stitches_on();
                         if ui
-                            .checkbox(&mut short, "Short stitches")
+                            .checkbox(&mut short, tr("Short stitches"))
                             .on_hover_text(
-                                "Shortens every other stitch on the inside of tight curves",
+                                tr("Shortens every other stitch on the inside of tight curves"),
                             )
                             .changed()
                         {
@@ -3764,11 +3864,11 @@ impl Studio {
                 }
 
                 if fm.advanced(pr.even.is_some()) {
-                    fm.row("Zigzag", |ui, _| {
+                    fm.row(tr("Zigzag"), |ui, _| {
                     let mut even = pr.satin_even();
                     if ui
-                        .checkbox(&mut even, "Even")
-                        .on_hover_text("Each step along the column is shared between the stitch over and the stitch back, so both slant the same. Off: one stitch goes straight across and the next takes the whole step.")
+                        .checkbox(&mut even, tr("Even"))
+                        .on_hover_text(tr("Each step along the column is shared between the stitch over and the stitch back, so both slant the same. Off: one stitch goes straight across and the next takes the whole step."))
                         .changed()
                     {
                         pr.even = (even != defaults::SATIN_EVEN).then_some(even);
@@ -3777,7 +3877,7 @@ impl Studio {
                 }
 
                 if fm.advanced(pr.lean.is_some()) {
-                    fm.row("Lean", |ui, lid| {
+                    fm.row(tr("Lean"), |ui, lid| {
                     let mut v = pr.satin_lean();
                     let r = ui
                         .add(
@@ -3788,7 +3888,7 @@ impl Studio {
                                 .suffix("°"),
                         )
                         .labelled_by(lid)
-                        .on_hover_text("How far the stitches lean from square across the column. A few degrees stops them sinking between a knit's rows; more shows a slant, like a leaf's veins.");
+                        .on_hover_text(tr("How far the stitches lean from square across the column. A few degrees stops them sinking between a knit's rows; more shows a slant, like a leaf's veins."));
                     if r.changed() {
                         pr.lean = (v != 0.0).then_some(v);
                     }
@@ -3796,13 +3896,13 @@ impl Studio {
                 }
 
                 if fm.advanced(pr.split.is_some()) {
-                    fm.row("Auto split", |ui, lid| {
+                    fm.row(tr("Auto split"), |ui, lid| {
                         let mut on = pr.satin_split().is_some();
                         if ui
                             .checkbox(&mut on, "")
                             .labelled_by(lid)
                             .on_hover_text(
-                                "Split stitches longer than this so wide columns don't snag",
+                                tr("Split stitches longer than this so wide columns don't snag"),
                             )
                             .changed()
                         {
@@ -3817,7 +3917,7 @@ impl Studio {
                                     .suffix(" mm"),
                             );
                             r.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::Role::Slider, true, "Split length")
+                                egui::WidgetInfo::labeled(egui::Role::Slider, true, tr("Split length"))
                             });
                             if r.changed() {
                                 pr.split = Some(v);
@@ -3827,31 +3927,31 @@ impl Studio {
                 }
             }
             Kind::Contour => {
-                fm.row("Style", |ui, _| {
+                fm.row(tr("Style"), |ui, _| {
                     let mut spiral = pr.spiral == Some(true);
                     if theme::segmented(
                         ui,
                         "contour-style",
                         &mut spiral,
-                        &[(false, "Rings"), (true, "Spiral")],
+                        &[(false, tr("Rings")), (true, tr("Spiral"))],
                     ) {
                         pr.spiral = spiral.then_some(true);
                     }
                 });
                 value_row(
                     fm,
-                    "Spacing",
+                    tr("Spacing"),
                     &mut pr.spacing,
                     defaults::CONTOUR_SPACING,
                     0.25..=1.5,
                     " mm",
                     0.05,
-                    "Distance between the outline-following rows",
+                    tr("Distance between the outline-following rows"),
                 );
                 if fm.advanced(pr.len.is_some()) {
                     value_row(
                         fm,
-                        "Length",
+                        tr("Length"),
                         &mut pr.len,
                         f.run_len,
                         1.0..=5.0,
@@ -3864,40 +3964,40 @@ impl Studio {
             Kind::Blanket => {
                 value_row(
                     fm,
-                    "Spacing",
+                    tr("Spacing"),
                     &mut pr.spacing,
                     defaults::BLANKET_SPACING,
                     1.0..=6.0,
                     " mm",
                     0.1,
-                    "Distance between prongs",
+                    tr("Distance between prongs"),
                 );
                 value_row(
                     fm,
-                    "Prong",
+                    tr("Prong"),
                     &mut pr.width,
                     defaults::BLANKET_WIDTH,
                     0.8..=6.0,
                     " mm",
                     0.1,
-                    "Prong length",
+                    tr("Prong length"),
                 );
             }
             Kind::Applique => {
                 value_row(
                     fm,
-                    "Cover",
+                    tr("Cover"),
                     &mut pr.width,
                     defaults::APPLIQUE_WIDTH,
                     1.5..=6.0,
                     " mm",
                     0.1,
-                    "Satin cover width",
+                    tr("Satin cover width"),
                 );
                 if fm.advanced(pr.spacing.is_some()) {
                     value_row(
                         fm,
-                        "Density",
+                        tr("Density"),
                         &mut pr.spacing,
                         f.satin_spacing,
                         0.2..=1.0,
@@ -3907,25 +4007,25 @@ impl Studio {
                     );
                 }
                 if fm.advanced(pr.underlay.is_some()) {
-                    fm.row("Underlay", |ui, _| underlay_box(ui, pr, "Under the cover"));
+                    fm.row(tr("Underlay"), |ui, _| underlay_box(ui, pr, tr("Under the cover")));
                 }
             }
             Kind::Manual => {}
             Kind::Meander => {
                 value_row(
                     fm,
-                    "Spacing",
+                    tr("Spacing"),
                     &mut pr.spacing,
                     defaults::MEANDER_SPACING,
                     1.0..=8.0,
                     " mm",
                     0.1,
-                    "How close the wandering line comes to itself",
+                    tr("How close the wandering line comes to itself"),
                 );
                 if fm.advanced(pr.len.is_some()) {
                     value_row(
                         fm,
-                        "Length",
+                        tr("Length"),
                         &mut pr.len,
                         f.run_len,
                         1.0..=5.0,
@@ -3936,31 +4036,31 @@ impl Studio {
                 }
             }
             Kind::Ripple => {
-                fm.row("Style", |ui, _| {
+                fm.row(tr("Style"), |ui, _| {
                     let mut spiral = pr.spiral == Some(true);
                     if theme::segmented(
                         ui,
                         "ripple-style",
                         &mut spiral,
-                        &[(false, "Rings"), (true, "Spiral")],
+                        &[(false, tr("Rings")), (true, tr("Spiral"))],
                     ) {
                         pr.spiral = spiral.then_some(true);
                     }
                 });
                 value_row(
                     fm,
-                    "Spacing",
+                    tr("Spacing"),
                     &mut pr.spacing,
                     defaults::RIPPLE_SPACING,
                     0.5..=6.0,
                     " mm",
                     0.1,
-                    "Distance between the rows",
+                    tr("Distance between the rows"),
                 );
                 if fm.advanced(pr.len.is_some()) {
                     value_row(
                         fm,
-                        "Length",
+                        tr("Length"),
                         &mut pr.len,
                         f.run_len,
                         1.0..=5.0,
@@ -3973,13 +4073,13 @@ impl Studio {
             Kind::Cross => {
                 value_row(
                     fm,
-                    "Cell",
+                    tr("Cell"),
                     &mut pr.cell,
                     defaults::CROSS_CELL,
                     1.0..=8.0,
                     " mm",
                     0.1,
-                    "Size of each X",
+                    tr("Size of each X"),
                 );
             }
             Kind::Tartan => {
@@ -3990,13 +4090,13 @@ impl Studio {
                 let mut remove = None;
                 let n = sett.len();
                 for (k, (c, w)) in sett.iter_mut().enumerate() {
-                    fm.row(if k == 0 { "Stripes" } else { "" }, |ui, _| {
+                    fm.row(if k == 0 { tr("Stripes") } else { "" }, |ui, _| {
                         changed |= ui.color_edit_button_srgb(c).changed();
                         changed |= ui.add(crate::units::drag_mm(w, 0.5..=30.0, 0.1)).changed();
                         if n > 1
                             && ui
                                 .add(egui::Button::new("−").small())
-                                .on_hover_text("Remove this stripe")
+                                .on_hover_text(tr("Remove this stripe"))
                                 .clicked()
                         {
                             remove = Some(k);
@@ -4006,8 +4106,8 @@ impl Studio {
                 fm.row("", |ui, _| {
                     if sett.len() < 8
                         && ui
-                            .add(egui::Button::new("+ Stripe").small())
-                            .on_hover_text("The stripes repeat mirrored: a b c b a b c…")
+                            .add(egui::Button::new(tr("+ Stripe")).small())
+                            .on_hover_text(tr("The stripes repeat mirrored: a b c b a b c…"))
                             .clicked()
                     {
                         let last = sett.last().map(|s| s.0).unwrap_or(color_now);
@@ -4022,7 +4122,7 @@ impl Studio {
                 if changed {
                     pr.sett = Some(sett);
                 }
-                fm.row("Angle", |ui, lid| {
+                fm.row(tr("Angle"), |ui, lid| {
                     let mut v = pr.angle.unwrap_or(0.0);
                     let r = ui
                         .add(egui::DragValue::new(&mut v).range(-90.0..=90.0).suffix("°"))
@@ -4034,20 +4134,20 @@ impl Studio {
                 if fm.advanced(pr.spacing.is_some()) {
                     value_row(
                         fm,
-                        "Spacing",
+                        tr("Spacing"),
                         &mut pr.spacing,
                         f.fill_spacing,
                         0.2..=0.8,
                         " mm",
                         0.01,
-                        "Row spacing within each stripe",
+                        tr("Row spacing within each stripe"),
                     );
                 }
             }
             Kind::Run => {
                 value_row(
                     fm,
-                    "Length",
+                    tr("Length"),
                     &mut pr.len,
                     f.run_len,
                     1.0..=5.0,
@@ -4055,15 +4155,15 @@ impl Studio {
                     0.1,
                     "",
                 );
-                fm.row("Passes", |ui, _| {
+                fm.row(tr("Passes"), |ui, _| {
                     let mut r = pr.run_repeats();
-                    if theme::segmented(ui, "passes", &mut r, &[(1, "Single"), (3, "Triple")]) {
+                    if theme::segmented(ui, "passes", &mut r, &[(1, tr("Single")), (3, tr("Triple"))]) {
                         pr.repeats = Some(r);
                     }
                 });
             }
             Kind::Skip => fm.wide(|ui| {
-                caption(ui, "This object won't be stitched.");
+                caption(ui, tr("This object won't be stitched."));
             }),
         });
         if to_angle_tool {
@@ -4087,9 +4187,9 @@ impl Studio {
         // the labels' column.)
         let reset = ui
             .horizontal(|ui| {
-                ui.add_space(theme::LABEL_W + theme::space::S);
-                ui.add(egui::Button::new("Reset to Defaults").small())
-                    .on_hover_text("Back to the fabric's defaults for this stitch type")
+                ui.add_space(theme::control_indent(ui));
+                ui.add(egui::Button::new(tr("Reset to Defaults")).small())
+                    .on_hover_text(tr("Back to the fabric's defaults for this stitch type"))
                     .clicked()
             })
             .inner;
@@ -4126,10 +4226,10 @@ impl Studio {
         let mut clear: Option<Marker> = None;
         form_for(ui, "sewing-form", advanced, |fm| {
             fm.advanced(set);
-            fm.row("Sewing", |ui, _| {
+            fm.row(tr("Sewing"), |ui, _| {
                 for (m, label, set) in [
-                    (Marker::Start, "Start", pr.start.is_some()),
-                    (Marker::End, "End", pr.end.is_some()),
+                    (Marker::Start, trc("marker", "Start"), pr.start.is_some()),
+                    (Marker::End, tr("End"), pr.end.is_some()),
                 ] {
                     let on = picking == Some(m);
                     let text = egui::RichText::new(label).color(if set && !on {
@@ -4141,10 +4241,10 @@ impl Studio {
                         .add(egui::Button::new(text).selected(on).small())
                         .on_hover_text(match m {
                             Marker::Start => {
-                                "Click on the outline where this object should start sewing (drag the marker to move it)"
+                                tr("Click on the outline where this object should start sewing (drag the marker to move it)")
                             }
                             Marker::End => {
-                                "Click on the outline where this object should finish (the thread goes on from there)"
+                                tr("Click on the outline where this object should finish (the thread goes on from there)")
                             }
                         });
                     if r.clicked() {
@@ -4156,8 +4256,8 @@ impl Studio {
                 }
                 if (pr.start.is_some() || pr.end.is_some())
                     && ui
-                        .add(egui::Button::new("Clear").small())
-                        .on_hover_text("Let the planner choose where to start and end")
+                        .add(egui::Button::new(tr("Clear")).small())
+                        .on_hover_text(tr("Let the planner choose where to start and end"))
                         .clicked()
                 {
                     pr.start = None;
@@ -4166,24 +4266,24 @@ impl Studio {
                 }
                 ui.add_space(theme::space::S);
                 let mut before = pr.trim_before == Some(true);
-                if ui.checkbox(&mut before, "Trim Before")
-                    .on_hover_text("Cut before this object if a thread is running; turn off to let the planner decide")
+                if ui.checkbox(&mut before, tr("Trim Before"))
+                    .on_hover_text(tr("Cut before this object if a thread is running; turn off to let the planner decide"))
                     .changed()
                 {
                     trim_before = Some(before);
                 }
                 let mut trim = pr.trim == Some(true);
                 if ui
-                    .checkbox(&mut trim, "Trim After")
-                    .on_hover_text("Cut the thread after this object, even if the next one is close")
+                    .checkbox(&mut trim, tr("Trim After"))
+                    .on_hover_text(tr("Cut the thread after this object, even if the next one is close"))
                     .changed()
                 {
                     pr.trim = trim.then_some(true);
                 }
                 let mut stop = pr.stop == Some(true);
                 if ui
-                    .checkbox(&mut stop, "Stop")
-                    .on_hover_text("Pause the machine after this object (to lay foam, or trim appliqué fabric)")
+                    .checkbox(&mut stop, tr("Stop"))
+                    .on_hover_text(tr("Pause the machine after this object (to lay foam, or trim appliqué fabric)"))
                     .changed()
                 {
                     pr.stop = stop.then_some(true);
@@ -4203,13 +4303,15 @@ impl Studio {
         if let Some(m) = pick {
             self.view_tools.marker_pick = m;
             if let Some(m) = m {
-                self.status = format!(
-                    "Click on the object's outline where it should {}. Esc cancels.",
-                    match m {
-                        Marker::Start => "start sewing",
-                        Marker::End => "finish",
+                self.status = match m {
+                    Marker::Start => {
+                        tr("Click on the object's outline where it should start sewing. Esc cancels.")
                     }
-                );
+                    Marker::End => {
+                        tr("Click on the object's outline where it should finish. Esc cancels.")
+                    }
+                }
+                .into();
             }
         }
         0
@@ -4222,7 +4324,7 @@ impl Studio {
         ui.spacing_mut().item_spacing.y = 0.0;
         let p = pal_ui(ui);
         if self.design.blocks.is_empty() {
-            caption(ui, "Nothing to sew yet.");
+            caption(ui, tr("Nothing to sew yet."));
             return;
         }
         let selected = self.sel_indices();
@@ -4279,10 +4381,10 @@ impl Studio {
                 ),
                 egui::StrokeKind::Inside,
             );
-            let (_, name, number) = crate::threads::nearest(self.view_tools.brand, blk.color);
+            let (_, name, number) = crate::threads::named(self.view_tools.brand, blk.color);
             let name = crate::threads::label(name, number);
             let label = if stop {
-                format!("{name} · stop")
+                tr!("{thread} · stop", thread = name)
             } else {
                 name
             };
@@ -4307,7 +4409,7 @@ impl Studio {
                 .iter()
                 .filter_map(|&i| self.names.get(i).cloned())
                 .collect();
-            if swr.on_hover_text("Change this block's thread").clicked() {
+            if swr.on_hover_text(tr("Change this block's thread")).clicked() {
                 pick = Some(objects.clone());
                 let w = crate::threads::PICKER_W + 2.0 * theme::space::M;
                 picker = Some(Pos2::new(
@@ -4315,7 +4417,7 @@ impl Studio {
                     rect.top() - theme::space::M,
                 ));
             } else if resp
-                .on_hover_text(format!("Sews: {}", names.join(", ")))
+                .on_hover_text(tr!("Sews: {objects}", objects = names.join(", ")))
                 .clicked()
             {
                 pick = Some(objects);
@@ -4336,9 +4438,10 @@ impl Studio {
         let usual = zigzag::document::Settings::default();
         let left_out = form_for(ui, "doc-form", advanced, |fm: &mut Form| {
             self.machine_rows(fm);
-            fm.row("Fabric", |ui, lid| {
+            // (`FABRICS`' names and notes are the library's: translated here.)
+            fm.row(tr("Fabric"), |ui, lid| {
                 egui::ComboBox::from_id_salt("fabric")
-                    .selected_text(fabric.name)
+                    .selected_text(tr(fabric.name))
                     .width(ui.available_width().min(170.0))
                     .truncate()
                     .show_ui(ui, |ui| {
@@ -4346,14 +4449,14 @@ impl Studio {
                             ui.selectable_value(
                                 &mut self.doc.settings.fabric,
                                 f.id.to_string(),
-                                f.name,
+                                tr(f.name),
                             )
-                            .on_hover_text(f.about);
+                            .on_hover_text(tr(f.about));
                         }
                     })
                     .response
                     .labelled_by(lid)
-                    .on_hover_text(fabric.about);
+                    .on_hover_text(tr(fabric.about));
             });
             // The hoops to choose from: the machine's, then the standard
             // ones. Any other size is a custom hoop.
@@ -4363,11 +4466,11 @@ impl Studio {
                 .iter()
                 .position(|x| zigzag::machine::profile::same_hoop(x.0, here));
             let custom = self.hoop_custom || listed.is_none();
-            fm.row("Hoop", |ui, lid| {
+            fm.row(tr("Hoop"), |ui, lid| {
                 egui::ComboBox::from_id_salt("hoop")
                     .selected_text(match listed {
                         Some(k) if !self.hoop_custom => hoops[k].1.as_str(),
-                        _ => "Custom",
+                        _ => trc("hoop", "Custom"),
                     })
                     .width(ui.available_width().min(170.0))
                     .truncate()
@@ -4385,10 +4488,10 @@ impl Studio {
                         }
                         ui.separator();
                         if ui
-                            .selectable_label(custom, "Custom")
-                            .on_hover_text(
+                            .selectable_label(custom, trc("hoop", "Custom"))
+                            .on_hover_text(tr(
                                 "Any other frame: type its sewing field's width and height",
-                            )
+                            ))
                             .clicked()
                         {
                             self.hoop_custom = true;
@@ -4399,38 +4502,38 @@ impl Studio {
             });
             if custom {
                 // The sewing field of any other frame, width by height.
-                fm.row("Size", |ui, lid| {
+                fm.row(tr("Size"), |ui, lid| {
                     let (w, h) = &mut self.doc.settings.hoop;
                     let side = zigzag::document::HOOP_SIDE_MM;
                     ui.add(crate::units::drag_mm(w, side.clone(), 1.0))
                         .labelled_by(lid)
-                        .on_hover_text("Width of the hoop's sewing field");
+                        .on_hover_text(tr("Width of the hoop's sewing field"));
                     ui.label("×");
                     ui.add(crate::units::drag_mm(h, side, 1.0))
-                        .on_hover_text("Height of the hoop's sewing field")
+                        .on_hover_text(tr("Height of the hoop's sewing field"))
                         .widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::SpinButton, true, "Hoop height")
+                            egui::WidgetInfo::labeled(egui::Role::SpinButton, true, tr("Hoop height"))
                         });
                 });
             }
             if fm.advanced(self.doc.settings.remove_overlaps != usual.remove_overlaps) {
-                fm.row("Layers", |ui, _| {
-                    ui.checkbox(&mut self.doc.settings.remove_overlaps, "Remove overlaps")
-                        .on_hover_text(
+                fm.row(tr("Layers"), |ui, _| {
+                    ui.checkbox(&mut self.doc.settings.remove_overlaps, tr("Remove overlaps"))
+                        .on_hover_text(tr(
                             "Don't fill areas that objects on top will cover (keeps 0.5 mm of overlap)",
-                        );
+                        ));
                 });
             }
-            fm.row("Order", |ui, _| {
-                ui.checkbox(&mut self.doc.settings.hat_order, "Cap order")
-                    .on_hover_text("Sew from the center out and the bottom up, grouping colors, so puckering is pushed away");
+            fm.row(tr("Order"), |ui, _| {
+                ui.checkbox(&mut self.doc.settings.hat_order, tr("Cap order"))
+                    .on_hover_text(tr("Sew from the center out and the bottom up, grouping colors, so puckering is pushed away"));
             });
             if fm.advanced(self.doc.settings.over_sewn != usual.over_sewn) {
-                fm.row("Travel", |ui, _| {
-                    ui.checkbox(&mut self.doc.settings.over_sewn, "Sew over fill")
-                        .on_hover_text(
+                fm.row(tr("Travel"), |ui, _| {
+                    ui.checkbox(&mut self.doc.settings.over_sewn, tr("Sew over fill"))
+                        .on_hover_text(tr(
                             "Where the thread can't get from one part of an object to the next out of sight (under stitches still to come, or under what's sewn on top): off, it's cut; on, it's sewn over the fill already there. On saves cuts, and the running stitch shows on top of the fill.",
-                        );
+                        ));
                 });
             }
             // Connect: gaps this short are sewn across in the open rather
@@ -4441,9 +4544,9 @@ impl Studio {
                 self.doc.settings.connect_mm != usual.connect_mm
                     || self.doc.settings.blend_mm != usual.blend_mm,
             ) {
-                fm.row("Connect", |ui, lid| {
+                fm.row(tr("Connect"), |ui, lid| {
                     let mm = &mut self.doc.settings.connect_mm;
-                    ui.spacing_mut().slider_width = 100.0;
+                    ui.spacing_mut().slider_width = theme::slider_w(ui, 100.0);
                     let bar = ui
                         .add(
                             egui::Slider::new(mm, 0.0..=CONNECT_BAR_MM)
@@ -4452,11 +4555,11 @@ impl Studio {
                                 .clamping(egui::SliderClamping::Never),
                         )
                         .labelled_by(lid)
-                        .on_hover_text(
+                        .on_hover_text(tr(
                             "Sew across gaps up to this long with running stitches instead of cutting the thread, between objects or the parts of one. These stitches show: they light up on the canvas as you drag. (Travel that's out of sight, under a fill or what's sewn on top, is made anyway.)",
-                        );
+                        ));
                     bar.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Slider, true, "Connect gaps")
+                        egui::WidgetInfo::labeled(egui::Role::Slider, true, tr("Connect gaps"))
                     });
                     let field = ui.add(crate::units::drag_mm(mm, 0.0..=50.0, 0.1));
                     peek = [&bar, &field]
@@ -4472,9 +4575,9 @@ impl Studio {
                 });
                 // Blend: further across, where the thread is near in color
                 // to what it crosses (and what it sews lit up likewise).
-                fm.row("Blend", |ui, lid| {
+                fm.row(tr("Blend"), |ui, lid| {
                     let mm = &mut self.doc.settings.blend_mm;
-                    ui.spacing_mut().slider_width = 100.0;
+                    ui.spacing_mut().slider_width = theme::slider_w(ui, 100.0);
                     let bar = ui
                         .add(
                             egui::Slider::new(mm, 0.0..=zigzag::document::BLEND_MM_MOST)
@@ -4482,11 +4585,11 @@ impl Studio {
                                 .step_by(0.5),
                         )
                         .labelled_by(lid)
-                        .on_hover_text(
+                        .on_hover_text(tr(
                             "Sew across gaps up to this long where the thread is close in color to what it crosses: the same thread, a lighter or darker one, or cloth of its own color. The plainer it would show, the less far it goes (light red on red a bit over half this; white on black not at all). Judged against Preview on for bare cloth, so set that to the cloth's color.",
-                        );
+                        ));
                     bar.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Slider, true, "Blend gaps")
+                        egui::WidgetInfo::labeled(egui::Role::Slider, true, tr("Blend gaps"))
                     });
                     let field = ui.add(crate::units::drag_mm(
                         mm,
@@ -4503,9 +4606,12 @@ impl Studio {
                         caption(
                             ui,
                             match blended {
-                                0 => "No gaps where the thread blends in".to_string(),
-                                1 => "1 more cut saved where the thread blends in".to_string(),
-                                n => format!("{n} more cuts saved where the thread blends in"),
+                                0 => tr("No gaps where the thread blends in").to_string(),
+                                n => trn!(
+                                    "{n} more cut saved where the thread blends in",
+                                    "{n} more cuts saved where the thread blends in",
+                                    n = n
+                                ),
                             },
                         );
                     });
@@ -4516,10 +4622,10 @@ impl Studio {
                     Some(std::time::Instant::now() + std::time::Duration::from_secs(6));
                 fm.ui.ctx().request_repaint();
             }
-            fm.row("Preview on", |ui, lid| {
+            fm.row(tr("Preview on"), |ui, lid| {
                 ui.color_edit_button_srgb(&mut self.doc.settings.cloth)
                     .labelled_by(lid)
-                    .on_hover_text("Your hat's color, for the preview (saved with the design; doesn't change the stitches)");
+                    .on_hover_text(tr("Your hat's color, for the preview (saved with the design; doesn't change the stitches)"));
             });
             if fm.advanced(self.doc.settings.narrow_satin_mm != usual.narrow_satin_mm) {
                 self.narrow_satin_row(fm);
@@ -4535,13 +4641,14 @@ impl Studio {
         if self.prefs.advanced || left_out == 0 {
             return;
         }
-        ui.horizontal(|ui| {
-            ui.add_space(theme::LABEL_W + theme::space::S);
+        theme::row(ui, |ui| {
+            ui.add_space(theme::control_indent(ui));
             caption(
                 ui,
-                format!(
-                    "{left_out} more {}: Show advanced settings, in Settings › General.",
-                    if left_out == 1 { "setting" } else { "settings" }
+                trn!(
+                    "{n} more setting: Show advanced settings, in Settings › General.",
+                    "{n} more settings: Show advanced settings, in Settings › General.",
+                    n = left_out
                 ),
             );
         });
@@ -4552,7 +4659,7 @@ impl Studio {
     fn transform_body(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = theme::space::S;
         if self.sel_indices().is_empty() {
-            caption(ui, "Nothing selected.");
+            caption(ui, tr("Nothing selected."));
             return;
         }
         self.layout_panel(ui);
@@ -4564,16 +4671,19 @@ const CONNECT_BAR_MM: f64 = 20.0;
 
 /// Under the Connect bar: the cuts there are, and how many it saved.
 pub(crate) fn connect_note(connect_mm: f64, cuts: usize, bridged: usize) -> String {
-    let n = |k: usize| format!("{k} cut{}", if k == 1 { "" } else { "s" });
     if bridged > 0 {
         // (In words: the app's font has no arrow.)
-        format!("{} down to {cuts}", n(cuts + bridged))
+        trn!("{n} cut down to {cuts}", "{n} cuts down to {cuts}", n = cuts + bridged, cuts = cuts)
     } else if connect_mm > 0.0 && cuts > 0 {
-        format!("{}: none this short", n(cuts))
+        trn!("{n} cut: none this short", "{n} cuts: none this short", n = cuts)
     } else if cuts > 0 {
-        format!("{}: drag to sew across the short ones", n(cuts))
+        trn!(
+            "{n} cut: drag to sew across the short ones",
+            "{n} cuts: drag to sew across the short ones",
+            n = cuts
+        )
     } else {
-        "No cuts".to_string()
+        tr("No cuts").to_string()
     }
 }
 
@@ -5434,13 +5544,14 @@ mod tests {
                 })
                 .collect()
         };
-        // The line: all twelve are there, and the seven that cover an area
+        // The line: all of them are there, and those that cover an area
         // can't be chosen.
         h.state_mut().select_index(Some(line));
         h.run_steps(4);
         let on: Vec<&str> = tiles(&h).iter().filter(|t| t.1).map(|t| t.0).collect();
-        assert_eq!(on, ["Satin", "Run", "Blanket", "Manual", "Off"]);
-        for k in ALL_KINDS {
+        assert_eq!(on, ["Satin", "Run", "Blanket", "Manual"]);
+        // (Off has no tile: see the next test.)
+        for k in ALL_KINDS.into_iter().filter(|&k| k != Kind::Skip) {
             assert!(
                 h.query_all_by_label(kind_name(k))
                     .any(|n| n.accesskit_node().role() == egui::accesskit::Role::Button),
@@ -5465,7 +5576,39 @@ mod tests {
         // The filled shape: every one can be.
         h.state_mut().select_index(Some(1 - line));
         h.run_steps(4);
-        assert!(tiles(&h).iter().all(|t| t.1));
+        assert!(tiles(&h).iter().filter(|t| t.0 != "Off").all(|t| t.1));
+    }
+
+    /// The stitch type in use, clicked again, turns its stitching off (there's
+    /// no Off tile); another turns it on again.
+    #[test]
+    fn clicking_the_stitch_type_in_use_turns_it_off() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">
+            <rect id="patch" x="5" y="5" width="20" height="12" fill="#c00000"/>
+        </svg>"##;
+        let doc = zigzag::document::Document::from_svg(svg, "t", None).unwrap();
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1400.0, 1000.0))
+            .build_ui_state(|ui, s: &mut Studio| s.frame(ui), Studio::with_file(None, None));
+        h.state_mut().set_document(doc);
+        h.state_mut().select_index(Some(0));
+        h.run_steps(4);
+        let kind = |h: &Harness<'_, Studio>| h.state().doc.shapes[0].params.kind.unwrap_or(Kind::Fill);
+        assert_eq!(kind(&h), Kind::Fill);
+        let click = |h: &Harness<'_, Studio>, l: &str| {
+            use egui_kittest::kittest::NodeT;
+            h.query_all_by_label(l)
+                .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
+                .unwrap()
+                .click();
+        };
+        click(&h, "Fill");
+        h.run_steps(3);
+        assert_eq!(kind(&h), Kind::Skip, "off");
+        assert!(h.query_by_label_contains("Off: not stitched").is_some());
+        click(&h, "Satin");
+        h.run_steps(3);
+        assert_eq!(kind(&h), Kind::Satin, "on again");
     }
 
     #[test]
@@ -5712,6 +5855,66 @@ mod tests {
         assert!(!h.state().dock.visible(PanelId::Threads));
     }
 
+    /// In the Compact layout (a small window: an 11-inch iPad at 125%,
+    /// 968 × 667) the right dock keeps to its narrowest, two rows of stitch
+    /// types wide, whatever is selected: its panels stack and wrap to fit.
+    /// One harness throughout, since a dock that's widened stays wide.
+    #[test]
+    fn in_the_compact_layout_the_right_dock_stays_at_its_narrowest() {
+        let path =
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/badge.svg"));
+        let mut s = Studio::with_file(Some(path), None);
+        s.prefs.compact = true;
+        s.set_selection(&[]);
+        // Every setting showing: the most there can be to fit.
+        s.prefs.advanced = true;
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(968.0, 667.0))
+            .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
+        h.run_steps(4);
+        // The dock starts 8 points past where the canvas ends, and nothing
+        // in it runs past the window's edge (which would be cut off).
+        let width = |h: &Harness<'_, Studio>| {
+            use egui_kittest::kittest::{NodeT, Queryable};
+            let dock = h.state().canvas_rect.max.x + 8.0;
+            for n in h.query_all(egui_kittest::kittest::By::new()) {
+                let n = n.accesskit_node();
+                let Some(b) = n.bounding_box() else { continue };
+                // (What's past the edge makes the dock as wide as it would
+                // need to be.)
+                if b.x0 as f32 >= dock && b.x1 as f32 > 968.5 {
+                    return b.x1 as f32 - dock;
+                }
+            }
+            968.0 - dock
+        };
+        let most = crate::app::RIGHT_DOCK_NARROWEST + 4.0;
+        assert!(width(&h) <= most, "nothing selected: {:.0} wide", width(&h));
+        // Lettering too.
+        let r = h
+            .state_mut()
+            .run_mcp_call("add_text", &serde_json::json!({ "text": "CAMP", "size_mm": 15.0 }));
+        assert!(!r.is_error);
+        for i in 0..h.state().doc.shapes.len() {
+            h.state_mut().set_selection(&[i]);
+            h.run_steps(3);
+            let name = h.state().names[i].clone();
+            assert!(width(&h) <= most, "{name} selected: {:.0} wide", width(&h));
+            // Each stitch type it can take, with its own settings.
+            for k in crate::widgets::allowed_kinds(&h.state().doc.shapes[i]) {
+                h.state_mut().set_kind_selected(k);
+                h.run_steps(3);
+                assert!(width(&h) <= most, "{name} as {k:?}: {:.0} wide", width(&h));
+            }
+        }
+        // Two at once.
+        h.state_mut().set_selection(&[0, 1]);
+        h.run_steps(3);
+        assert!(width(&h) <= most, "two selected: {:.0} wide", width(&h));
+        // And the bars are the compact ones.
+        assert_eq!(crate::chrome::bars(&h.ctx), crate::chrome::Bars::COMPACT);
+    }
+
     fn harness() -> Harness<'static, Studio> {
         let path =
             std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/badge.svg"));
@@ -5889,7 +6092,7 @@ mod tests {
             h.get_by_label("Agent panel").rect().left_top() + Vec2::new(120.0, 12.0)
         };
         let from = grab(&h);
-        let near = Pos2::new(crate::chrome::TOOLS_W + 150.0, from.y);
+        let near = Pos2::new(crate::chrome::Bars::STANDARD.tools + 150.0, from.y);
         drag(&mut h, from, near);
         assert_eq!(h.state().dock.place_of(PanelId::Agent), Place::Float, "not docked");
         assert!(!h.state().dock_shown(Place::Left));
@@ -5915,7 +6118,7 @@ mod tests {
         // Its left edge over the tool strip, the pointer still well inside
         // the canvas: into the dock.
         let from = grab(&h);
-        let over = Pos2::new(crate::chrome::TOOLS_W + 120.0 - 20.0, 300.0);
+        let over = Pos2::new(crate::chrome::Bars::STANDARD.tools + 120.0 - 20.0, 300.0);
         drag(&mut h, from, over);
         assert_eq!(h.state().dock.place_of(PanelId::Agent), Place::Left, "docked");
     }
@@ -6500,7 +6703,67 @@ mod tests {
                 .unwrap()
                 .y0
         };
-        assert_eq!(top(&h, "Fill"), top(&h, "Tartan"), "one row");
+        assert_eq!(top(&h, "Fill"), top(&h, "Motif"), "one row: the last one too");
+    }
+
+    #[test]
+    fn stitch_types_that_dont_fit_are_behind_more() {
+        use egui_kittest::kittest::NodeT;
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(240.0, 200.0))
+            .build_ui(|ui| { crate::widgets::stitch_type_guide(ui, true, &mut Vec::new()); });
+        h.run_steps(2);
+        // One row: the first ones, then "…"; the last ones behind it.
+        assert!(h.query_by_label("Motif").is_none());
+        let row = |h: &Harness<'_>, l: &str| h.get_by_label(l).accesskit_node().bounding_box().unwrap().y0;
+        assert_eq!(row(&h, "Fill"), row(&h, "More Stitch Types"));
+        h.get_by_label("More Stitch Types").click();
+        h.run_steps(2);
+        assert!(h.query_by_label("Motif").is_some(), "all of them");
+        h.get_by_label("Fewer Stitch Types").click();
+        h.run_steps(2);
+        assert!(h.query_by_label("Motif").is_none());
+    }
+
+    /// With them all showing, a stitch type dragged along the row moves
+    /// there (and the order is every stitch type, kept for the whole app).
+    #[test]
+    fn a_stitch_type_dragged_along_the_row_moves() {
+        let mut order: Vec<Kind> = Vec::new();
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(600.0, 200.0))
+            .build_ui_state(
+                |ui, order: &mut Vec<Kind>| {
+                    crate::widgets::stitch_type_guide(ui, true, order);
+                },
+                std::mem::take(&mut order),
+            );
+        h.run_steps(2);
+        let at = |h: &Harness<'_, Vec<Kind>>, l: &str| h.get_by_label(l).rect().center();
+        let (from, to) = (at(&h, "Motif"), at(&h, "Fill") - Vec2::new(10.0, 0.0));
+        h.event(egui::Event::PointerMoved(from));
+        h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+        h.run_steps(1);
+        for k in 1..=8 {
+            h.event(egui::Event::PointerMoved(from + (to - from) * (k as f32 / 8.0)));
+            h.run_steps(1);
+        }
+        h.event(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+        h.run_steps(2);
+        let order = h.state();
+        assert_eq!(order.first(), Some(&Kind::Motif), "{order:?}");
+        assert_eq!(order.len(), crate::widgets::ALL_KINDS.len(), "every stitch type");
+        assert!(at(&h, "Motif").x < at(&h, "Fill").x);
+    }
+
+    #[test]
+    fn with_auto_adjust_off_every_stitch_type_shows() {
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(240.0, 200.0))
+            .build_ui(|ui| { crate::widgets::stitch_type_guide(ui, false, &mut Vec::new()); });
+        h.run_steps(2);
+        assert!(h.query_by_label("Motif").is_some(), "on another row");
+        assert!(h.query_by_label("More Stitch Types").is_none());
     }
 
     #[test]
@@ -6714,7 +6977,7 @@ mod tests {
 /// and what won't sew as drawn. `pattern`: on a fill (a patterned fill),
 /// else a motif fill.
 fn motif_rows(fm: &mut Form, pr: &mut Params, pattern: bool) {
-    let label = if pattern { "Pattern" } else { "Motif" };
+    let label = if pattern { tr("Pattern") } else { tr("Motif") };
     // (A plain fill says nothing of patterns unless asked: Advanced.)
     if pattern && !fm.advanced(pr.motif.is_some()) {
         return;
@@ -6723,7 +6986,7 @@ fn motif_rows(fm: &mut Form, pr: &mut Params, pattern: bool) {
         fm.row(label, |ui, _| {
             caption(
                 ui,
-                "None. Draw a small line, select it with this shape, and choose Object › Use as Motif.",
+                tr("None. Draw a small line, select it with this shape, and choose Object › Use as Motif."),
             );
         });
         return;
@@ -6754,11 +7017,11 @@ fn motif_rows(fm: &mut Form, pr: &mut Params, pattern: bool) {
             }
         }
         if ui
-            .add(egui::Button::new("Remove").small())
+            .add(egui::Button::new(tr("Remove")).small())
             .on_hover_text(if pattern {
-                "Back to a plain fill"
+                tr("Back to a plain fill")
             } else {
-                "Take the motif off (it stops sewing)"
+                tr("Take the motif off (it stops sewing)")
             })
             .clicked()
         {
@@ -6782,13 +7045,13 @@ fn motif_rows(fm: &mut Form, pr: &mut Params, pattern: bool) {
     let mut size = Some(width);
     let r = value_row(
         fm,
-        "Size",
+        tr("Size"),
         &mut size,
         width,
         1.0..=30.0,
         " mm",
         0.1,
-        "How big the motif is (its longer side)",
+        tr("How big the motif is (its longer side)"),
     );
     if r.changed()
         && let Some(v) = size
@@ -6809,35 +7072,36 @@ fn motif_rows(fm: &mut Form, pr: &mut Params, pattern: bool) {
         );
         pr.tile = pr.tile.map(|(w, h)| (round(w * k), round(h * k)));
     }
-    fm.row("Tile", |ui, lid| {
+    fm.row(tr("Tile"), |ui, lid| {
         let (mut w, mut h) = pr.tile.unwrap_or((m.w / 10.0, m.h / 10.0));
         let a = ui
             .add(crate::units::drag_mm(&mut w, 1.0..=50.0, 0.1))
             .labelled_by(lid)
-            .on_hover_text("How far apart the copies are, across");
+            .on_hover_text(tr("How far apart the copies are, across"));
         ui.label("×");
         let b = ui
             .add(crate::units::drag_mm(&mut h, 1.0..=50.0, 0.1))
-            .on_hover_text("How far apart the rows of copies are");
+            .on_hover_text(tr("How far apart the rows of copies are"));
         if a.changed() || b.changed() {
             pr.tile = Some((w, h));
         }
         if pr.tile.is_some()
             && ui
-                .add(egui::Button::new("Fit").small())
-                .on_hover_text("Copies touching: the tile the motif's own size")
+                .add(egui::Button::new(tr("Fit")).small())
+                .on_hover_text(tr("Copies touching: the tile the motif's own size"))
                 .clicked()
         {
             pr.tile = None;
         }
     });
-    fm.row("Layout", |ui, _| {
+    // (`Layout::label` is the library's: translated here.)
+    fm.row(tr("Layout"), |ui, _| {
         let now = pr.layout.unwrap_or_default();
         egui::ComboBox::from_id_salt("motif-layout")
-            .selected_text(now.label())
+            .selected_text(tr(now.label()))
             .show_ui(ui, |ui| {
                 for l in zigzag::stitch::motif::Layout::ALL {
-                    if ui.selectable_label(l == now, l.label()).clicked() {
+                    if ui.selectable_label(l == now, tr(l.label())).clicked() {
                         pr.layout = (l != Default::default()).then_some(l);
                     }
                 }

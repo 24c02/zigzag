@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::app::Studio;
 use crate::share::{Api, Cred};
+use zigzag::{i18n::tr, tr};
 
 /// Signed in on this computer.
 #[derive(Clone, Debug, PartialEq)]
@@ -390,7 +391,7 @@ impl Studio {
                         "Signed in. The {n} designs shared from this computer are in your account now."
                     ),
                 });
-                self.status = format!("Signed in as {email}.");
+                self.status = tr!("Signed in as {email}.", email = email);
                 // Bring this account's settings here (then send ours up).
                 self.sync.pulled = false;
                 self.sync.want_pull = true;
@@ -427,7 +428,7 @@ impl Studio {
                 self.sync.file().clear();
                 self.sync.pulled = false;
                 self.account.notice = Some("Signed out.".into());
-                self.status = "Signed out of zigzag.diy.".into();
+                self.status = tr("Signed out of zigzag.diy.").into();
             }
             Msg::Failed(why) => self.account.error = Some(why),
         }
@@ -438,14 +439,14 @@ impl Studio {
         use crate::settings::{group, note, row};
         self.take_account_news();
         let busy = self.account.busy.is_some();
-        group(ui, "Account", true);
+        group(ui, tr("Account"), true);
         if let Some(a) = self.account.signed_in() {
             // Who you are there: asked for once.
             if self.account.me.is_none() && !busy && self.account.error.is_none() {
                 let device = a.device.clone();
                 self.account_job(move |base| fetch_me(base, &device));
             }
-            row(ui, "Signed in as", |ui, _| {
+            row(ui, tr("Signed in as"), |ui, _| {
                 ui.label(&a.email);
             });
             // (A server without screen names yet: nothing to show.)
@@ -455,7 +456,7 @@ impl Studio {
                 .clone()
                 .filter(|m| !m.screen_name.is_empty())
             {
-                row(ui, "Screen name", |ui, lid| {
+                row(ui, tr("Screen name"), |ui, lid| {
                     if self.account.editing {
                         let r = ui
                             .add_enabled(
@@ -471,20 +472,20 @@ impl Studio {
                         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         let sn = self.account.screen_name.trim().to_string();
                         let ok = !sn.is_empty() && sn != me.screen_name && !busy;
-                        if (ui.add_enabled(ok, egui::Button::new("Save")).clicked() || enter) && ok
+                        if (ui.add_enabled(ok, egui::Button::new(tr("Save"))).clicked() || enter) && ok
                         {
                             let device = a.device.clone();
                             self.account.welcome = false;
                             self.account_job(move |base| change_name(base, &device, &sn));
                         }
-                        if ui.add_enabled(!busy, egui::Button::new("Cancel")).clicked() {
+                        if ui.add_enabled(!busy, egui::Button::new(tr("Cancel"))).clicked() {
                             self.account.editing = false;
                             self.account.screen_name = me.screen_name.clone();
                             self.account.error = None;
                         }
                     } else {
                         ui.label(&me.screen_name);
-                        if ui.add_enabled(!busy, egui::Button::new("Change")).clicked() {
+                        if ui.add_enabled(!busy, egui::Button::new(tr("Change"))).clicked() {
                             self.account.editing = true;
                             self.account.focus_name = true;
                             self.account.screen_name = me.screen_name.clone();
@@ -496,15 +497,15 @@ impl Studio {
                 note(
                     ui,
                     if self.account.welcome {
-                        "We picked a screen name for you; change it to any that's free. It's how others see you on your shared designs."
+                        tr("We picked a screen name for you; change it to any that's free. It's how others see you on your shared designs.")
                     } else {
-                        "How others see you on your shared designs."
+                        tr("How others see you on your shared designs.")
                     },
                 );
             }
             row(ui, "", |ui, _| {
                 if ui
-                    .add_enabled(!busy, egui::Button::new("Sign Out"))
+                    .add_enabled(!busy, egui::Button::new(tr("Sign Out")))
                     .clicked()
                 {
                     let device = a.device.clone();
@@ -515,7 +516,7 @@ impl Studio {
             match self.account.step.clone() {
                 Step::Email => {
                     let mut send = false;
-                    row(ui, "Email", |ui, lid| {
+                    row(ui, tr("Email"), |ui, lid| {
                         let r = ui
                             .add_enabled(
                                 !busy,
@@ -526,13 +527,13 @@ impl Studio {
                             .labelled_by(lid);
                         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         let ok = self.account.email.contains('@') && !busy;
-                        send = (ui.add_enabled(ok, egui::Button::new("Sign In")).clicked()
+                        send = (ui.add_enabled(ok, egui::Button::new(tr("Sign In"))).clicked()
                             || enter)
                             && ok;
                     });
                     note(
                         ui,
-                        "Sign in to change your shared designs from any computer. We'll email you a code; no password.",
+                        tr("Sign in to save designs to the cloud and open them on any computer or iPad, and to change the designs you've shared. We'll email you a code; no password."),
                     );
                     if send {
                         let email = self.account.email.trim().to_string();
@@ -541,7 +542,7 @@ impl Studio {
                 }
                 Step::Code(email) => {
                     let mut go = false;
-                    row(ui, "Code", |ui, lid| {
+                    row(ui, tr("Code"), |ui, lid| {
                         let r = ui
                             .add_enabled(
                                 !busy,
@@ -559,10 +560,10 @@ impl Studio {
                             .filter(char::is_ascii_digit)
                             .count();
                         let ok = digits == 6 && !busy;
-                        go = (ui.add_enabled(ok, egui::Button::new("Continue")).clicked() || enter)
+                        go = (ui.add_enabled(ok, egui::Button::new(tr("Continue"))).clicked() || enter)
                             && ok;
                         if ui
-                            .add_enabled(!busy, egui::Button::new("Use Another Email"))
+                            .add_enabled(!busy, egui::Button::new(tr("Use Another Email")))
                             .clicked()
                         {
                             self.account.step = Step::Email;
@@ -571,7 +572,7 @@ impl Studio {
                     });
                     note(
                         ui,
-                        &format!("We sent a 6-digit code to {email}. It works for 10 minutes."),
+                        &tr!("We sent a 6-digit code to {email}. It works for 10 minutes.", email = email),
                     );
                     if go {
                         let code: String = self
@@ -589,7 +590,7 @@ impl Studio {
         if busy {
             ui.horizontal(|ui| {
                 ui.spinner();
-                crate::theme::caption(ui, "Talking to zigzag.diy…");
+                crate::theme::caption(ui, tr("Talking to zigzag.diy…"));
             });
         } else if let Some(e) = &self.account.error {
             let c = crate::theme::pal_ui(ui).error;

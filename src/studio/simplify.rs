@@ -10,6 +10,7 @@ use crate::widgets::fmt_int;
 use eframe::egui::{self, Key};
 use zigzag::design::Design;
 use zigzag::document::{Document, SimplifyDesign, SimplifyReport, Unite};
+use zigzag::{i18n::tr, tr, trn};
 
 /// What a design costs to sew.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,10 +106,10 @@ impl Studio {
             egui::Id::unique("simplify-design"),
             dialog::Place::TopLeft,
             |ui| {
-                dialog::heading(ui, "Simplify Design");
+                dialog::heading(ui, tr("Simplify Design"));
                 ui.spacing_mut().slider_width = 150.0;
                 crate::theme::form(ui, "simplify-design-form", |fm| {
-                    fm.row("Threads", |ui, lid| {
+                    fm.row(tr("Threads"), |ui, lid| {
                         let mut n = d.opt.threads.unwrap_or(d.threads).min(d.threads);
                         let r = ui
                             .add_enabled(
@@ -116,22 +117,22 @@ impl Studio {
                                 egui::Slider::new(&mut n, 1..=d.threads.max(1)).show_value(false),
                             )
                             .labelled_by(lid)
-                            .on_hover_text(
+                            .on_hover_text(tr(
                                 "Merge the threads most alike until this many are left. Each pair becomes the one that sews more, so they stay real threads.",
-                            );
+                            ));
                         r.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::Slider, true, "Threads to keep")
+                            egui::WidgetInfo::labeled(egui::Role::Slider, true, tr("Threads to keep"))
                         });
                         if r.changed() {
                             d.opt.threads = (n < d.threads).then_some(n);
                         }
                         ui.label(if n < d.threads {
-                            format!("{n} of {}", d.threads)
+                            tr!("{n} of {total}", n = n, total = d.threads)
                         } else {
-                            format!("all {}", d.threads)
+                            tr!("all {total}", total = d.threads)
                         });
                     });
-                    fm.row("Details", |ui, lid| {
+                    fm.row(tr("Details"), |ui, lid| {
                         let mm = &mut d.opt.min_size_mm;
                         let r = ui
                             .add(
@@ -141,14 +142,14 @@ impl Studio {
                                     .clamping(egui::SliderClamping::Never),
                             )
                             .labelled_by(lid)
-                            .on_hover_text(
+                            .on_hover_text(tr(
                                 "Take out layers smaller than this across: details too small to sew well, each of which costs a stop. Lettering is left alone.",
-                            );
+                            ));
                         r.widget_info(|| {
                             egui::WidgetInfo::labeled(
                                 egui::Role::Slider,
                                 true,
-                                "Smallest detail to keep",
+                                tr("Smallest detail to keep"),
                             )
                         });
                         ui.add(crate::units::drag_mm(
@@ -157,7 +158,7 @@ impl Studio {
                             0.1,
                         ));
                     });
-                    fm.row("Trims", |ui, lid| {
+                    fm.row(tr("Trims"), |ui, lid| {
                         let least = d.base.settings.connect_mm;
                         let most = SimplifyDesign::MAX_CONNECT_MM.max(least);
                         let mm = &mut d.opt.connect_mm;
@@ -169,25 +170,25 @@ impl Studio {
                                     .step_by(0.1),
                             )
                             .labelled_by(lid)
-                            .on_hover_text(
+                            .on_hover_text(tr(
                                 "Sew across gaps up to this long instead of cutting the thread (the Document panel's Connect). These stitches show on the fabric.",
-                            );
+                            ));
                         r.widget_info(|| {
                             egui::WidgetInfo::labeled(
                                 egui::Role::Slider,
                                 true,
-                                "Longest gap to sew across",
+                                tr("Longest gap to sew across"),
                             )
                         });
                         ui.add(crate::units::drag_mm(mm, least..=most, 0.1));
                     });
-                    fm.row("Order", |ui, _| {
-                        ui.checkbox(&mut d.opt.group, "Sew each thread together")
-                            .on_hover_text(
+                    fm.row(tr("Order"), |ui, _| {
+                        ui.checkbox(&mut d.opt.group, tr("Sew each thread together"))
+                            .on_hover_text(tr(
                                 "Reorder the layers so each thread sews in as few goes as the layering allows (Group Colors)",
-                            );
+                            ));
                     });
-                    fm.row("Unite", |ui, _| {
+                    fm.row(tr("Unite"), |ui, _| {
                         let choice = d.opt.unite;
                         ui.scope(|ui| {
                             crate::theme::segmented(
@@ -195,20 +196,20 @@ impl Studio {
                                 "simplify-design-unite",
                                 &mut d.opt.unite,
                                 &[
-                                    (Unite::Off, "Off"),
-                                    (Unite::Similar, "Similar Layers"),
-                                    (Unite::All, "All That Touch"),
+                                    (Unite::Off, tr("Off")),
+                                    (Unite::Similar, tr("Similar Layers")),
+                                    (Unite::All, tr("All That Touch")),
                                 ],
                             );
                         })
                         .response
                         .on_hover_text(match choice {
-                            Unite::Off => "Every layer stays a layer.",
+                            Unite::Off => tr("Every layer stays a layer."),
                             Unite::Similar => {
-                                "Layers in one thread that touch and are sewn the same way (fill with fill, satin with satin) become one shape. A satin on a fill stays."
+                                tr("Layers in one thread that touch and are sewn the same way (fill with fill, satin with satin) become one shape. A satin on a fill stays.")
                             }
                             Unite::All => {
-                                "Layers in one thread that touch become one shape, whatever they're sewn as: the fewest stitches, and detail in the same thread goes."
+                                tr("Layers in one thread that touch become one shape, whatever they're sewn as: the fewest stitches, and detail in the same thread goes.")
                             }
                         });
                     });
@@ -220,13 +221,13 @@ impl Studio {
                 ui.add_space(space::S);
                 ui.separator();
                 dialog::buttons(ui, |ui| {
-                    ok = dialog::primary(ui, "OK", true).clicked()
+                    ok = dialog::primary(ui, tr("OK"), true).clicked()
                         || ui.input(|i| i.key_pressed(Key::Enter));
-                    cancel = dialog::secondary(ui, "Cancel").clicked()
+                    cancel = dialog::secondary(ui, tr("Cancel")).clicked()
                         || ui.input(|i| i.key_pressed(Key::Escape));
                     reset = dialog::apart(ui, |ui| {
-                        dialog::secondary(ui, "Reset")
-                            .on_hover_text("Back to the design as it was")
+                        dialog::secondary(ui, tr("Reset"))
+                            .on_hover_text(tr("Back to the design as it was"))
                             .clicked()
                     });
                 });
@@ -248,7 +249,7 @@ impl Studio {
                 Err(e) => {
                     self.doc = d.base.clone();
                     d.report = SimplifyReport::default();
-                    self.status = format!("Couldn't simplify: {e:#}");
+                    self.status = tr!("Couldn't simplify: {error}", error = format!("{e:#}"));
                 }
             }
             self.dirty = true;
@@ -280,34 +281,53 @@ impl Studio {
 /// What simplifying came to, in a line.
 fn simplified(before: &Figures, after: &Figures, report: &SimplifyReport) -> String {
     let mut parts = Vec::new();
-    let mut say = |what: &str, a: usize, b: usize| {
-        if a != b {
-            parts.push(format!("{what} {} to {}", fmt_int(a), fmt_int(b)));
-        }
-    };
-    say("threads", before.threads, after.threads);
-    say("thread changes", before.changes, after.changes);
-    say("trims", before.trims, after.trims);
-    say("stitches", before.stitches, after.stitches);
-    let layers = |n: usize| if n == 1 { "layer" } else { "layers" };
+    let (a, b) = (before, after);
+    if a.threads != b.threads {
+        parts.push(tr!(
+            "threads {before} to {after}",
+            before = fmt_int(a.threads),
+            after = fmt_int(b.threads)
+        ));
+    }
+    if a.changes != b.changes {
+        parts.push(tr!(
+            "thread changes {before} to {after}",
+            before = fmt_int(a.changes),
+            after = fmt_int(b.changes)
+        ));
+    }
+    if a.trims != b.trims {
+        parts.push(tr!(
+            "trims {before} to {after}",
+            before = fmt_int(a.trims),
+            after = fmt_int(b.trims)
+        ));
+    }
+    if a.stitches != b.stitches {
+        parts.push(tr!(
+            "stitches {before} to {after}",
+            before = fmt_int(a.stitches),
+            after = fmt_int(b.stitches)
+        ));
+    }
     if report.removed > 0 {
-        parts.push(format!(
-            "{} small {} taken out",
-            report.removed,
-            layers(report.removed)
+        parts.push(trn!(
+            "{n} small layer taken out",
+            "{n} small layers taken out",
+            n = report.removed
         ));
     }
     if report.united > 0 {
-        parts.push(format!(
-            "{} {} united with the one beside",
-            report.united,
-            layers(report.united)
+        parts.push(trn!(
+            "{n} layer united with the one beside",
+            "{n} layers united with the one beside",
+            n = report.united
         ));
     }
     if parts.is_empty() {
-        "Simplified: the same to sew as before.".into()
+        tr("Simplified: the same to sew as before.").into()
     } else {
-        format!("Simplified: {}.", parts.join(", "))
+        tr!("Simplified: {list}.", list = parts.join(", "))
     }
 }
 
@@ -323,22 +343,29 @@ fn figures_table(ui: &mut egui::Ui, before: &Figures, now: &Figures) {
                 ui.label(egui::RichText::new(t).size(11.0).color(p.tertiary));
             };
             head(ui, "");
-            head(ui, "Now");
-            head(ui, "Simplified");
+            head(ui, tr("Now"));
+            head(ui, tr("Simplified"));
             ui.end_row();
-            let rows: [(&str, usize, usize, &str); 5] = [
-                ("Threads", before.threads, now.threads, ""),
-                ("Thread changes", before.changes, now.changes, ""),
-                ("Trims", before.trims, now.trims, ""),
-                ("Stitches", before.stitches, now.stitches, ""),
-                ("Sewing time", before.minutes, now.minutes, " min"),
+            let rows: [(&str, usize, usize, bool); 5] = [
+                (tr("Threads"), before.threads, now.threads, false),
+                (tr("Thread changes"), before.changes, now.changes, false),
+                (tr("Trims"), before.trims, now.trims, false),
+                (tr("Stitches"), before.stitches, now.stitches, false),
+                (tr("Sewing time"), before.minutes, now.minutes, true),
             ];
-            for (what, a, b, unit) in rows {
+            for (what, a, b, minutes) in rows {
+                let shown = |v: usize| {
+                    if minutes {
+                        tr!("{n} min", n = fmt_int(v))
+                    } else {
+                        fmt_int(v).to_string()
+                    }
+                };
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(egui::RichText::new(what).color(p.secondary));
                 });
-                ui.label(format!("{}{unit}", fmt_int(a)));
-                let text = egui::RichText::new(format!("{}{unit}", fmt_int(b)));
+                ui.label(shown(a));
+                let text = egui::RichText::new(shown(b));
                 // Fewer is the point: lit when it is, plain when it isn't.
                 ui.label(if b < a {
                     text.color(p.accent).strong()
@@ -349,7 +376,7 @@ fn figures_table(ui: &mut egui::Ui, before: &Figures, now: &Figures) {
                     egui::WidgetInfo::labeled(
                         egui::Role::Label,
                         true,
-                        format!("{what}: {} to {}{unit}", fmt_int(a), fmt_int(b)),
+                        tr!("{what}: {before} to {after}", what = what, before = shown(a), after = shown(b)),
                     )
                 });
                 ui.end_row();

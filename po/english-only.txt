@@ -1,0 +1,11 @@
+# Interface text in each file that isn't marked for translation yet, from
+# before there were translations (see `new_interface_text_is_translatable`
+# in src/studio/language.rs). These only go down.
+1 src/studio/about.rs
+2 src/studio/brush.rs
+2 src/studio/build_tools.rs
+2 src/studio/chrome.rs
+2 src/studio/dock.rs
+1 src/studio/path_tools.rs
+2 src/studio/settings.rs
+1 src/studio/sew.rs

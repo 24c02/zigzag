@@ -9,6 +9,7 @@ use eframe::egui::{self, Color32, Key, Vec2};
 use zigzag::document::TextSpec;
 use zigzag::geom::P;
 use zigzag::params::{Kind, Params};
+use zigzag::{i18n::tr, i18n::trc, tr, trn};
 
 /// The setting a swatch grid steps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,11 +32,11 @@ impl Setting {
 
     pub fn name(self) -> &'static str {
         match self {
-            Setting::Spacing => "Spacing",
-            Setting::Length => "Stitch length",
-            Setting::Pull => "Pull compensation",
-            Setting::Width => "Satin width",
-            Setting::Angle => "Fill angle",
+            Setting::Spacing => tr("Spacing"),
+            Setting::Length => tr("Stitch length"),
+            Setting::Pull => tr("Pull compensation"),
+            Setting::Width => tr("Satin width"),
+            Setting::Angle => tr("Fill angle"),
         }
     }
 
@@ -163,7 +164,8 @@ impl Studio {
         let f = self.doc.settings.fabric();
         let width = crate::app::mean_satin_width(&self.doc.shapes[i]);
         let base = self.doc.shapes[i].params.clone();
-        egui::Window::new("Test Swatches")
+        egui::Window::new(tr("Test Swatches"))
+            .id(egui::Id::unique("test-swatches"))
             .title_frame(crate::theme::title_frame(ctx))
             .open(&mut open)
             .resizable(false)
@@ -172,11 +174,11 @@ impl Studio {
             .show(ctx, |ui| {
                 crate::theme::caption(
                     ui,
-                    "Copies of the selection, each with one setting stepped, to stitch out and compare.",
+                    tr("Copies of the selection, each with one setting stepped, to stitch out and compare."),
                 );
                 ui.add_space(space::S);
                 crate::theme::form(ui, "swatch-form", |fm| {
-                    fm.row("Setting", |ui, lid| {
+                    fm.row(tr("Setting"), |ui, lid| {
                         let before = d.setting;
                         egui::ComboBox::from_id_salt("swatch-setting")
                             .selected_text(d.setting.name())
@@ -192,7 +194,7 @@ impl Studio {
                             (d.from, d.to) = d.setting.default_range(&base, &f, width);
                         }
                     });
-                    fm.row("From", |ui, lid| {
+                    fm.row(tr("From"), |ui, lid| {
                         let r = if d.setting.is_length() {
                             ui.add(crate::units::drag_mm(&mut d.from, 0.0..=400.0, 0.01))
                         } else {
@@ -200,7 +202,7 @@ impl Studio {
                         };
                         r.labelled_by(lid);
                     });
-                    fm.row("To", |ui, lid| {
+                    fm.row(tr("To"), |ui, lid| {
                         let r = if d.setting.is_length() {
                             ui.add(crate::units::drag_mm(&mut d.to, 0.0..=400.0, 0.01))
                         } else {
@@ -208,17 +210,18 @@ impl Studio {
                         };
                         r.labelled_by(lid);
                     });
-                    fm.row("Swatches", |ui, lid| {
+                    fm.row(tr("Swatches"), |ui, lid| {
                         ui.add(egui::DragValue::new(&mut d.steps).range(2..=24))
                             .labelled_by(lid);
-                        ui.label("in");
+                        // ("5 in 4 columns".)
+                        ui.label(trc("swatch grid", "in"));
                         ui.add(egui::DragValue::new(&mut d.columns).range(1..=12))
-                            .on_hover_text("Columns");
-                        ui.label("columns");
+                            .on_hover_text(tr("Columns"));
+                        ui.label(tr("columns"));
                     });
-                    fm.row("Labels", |ui, _| {
-                        ui.checkbox(&mut d.labels, "Stitch the value under each")
-                            .on_hover_text("Small running-stitch lettering");
+                    fm.row(tr("Labels"), |ui, _| {
+                        ui.checkbox(&mut d.labels, tr("Stitch the value under each"))
+                            .on_hover_text(tr("Small running-stitch lettering"));
                     });
                 });
                 ui.add_space(space::S);
@@ -229,12 +232,12 @@ impl Studio {
                         let accent = crate::theme::pal_ui(ui).accent;
                         ok = ui
                             .add(
-                                egui::Button::new(egui::RichText::new("Make").color(Color32::WHITE))
+                                egui::Button::new(egui::RichText::new(tr("Make")).color(Color32::WHITE))
                                     .fill(accent),
                             )
                             .clicked()
                             || ui.input(|i| i.key_pressed(Key::Enter));
-                        cancel = ui.button("Cancel").clicked()
+                        cancel = ui.button(tr("Cancel")).clicked()
                             || ui.input(|i| i.key_pressed(Key::Escape));
                     },
                 );
@@ -242,14 +245,18 @@ impl Studio {
         if ok {
             match self.make_swatches(&d) {
                 Ok(n) => {
-                    self.status = format!(
-                        "Made {n} swatches, {} from {} to {}.",
-                        d.setting.name().to_lowercase(),
-                        d.setting.label(d.from),
-                        d.setting.label(d.to)
+                    self.status = trn!(
+                        "Made {n} swatch: {setting} from {from} to {to}.",
+                        "Made {n} swatches: {setting} from {from} to {to}.",
+                        n = n,
+                        setting = d.setting.name(),
+                        from = d.setting.label(d.from),
+                        to = d.setting.label(d.to)
                     )
                 }
-                Err(e) => self.status = format!("Couldn't make swatches: {e:#}"),
+                Err(e) => {
+                    self.status = tr!("Couldn't make swatches: {error}", error = format!("{e:#}"))
+                }
             }
         } else if !(cancel || !open) {
             self.layout.swatch_dialog = Some(d);
@@ -262,7 +269,7 @@ impl Studio {
     pub fn make_swatches(&mut self, d: &SwatchDialog) -> anyhow::Result<usize> {
         let idx = self.sel_indices();
         if idx.is_empty() {
-            anyhow::bail!("select the object to test first");
+            anyhow::bail!("{}", tr("select the object to test first"));
         }
         let mut b = zigzag::geom::Bounds::empty();
         for &i in &idx {

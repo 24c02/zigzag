@@ -226,6 +226,10 @@ fn style_for(p: &Pal, base: &egui::Style) -> egui::Style {
     sp.interact_size = Vec2::new(24.0, 22.0);
     sp.slider_width = 120.0;
     sp.combo_width = 140.0;
+    // (The most a menu or popup is laid out in the first time it's shown,
+    // and kept to after: one taller than egui's 400 would have its last
+    // rows scrolled out of reach. A window's size is set where it's made.)
+    sp.default_area_size = Vec2::new(600.0, 640.0);
     sp.menu_margin = Margin::same(space::XS as i8 + 2);
     sp.window_margin = pad();
     sp.icon_width = 14.0;
@@ -251,6 +255,22 @@ pub fn semibold(size: f32) -> FontId {
 
 /// Fonts and both appearances; the system setting picks between them.
 pub fn install(ctx: &egui::Context) {
+    install_look(ctx);
+    HAS_SEMIBOLD.store(true, std::sync::atomic::Ordering::Relaxed);
+    // Follow the system appearance; ZIGZAG_THEME=light|dark overrides it
+    // (THREADLINE_THEME still works, from before the rename).
+    let forced = std::env::var("ZIGZAG_THEME").or_else(|_| std::env::var("THREADLINE_THEME"));
+    ctx.set_theme(match forced.as_deref() {
+        Ok("light") => egui::ThemePreference::Light,
+        Ok("dark") => egui::ThemePreference::Dark,
+        _ => egui::ThemePreference::System,
+    });
+}
+
+/// The app's fonts and spacing on `ctx`, and nothing that reaches other
+/// contexts (for tests that measure text as the app draws it, which run
+/// beside tests that don't: their headings stay in the ordinary weight).
+pub(crate) fn install_look(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let mut heavy = false;
     if let Some((name, bytes, index)) = system_font() {
@@ -281,18 +301,9 @@ pub fn install(ctx: &egui::Context) {
         .families
         .insert(FontFamily::Name(SEMIBOLD.into()), family);
     ctx.set_fonts(fonts);
-    HAS_SEMIBOLD.store(true, std::sync::atomic::Ordering::Relaxed);
     let base = (*ctx.global_style()).clone();
     ctx.set_style_of(Theme::Light, style_for(&LIGHT, &base));
     ctx.set_style_of(Theme::Dark, style_for(&DARK, &base));
-    // Follow the system appearance; ZIGZAG_THEME=light|dark overrides it
-    // (THREADLINE_THEME still works, from before the rename).
-    let forced = std::env::var("ZIGZAG_THEME").or_else(|_| std::env::var("THREADLINE_THEME"));
-    ctx.set_theme(match forced.as_deref() {
-        Ok("light") => egui::ThemePreference::Light,
-        Ok("dark") => egui::ThemePreference::Dark,
-        _ => egui::ThemePreference::System,
-    });
 }
 
 // ---------------------------------------------------------------- spacing
@@ -386,7 +397,66 @@ pub fn caption(ui: &mut egui::Ui, text: impl Into<String>) -> Response {
     )
 }
 
+// ---------------------------------------------------------------- compact layout
+
+/// Below this width a panel lays out for a narrow dock: a setting's name
+/// over its control rather than beside it, and rows of controls that wrap.
+/// Only in the Compact layout (Settings › General), whose docks can be
+/// that narrow.
+pub const NARROW_W: f32 = 250.0;
+
+/// Where this frame's layout is kept, for what's drawn without the studio
+/// to hand (see [`compact`]).
+fn compact_id() -> egui::Id {
+    egui::Id::unique("zigzag-compact-layout")
+}
+
+/// Whether the window is laid out compact (Settings › General › Layout):
+/// slimmer bars, docks that start at their narrowest, and panels that stack
+/// and wrap to fit them. Set each frame by [`set_compact`].
+pub fn compact(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(compact_id())).unwrap_or(false)
+}
+
+/// Say which layout this frame is drawn in.
+pub fn set_compact(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(compact_id(), on));
+}
+
+/// Whether this panel is narrow enough to stack and wrap (see [`NARROW_W`]).
+pub fn narrow(ui: &egui::Ui) -> bool {
+    compact(ui.ctx()) && ui.available_width() < NARROW_W
+}
+
+/// A row of controls: one line, or in a narrow panel as many as it takes.
+pub fn row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    if narrow(ui) {
+        ui.horizontal_wrapped(add)
+    } else {
+        ui.horizontal(add)
+    }
+}
+
+/// A slider's length: `usual`, or in a narrow panel what's left beside the
+/// value field after it (up to 67 points, "12.5 mm", and the gap), but never
+/// under 40.
+pub fn slider_w(ui: &egui::Ui, usual: f32) -> f32 {
+    if narrow(ui) {
+        (ui.available_width() - 78.0).clamp(40.0, usual)
+    } else {
+        usual
+    }
+}
+
+/// How far in a form's controls start (past its labels' column), for
+/// something under them that isn't a row of its own. None in a narrow
+/// panel, whose labels sit over their controls.
+pub fn control_indent(ui: &egui::Ui) -> f32 {
+    if narrow(ui) { 0.0 } else { LABEL_W + space::S }
+}
+
 /// A two-column form: labels right-aligned in a fixed column, controls after.
+/// In a narrow panel (see [`narrow`]) each label sits over its controls.
 pub fn form(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut Form)) {
     form_with(ui, id, true, None, add);
 }
@@ -432,6 +502,30 @@ fn form_rows(
     add: impl FnOnce(&mut Form),
 ) -> (usize, Vec<usize>) {
     let cell_ids = ui.make_persistent_id(("form-cell-heights", id));
+    if narrow(ui) {
+        return ui
+            .vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = space::XS;
+                let mut f = Form {
+                    ui,
+                    stacked: true,
+                    all: advanced,
+                    mark: false,
+                    left_out: 0,
+                    asked: 0,
+                    was,
+                    in_hand,
+                    shown: Vec::new(),
+                    wrap_at: None,
+                    cells: Vec::new(),
+                    last_label: egui::Id::unique("form-top"),
+                    cell_ids,
+                };
+                add(&mut f);
+                (f.left_out, f.shown)
+            })
+            .inner;
+    }
     egui::Grid::new(id)
         .num_columns(2)
         .spacing([space::S, space::S])
@@ -439,6 +533,7 @@ fn form_rows(
         .show(ui, |ui| {
             let mut f = Form {
                 ui,
+                stacked: false,
                 all: advanced,
                 mark: false,
                 left_out: 0,
@@ -461,6 +556,8 @@ pub const LABEL_W: f32 = 84.0;
 
 pub struct Form<'a> {
     pub ui: &'a mut egui::Ui,
+    /// Each label over its controls (a narrow panel), not beside them.
+    stacked: bool,
     /// Every row shows (Advanced), not only the basic ones.
     all: bool,
     /// The next row is an advanced one shown in Basic because it's been
@@ -520,6 +617,31 @@ impl Form<'_> {
     pub fn row<R>(&mut self, label: &str, add: impl FnOnce(&mut egui::Ui, egui::Id) -> R) -> R {
         let p = pal_ui(self.ui);
         let marked = std::mem::take(&mut self.mark);
+        if self.stacked {
+            // The name on a line of its own, the controls under it (as
+            // many lines as they take), then a little room.
+            let l = self
+                .ui
+                .horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::XS;
+                    if marked {
+                        let (dot, _) = ui.allocate_exact_size(Vec2::splat(6.0), Sense::hover());
+                        ui.painter().circle_filled(dot.center(), 2.5, p.accent);
+                    }
+                    ui.label(egui::RichText::new(label).size(11.0).color(p.secondary))
+                })
+                .inner;
+            let l = if marked {
+                l.on_hover_text(zigzag::i18n::tr(
+                    "An advanced setting, shown because it's been changed. Reset to Defaults puts it back.",
+                ))
+            } else {
+                l
+            };
+            let r = self.ui.horizontal_wrapped(|ui| add(ui, l.id)).inner;
+            self.ui.add_space(space::XS);
+            return r;
+        }
         let put_label = |ui: &mut egui::Ui| {
             ui.allocate_ui_with_layout(
                 Vec2::new(LABEL_W, 22.0),
@@ -531,9 +653,9 @@ impl Form<'_> {
                         // changed.)
                         let (dot, _) = ui.allocate_exact_size(Vec2::splat(6.0), Sense::hover());
                         ui.painter().circle_filled(dot.center(), 2.5, p.accent);
-                        l.on_hover_text(
+                        l.on_hover_text(zigzag::i18n::tr(
                             "An advanced setting, shown because it's been changed. Reset to Defaults puts it back.",
-                        )
+                        ))
                     } else {
                         l
                     }
@@ -571,6 +693,10 @@ impl Form<'_> {
 
     /// A full-width row without a label (notes, checkbox groups).
     pub fn wide(&mut self, add: impl FnOnce(&mut egui::Ui)) {
+        if self.stacked {
+            self.ui.horizontal_wrapped(add);
+            return;
+        }
         self.ui.label("");
         match self.wrap_at {
             Some(right) => {
@@ -660,7 +786,7 @@ pub fn value_row(
         // (Wide enough for what the value is now: a control narrower than
         // its value would pull the value in just by being shown.)
         let range = range.start().min(shown)..=range.end().max(shown);
-        ui.spacing_mut().slider_width = 100.0;
+        ui.spacing_mut().slider_width = slider_w(ui, 100.0);
         let r = ui
             .add(
                 egui::Slider::new(&mut v, range.clone())
@@ -752,16 +878,22 @@ pub fn segmented<T: PartialEq + Copy>(
 ) -> bool {
     let p = pal_ui(ui);
     let font = FontId::proportional(12.0);
-    let widths: Vec<f32> = options
+    let text: Vec<f32> = options
         .iter()
         .map(|(_, l)| {
             ui.painter()
                 .layout_no_wrap(l.to_string(), font.clone(), p.text)
                 .size()
                 .x
-                + 22.0
         })
         .collect();
+    // Room either side of each label; less in a narrow panel, to fit it.
+    let mut pad = 22.0;
+    if narrow(ui) && !options.is_empty() {
+        let room = ui.available_width() - 4.0 - text.iter().sum::<f32>();
+        pad = (room / options.len() as f32).clamp(8.0, 22.0);
+    }
+    let widths: Vec<f32> = text.iter().map(|t| t + pad).collect();
     let total: f32 = widths.iter().sum::<f32>() + 4.0;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(total, 24.0), Sense::hover());
     let track = if p.dark {

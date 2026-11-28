@@ -20,6 +20,9 @@ pub struct Profile {
     /// dashes (see [`slug`]).
     pub id: String,
     pub name: String,
+    /// Who makes it ("Brother", "BERNINA"), for choosing a brand first:
+    /// empty for one of your own that doesn't say.
+    pub brand: String,
     /// The sewing fields of the machine's hoops, mm (never empty).
     pub hoops: Vec<(f64, f64)>,
     /// The hoop a new design starts in: one of `hoops`.
@@ -37,6 +40,10 @@ pub struct Profile {
     pub source: String,
     /// Someone has sewn on this machine from ZigZag with these values.
     pub tested: bool,
+    /// One of your own made from one of ZigZag's: that one's id (its
+    /// model), so two of the same machine, named apart, still say what
+    /// they are.
+    pub based_on: Option<String>,
 }
 
 /// Whether two hoop sizes are the same hoop.
@@ -47,7 +54,11 @@ pub fn same_hoop(a: (f64, f64), b: (f64, f64)) -> bool {
 /// The ways ZigZag sends a design straight to a machine instead of by a
 /// file: what files and agents call each, and what people do. (A machine
 /// with one is offered Send; one without isn't.)
-pub const LINKS: [(&str, &str); 1] = [("skitch", "Bluetooth (Brother Skitch)")];
+pub const LINKS: [(&str, &str); 3] = [
+    ("skitch", "Bluetooth (Brother Skitch)"),
+    ("brother-wlan", "Wi-Fi and USB cable (Brother, Baby Lock Wireless LAN)"),
+    ("brother-usb", "USB cable (Brother, Baby Lock)"),
+];
 
 /// The link named `name` (any case), as [`LINKS`] has it.
 pub fn machine_link(name: &str) -> Option<&'static str> {
@@ -98,6 +109,7 @@ impl Profile {
         Profile {
             id,
             name: name.trim().to_string(),
+            brand: String::new(),
             hoops: vec![hoop],
             default_hoop: hoop,
             format: None,
@@ -106,6 +118,7 @@ impl Profile {
             link: None,
             source: String::new(),
             tested: false,
+            based_on: None,
         }
     }
 
@@ -135,6 +148,7 @@ impl Profile {
         Some(Profile {
             id,
             name: name.to_string(),
+            brand: v["brand"].as_str().unwrap_or("").trim().to_string(),
             hoops,
             default_hoop,
             format: v["format"].as_str().and_then(machine_format),
@@ -145,6 +159,7 @@ impl Profile {
             link: v["link"].as_str().and_then(machine_link),
             source: v["source"].as_str().unwrap_or("").to_string(),
             tested: v["tested"].as_bool().unwrap_or(false),
+            based_on: v["based_on"].as_str().filter(|s| is_id(s)).map(str::to_string),
         })
     }
 
@@ -156,6 +171,9 @@ impl Profile {
             "hoops": self.hoops.iter().map(|&h| format_hoop(h)).collect::<Vec<_>>(),
             "default_hoop": format_hoop(self.default_hoop),
         });
+        if !self.brand.is_empty() {
+            v["brand"] = json!(self.brand);
+        }
         if let Some(f) = self.format {
             v["format"] = json!(f);
         }
@@ -174,7 +192,26 @@ impl Profile {
         if self.tested {
             v["tested"] = json!(true);
         }
+        if let Some(b) = &self.based_on {
+            v["based_on"] = json!(b);
+        }
         v
+    }
+
+    /// Its name without its brand in front ("Memory Craft 550E"), for a
+    /// list of one brand's machines.
+    pub fn model(&self) -> &str {
+        let b = self.brand.trim();
+        if b.is_empty() {
+            return &self.name;
+        }
+        match self.name.get(..b.len()) {
+            Some(head) if head.eq_ignore_ascii_case(b) => {
+                let rest = self.name[b.len()..].trim_start();
+                if rest.is_empty() { &self.name } else { rest }
+            }
+            _ => &self.name,
+        }
     }
 
     /// Whether the machine has a hoop of this size.

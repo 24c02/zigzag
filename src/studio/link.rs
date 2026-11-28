@@ -22,6 +22,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use zigzag::{i18n::tr, tr};
 
 /// The largest file fetched: the server's own limit on what's shared.
 pub const MAX_BYTES: u64 = 25_000_000;
@@ -45,40 +46,40 @@ pub fn is_link(arg: &str) -> bool {
 
 /// Read a `zigzag://open?url=…&name=…` link.
 pub fn parse(link: &str) -> Result<Link, String> {
-    let bad = |why: &str| Err(format!("That ZigZag link can't be opened: {why}."));
+    let bad = |why: &str| Err(tr!("That ZigZag link can't be opened: {why}.", why = why));
     if link.len() > LONGEST_LINK {
-        return bad("it's too long");
+        return bad(tr("it's too long"));
     }
     if link.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return bad("it has spaces or control characters in it");
+        return bad(tr("it has spaces or control characters in it"));
     }
     let Some(rest) = link
         .get(..9)
         .filter(|s| s.eq_ignore_ascii_case("zigzag://"))
         .map(|_| &link[9..])
     else {
-        return bad("it isn't a zigzag:// link");
+        return bad(tr("it isn't a zigzag:// link"));
     };
     let (action, query) = rest.split_once('?').unwrap_or((rest, ""));
     let query = query.split('#').next().unwrap_or("");
     if !action.trim_end_matches('/').eq_ignore_ascii_case("open") {
-        return bad("ZigZag only knows zigzag://open");
+        return bad(tr("ZigZag only knows zigzag://open"));
     }
     let (mut url, mut name) = (None, None);
     for pair in query.split('&').filter(|p| !p.is_empty()) {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         let Some(v) = percent_decode(v) else {
-            return bad("it isn't encoded properly");
+            return bad(tr("it isn't encoded properly"));
         };
         match k {
             "url" if url.is_none() => url = Some(v),
-            "url" => return bad("it names more than one file"),
+            "url" => return bad(tr("it names more than one file")),
             "name" => name = Some(v).filter(|n| !n.trim().is_empty()),
             _ => {}
         }
     }
     let Some(url) = url.filter(|u| !u.is_empty()) else {
-        return bad("it doesn't say which file to open");
+        return bad(tr("it doesn't say which file to open"));
     };
     if let Err(why) = check_url(&url, cfg!(debug_assertions)) {
         return bad(why);
@@ -90,7 +91,7 @@ pub fn parse(link: &str) -> Result<Link, String> {
 /// (and `http://localhost` when `local` is let, for a server under test).
 fn check_url(url: &str, local: bool) -> Result<(), &'static str> {
     if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err("the file's address has spaces in it");
+        return Err(tr("the file's address has spaces in it"));
     }
     let lower = url.to_ascii_lowercase();
     let (rest, http) = if let Some(r) = lower.strip_prefix("https://") {
@@ -98,21 +99,21 @@ fn check_url(url: &str, local: bool) -> Result<(), &'static str> {
     } else if let Some(r) = lower.strip_prefix("http://") {
         (r, true)
     } else {
-        return Err("the file isn't on an https:// address");
+        return Err(tr("the file isn't on an https:// address"));
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.contains('@') {
-        return Err("the file's address has a user name in it");
+        return Err(tr("the file's address has a user name in it"));
     }
     let host = match authority.strip_prefix('[') {
         Some(v6) => v6.split(']').next().unwrap_or(""),
         None => authority.split(':').next().unwrap_or(""),
     };
     if host.is_empty() {
-        return Err("the file's address has no host");
+        return Err(tr("the file's address has no host"));
     }
     if http && !(local && matches!(host, "localhost" | "127.0.0.1" | "::1")) {
-        return Err("the file isn't on an https:// address");
+        return Err(tr("the file isn't on an https:// address"));
     }
     Ok(())
 }
@@ -226,7 +227,7 @@ fn kind_of(bytes: &[u8], named: &str) -> Result<&'static str, String> {
     if text.starts_with('<') && text.contains("<svg") {
         return Ok("svg");
     }
-    Err("the file isn't an SVG or a stitch file ZigZag reads".into())
+    Err(tr("the file isn't an SVG or a stitch file ZigZag reads").into())
 }
 
 /// Where downloaded designs go: a ZigZag folder in Downloads, else in the
@@ -265,7 +266,7 @@ fn save_new(dir: &Path, stem: &str, ext: &str, bytes: &[u8]) -> std::io::Result<
             Err(e) => return Err(e),
         }
     }
-    Err(std::io::Error::other("too many files with that name"))
+    Err(std::io::Error::other(tr("too many files with that name")))
 }
 
 /// Fetch the link's file into `dir`, and say where it is.
@@ -284,14 +285,14 @@ pub fn download(link: &Link, dir: &Path) -> Result<PathBuf, String> {
         _ => (safe_stem(&named), String::new()),
     };
     let ext =
-        kind_of(&bytes, &ext).map_err(|why| format!("Couldn't open the shared design: {why}."))?;
+        kind_of(&bytes, &ext).map_err(|why| tr!("Couldn't open the shared design: {why}.", why = why))?;
     // A stitch format with no signature to go by (DST, EXP, JEF, PEC):
     // kept only if it reads as one, so nothing else is saved under its name.
     if !matches!(ext, "svg" | "pes") && zigzag::formats::read::read_stitch_file(&bytes, ext).is_err()
     {
-        return Err(format!(
-            "Couldn't open the shared design: it isn't a {} file ZigZag can read.",
-            ext.to_ascii_uppercase()
+        return Err(tr!(
+            "Couldn't open the shared design: it isn't a {format} file ZigZag can read.",
+            format = ext.to_ascii_uppercase()
         ));
     }
     // The design's own name is nicer than the server's when there's none.
@@ -301,7 +302,7 @@ pub fn download(link: &Link, dir: &Path) -> Result<PathBuf, String> {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "Shared design".into());
     save_new(dir, &stem, ext, &bytes)
-        .map_err(|e| format!("Couldn't save the shared design in {}: {e}", dir.display()))
+        .map_err(|e| tr!("Couldn't save the shared design in {folder}: {error}", folder = dir.display(), error = e))
 }
 
 /// The body of `url` (at most [`MAX_BYTES`]) and its `Content-Disposition`,
@@ -344,7 +345,7 @@ fn fetch(url: &str) -> Result<(Vec<u8>, Option<String>), String> {
     }
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Couldn't download the shared design (curl: {e})."))?;
+        .map_err(|e| tr!("Couldn't download the shared design (curl: {error}).", error = e))?;
     let mut body = Vec::new();
     let read = child
         .stdout
@@ -370,13 +371,13 @@ fn fetch(url: &str) -> Result<(Vec<u8>, Option<String>), String> {
     if !matches!(status, Ok(s) if s.success()) || !matches!(read, Some(Ok(_))) {
         let why = err.trim().trim_start_matches("curl: ").to_string();
         return Err(if why.is_empty() {
-            "Couldn't download the shared design.".into()
+            tr("Couldn't download the shared design.").into()
         } else {
-            format!("Couldn't download the shared design ({why}).")
+            tr!("Couldn't download the shared design ({why}).", why = why)
         });
     }
     if body.is_empty() {
-        return Err("The shared design came back empty.".into());
+        return Err(tr("The shared design came back empty.").into());
     }
     // After redirects, the last response's headers are the file's.
     let last = head
@@ -393,9 +394,9 @@ fn fetch(url: &str) -> Result<(Vec<u8>, Option<String>), String> {
 }
 
 fn too_big() -> String {
-    format!(
-        "The shared design is too big to open (over {} MB).",
-        MAX_BYTES / 1_000_000
+    tr!(
+        "The shared design is too big to open (over {size} MB).",
+        size = MAX_BYTES / 1_000_000
     )
 }
 
@@ -484,7 +485,7 @@ pub fn open(link: &str) {
         }
         if opening.len() >= OPENING_AT_MOST {
             return post(Event::Failed(
-                "Too many shared designs are opening at once. Try that one again in a moment."
+                tr("Too many shared designs are opening at once. Try that one again in a moment.")
                     .into(),
             ));
         }
@@ -493,7 +494,7 @@ pub fn open(link: &str) {
     post(Event::Started(
         link.name
             .clone()
-            .unwrap_or_else(|| "the shared design".into()),
+            .unwrap_or_else(|| tr("the shared design").into()),
     ));
     let _ = std::thread::Builder::new()
         .name("zigzag-link".into())

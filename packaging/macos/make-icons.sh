@@ -14,4 +14,6 @@ for appearance in AppIcon AppIcon-dark; do
         sips -z "$retina_size" "$retina_size" "$appearance.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
     done
     iconutil -c icns "$iconset" -o "$appearance.icns"
+    # (And small, for where the studio draws its own icon: see wlan.rs.)
+    sips -z 128 128 "$appearance.png" --out "../../src/studio/$appearance-128.png" >/dev/null
 done

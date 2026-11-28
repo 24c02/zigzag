@@ -1385,7 +1385,6 @@ fn root_tag(xml: &str) -> Option<&str> {
     }
 }
 
-/// Length of a namespace prefix on the root tag (`<svg:svg` → 4).
 /// The size (mm) of ZigZag's own canvas: a root `width`/`height` in mm
 /// whose `viewBox` is the same size, centered on (0, 0), as a new document
 /// has. None for any other canvas (a drawing's own).
@@ -1420,6 +1419,7 @@ fn mm_text(v: f64) -> String {
     if s == "-0" { "0".into() } else { s.into() }
 }
 
+/// Length of a namespace prefix on the root tag (`<svg:svg` → 4).
 fn root_prefix_len(xml: &str, start: usize) -> usize {
     let tag = &xml[start + 1..];
     let end = tag

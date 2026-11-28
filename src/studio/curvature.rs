@@ -43,6 +43,20 @@ pub struct CurveDraw {
     /// rest of the double-click that closed it: not the first point of
     /// another.
     closed_at: Option<(Pos2, f64)>,
+    /// The press still down placed the last point.
+    placed: bool,
+}
+
+impl CurveDraw {
+    /// Take back what the press still down did: the point it placed, or
+    /// its hold on one.
+    pub(crate) fn call_off(&mut self) {
+        self.grab = None;
+        if std::mem::take(&mut self.placed) {
+            self.pts.pop();
+            self.current = self.pts.len().checked_sub(1);
+        }
+    }
 }
 
 /// A subpath as a line on screen.
@@ -124,6 +138,7 @@ impl Studio {
                     let d = &mut self.view_tools.curve;
                     d.pts.push((q, alt));
                     d.current = Some(d.pts.len() - 1);
+                    d.placed = true;
                 }
             }
         }
@@ -152,6 +167,7 @@ impl Studio {
         }
         if !down {
             self.view_tools.curve.grab = None;
+            self.view_tools.curve.placed = false;
         }
         // ---- Double-click a point: a corner, or smooth again.
         if resp.double_clicked()
@@ -266,12 +282,13 @@ impl Studio {
         }) {
             Ok(()) => {
                 self.set_selection(&[idx]);
-                self.status = format!(
-                    "Drew a {} through {n} points.",
-                    if closed { "shape" } else { "line" }
-                );
+                self.status = if closed {
+                    zigzag::trn!("Drew a shape through {n} point.", "Drew a shape through {n} points.", n = n)
+                } else {
+                    zigzag::trn!("Drew a line through {n} point.", "Drew a line through {n} points.", n = n)
+                };
             }
-            Err(e) => self.status = format!("Couldn't add the drawing: {e:#}"),
+            Err(e) => self.status = zigzag::tr!("Couldn't add the drawing: {error}", error = format!("{e:#}")),
         }
     }
 }

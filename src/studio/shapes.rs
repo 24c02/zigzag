@@ -12,6 +12,8 @@ use eframe::egui::{self, Color32, Key, Pos2, Rect, Stroke, Vec2};
 use zigzag::bezier::{self, BezPath};
 use zigzag::geom::P;
 use zigzag::params::Kind;
+use zigzag::i18n::{tr, trc};
+use zigzag::{tr, trn};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum ShapeKind {
@@ -32,6 +34,8 @@ pub const KINDS: [ShapeKind; 5] = [
 ];
 
 impl ShapeKind {
+    /// Its name, in English: also a key (translated where it's shown,
+    /// `tr(kind.name())`).
     pub fn name(self) -> &'static str {
         match self {
             ShapeKind::Rect => "Rectangle",
@@ -172,15 +176,17 @@ fn describe(kind: ShapeKind, path: &BezPath, s: &ShapeState) -> String {
     let b = bezier::bounds(path);
     match kind {
         ShapeKind::Rect | ShapeKind::Ellipse => crate::units::fmt_size(b.width(), b.height()),
-        ShapeKind::Polygon => format!(
-            "{} across · {} sides",
-            crate::units::fmt(b.width()),
-            s.sides
+        ShapeKind::Polygon => trn!(
+            "{size} across · {n} side",
+            "{size} across · {n} sides",
+            n = s.sides,
+            size = crate::units::fmt(b.width())
         ),
-        ShapeKind::Star => format!(
-            "{} across · {} points",
-            crate::units::fmt(b.width()),
-            s.points
+        ShapeKind::Star => trn!(
+            "{size} across · {n} point",
+            "{size} across · {n} points",
+            n = s.points,
+            size = crate::units::fmt(b.width())
         ),
         ShapeKind::Line => {
             let a = &path[0].anchors;
@@ -195,6 +201,13 @@ fn describe(kind: ShapeKind, path: &BezPath, s: &ShapeState) -> String {
 }
 
 const ACCENT: Color32 = Color32::from_rgb(40, 140, 255);
+
+impl ShapeState {
+    /// Drop the shape being dragged out, nothing drawn.
+    pub(crate) fn call_off(&mut self) {
+        self.drag = None;
+    }
+}
 
 impl Studio {
     /// Canvas input and drawing for the Shape tools.
@@ -283,7 +296,7 @@ impl Studio {
         self.hud(
             painter,
             rect,
-            "Drag to draw · Option: from the center · Shift: square, circle, upright or 45° · arrow keys while dragging: sides or points · click to type a size",
+            tr("Drag to draw · Option: from the center · Shift: square, circle, upright or 45° · arrow keys while dragging: sides or points · click to type a size"),
         );
         self.shape_options(ui.ctx(), ui.make_persistent_id("shape-options"), rect);
     }
@@ -322,7 +335,7 @@ impl Studio {
         let kind = if closed { Kind::Fill } else { Kind::Run };
         let color = self.new_shape_color();
         let what = describe(self.shapes.kind, path, &self.shapes);
-        let name = self.shapes.kind.name();
+        let shape = self.shapes.kind;
         let mut idx = 0;
         match self.structural(|d| {
             idx = d.add_drawing_path(path, color, kind)?;
@@ -330,15 +343,15 @@ impl Studio {
         }) {
             Ok(()) => {
                 self.set_selection(&[idx]);
-                let name = name.to_lowercase();
-                let a = if name.starts_with(['a', 'e', 'i', 'o', 'u']) {
-                    "an"
-                } else {
-                    "a"
+                self.status = match shape {
+                    ShapeKind::Rect => tr!("Drew a rectangle ({what}).", what = what),
+                    ShapeKind::Ellipse => tr!("Drew an ellipse ({what}).", what = what),
+                    ShapeKind::Polygon => tr!("Drew a polygon ({what}).", what = what),
+                    ShapeKind::Star => tr!("Drew a star ({what}).", what = what),
+                    ShapeKind::Line => tr!("Drew a line ({what}).", what = what),
                 };
-                self.status = format!("Drew {a} {name} ({what}).");
             }
-            Err(e) => self.status = format!("Couldn't add the shape: {e:#}"),
+            Err(e) => self.status = tr!("Couldn't add the shape: {error}", error = format!("{e:#}")),
         }
     }
 
@@ -358,12 +371,13 @@ impl Studio {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = space::XS;
                             for k in KINDS {
+                                let name = tr(k.name());
                                 let tip = if k.key().is_empty() {
-                                    k.name().to_string()
+                                    name.to_string()
                                 } else {
-                                    format!("{} ({})", k.name(), k.key())
+                                    format!("{} ({})", name, k.key())
                                 };
-                                if icon_button(ui, k.icon(), k.name(), self.shapes.kind == k, 26.0)
+                                if icon_button(ui, k.icon(), name, self.shapes.kind == k, 26.0)
                                     .on_hover_text(tip)
                                     .clicked()
                                 {
@@ -385,24 +399,24 @@ impl Studio {
                             match s.kind {
                                 ShapeKind::Rect => field(
                                     ui,
-                                    "Corners",
+                                    tr("Corners"),
                                     crate::units::drag_mm(&mut s.corner_mm, 0.0..=50.0, 0.1),
                                 ),
                                 ShapeKind::Polygon => field(
                                     ui,
-                                    "Sides",
+                                    tr("Sides"),
                                     egui::DragValue::new(&mut s.sides).range(3..=24),
                                 ),
                                 ShapeKind::Star => {
                                     field(
                                         ui,
-                                        "Points",
+                                        trc("star", "Points"),
                                         egui::DragValue::new(&mut s.points).range(3..=24),
                                     );
                                     let mut pct = s.inner * 100.0;
                                     field(
                                         ui,
-                                        "Inner",
+                                        tr("Inner"),
                                         egui::DragValue::new(&mut pct)
                                             .range(10.0..=95.0)
                                             .speed(1.0)
@@ -425,7 +439,8 @@ impl Studio {
         };
         let mut open = true;
         let (mut ok, mut cancel) = (false, false);
-        egui::Window::new(d.kind.name())
+        egui::Window::new(tr(d.kind.name()))
+            .id(egui::Id::unique("shape-size-window"))
             .title_frame(crate::theme::title_frame(ctx))
             .open(&mut open)
             .resizable(false)
@@ -436,10 +451,13 @@ impl Studio {
                     ui.horizontal(|ui| {
                         ui.add_sized(
                             [72.0, 20.0],
+                            // (Shortened, if a translation is wider than
+                            // the column, and shown whole on hover.)
                             egui::Label::new(
                                 egui::RichText::new(label)
                                     .color(crate::theme::pal_ui(ui).secondary),
-                            ),
+                            )
+                            .truncate(),
                         );
                         let r = ui.add(if suffix == "°" {
                             egui::DragValue::new(v)
@@ -457,13 +475,13 @@ impl Studio {
                 };
                 match d.kind {
                     ShapeKind::Rect | ShapeKind::Ellipse => {
-                        num(ui, &mut d.a, "Width", " mm");
-                        num(ui, &mut d.b, "Height", " mm");
+                        num(ui, &mut d.a, tr("Width"), " mm");
+                        num(ui, &mut d.b, tr("Height"), " mm");
                     }
-                    ShapeKind::Polygon | ShapeKind::Star => num(ui, &mut d.a, "Radius", " mm"),
+                    ShapeKind::Polygon | ShapeKind::Star => num(ui, &mut d.a, tr("Radius"), " mm"),
                     ShapeKind::Line => {
-                        num(ui, &mut d.a, "Length", " mm");
-                        num(ui, &mut d.b, "Angle", "°");
+                        num(ui, &mut d.a, tr("Length"), " mm");
+                        num(ui, &mut d.b, tr("Angle"), "°");
                     }
                 }
                 ui.add_space(space::S);
@@ -474,12 +492,12 @@ impl Studio {
                         let accent = crate::theme::pal_ui(ui).accent;
                         ok = ui
                             .add(
-                                egui::Button::new(egui::RichText::new("OK").color(Color32::WHITE))
+                                egui::Button::new(egui::RichText::new(tr("OK")).color(Color32::WHITE))
                                     .fill(accent),
                             )
                             .clicked()
                             || ui.input(|i| i.key_pressed(Key::Enter));
-                        cancel = ui.button("Cancel").clicked()
+                        cancel = ui.button(tr("Cancel")).clicked()
                             || ui.input(|i| i.key_pressed(Key::Escape));
                     },
                 );

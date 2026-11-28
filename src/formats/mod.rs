@@ -4,6 +4,7 @@
 pub mod charts;
 pub mod dst;
 pub mod jef_data;
+pub mod madeira_data;
 pub mod more;
 pub mod pec_data;
 pub mod pen;
@@ -42,6 +43,57 @@ const COORD_LIMIT: f64 = 10_000.0;
 /// smallest `max_step` a format uses, the longest possible move needs
 /// hundreds of steps; this only guards against a bad one.
 const MAX_SPLIT_STEPS: usize = 1 << 18;
+
+/// Files that go beside a machine file of format `ext`, as (extension,
+/// bytes): the thread colors (`.inf`) a BERNINA machine reads beside an
+/// `.exp`, since EXP has none. (Other machines that read EXP ignore it.)
+pub fn companions(d: &Design, ext: &str) -> Vec<(&'static str, Vec<u8>)> {
+    match ext.to_ascii_lowercase().as_str() {
+        "exp" => vec![("inf", more::write_inf(d))],
+        _ => Vec::new(),
+    }
+}
+
+/// Write a machine file and its [`companions`] beside it (`design.exp`,
+/// `design.inf`): the paths written.
+pub fn write_file_with(
+    d: &Design,
+    ext: &str,
+    opt: &ExportOptions,
+    path: &std::path::Path,
+) -> anyhow::Result<Vec<std::path::PathBuf>> {
+    let bytes = write_format_with(d, ext, opt)?;
+    std::fs::write(path, bytes)?;
+    let mut out = vec![path.to_path_buf()];
+    out.extend(write_companions(d, ext, path)?.0);
+    Ok(out)
+}
+
+/// Write the [`companions`] of the machine file at `path` beside it: the
+/// paths written, and those left as they were. One that's there already
+/// and isn't ZigZag's own (BERNINA's software's `.inf`, with the real
+/// thread names) is left: only the machine file was asked to be replaced.
+pub fn write_companions(
+    d: &Design,
+    ext: &str,
+    path: &std::path::Path,
+) -> anyhow::Result<(Vec<std::path::PathBuf>, Vec<std::path::PathBuf>)> {
+    let (mut written, mut kept) = (Vec::new(), Vec::new());
+    for (e, b) in companions(d, ext) {
+        let p = path.with_extension(e);
+        let theirs = match std::fs::read(&p) {
+            Ok(there) => !(e == "inf" && more::is_own_inf(&there)),
+            Err(_) => false,
+        };
+        if theirs {
+            kept.push(p);
+        } else {
+            std::fs::write(&p, b)?;
+            written.push(p);
+        }
+    }
+    Ok((written, kept))
+}
 
 /// Encode a design in the machine format for `ext` (no preview formats),
 /// with the usual locks and no shortest stitch.

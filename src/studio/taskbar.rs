@@ -16,6 +16,8 @@ use crate::icons::Icon;
 use crate::theme::{icon_button, pal_ui, space};
 use eframe::egui::{self, Color32, Rect, Sense, Stroke, Vec2};
 use zigzag::document::Pathfinder;
+use zigzag::i18n::{tr, trc};
+use zigzag::tr;
 
 /// Height of the bar's buttons.
 const BUTTON: f32 = 28.0;
@@ -156,11 +158,11 @@ impl Studio {
                                 let a = crate::widgets::allowed_kinds(&self.doc.shapes[i]);
                                 allowed.retain(|k| a.contains(k));
                             }
-                            let label = kind.map_or("Mixed", crate::widgets::kind_name);
+                            let label = kind.map_or(tr("Mixed"), crate::widgets::kind_label);
                             let (r, resp) =
                                 ui.allocate_exact_size(Vec2::new(KIND_W, BUTTON), Sense::click());
                             resp.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Stitch type")
+                                egui::WidgetInfo::labeled(egui::Role::ComboBox, true, tr("Stitch type"))
                             });
                             let open = egui::Popup::is_id_open(
                                 ui.ctx(),
@@ -180,13 +182,24 @@ impl Studio {
                                     p.text,
                                 );
                             }
-                            ui.painter().text(
-                                egui::pos2(r.left() + 28.0, r.center().y),
-                                egui::Align2::LEFT_CENTER,
-                                label,
+                            // (Shortened to the room before the chevron: a
+                            // translation can be longer.)
+                            let mut job = egui::text::LayoutJob::simple_singleline(
+                                label.into(),
                                 egui::FontId::proportional(12.0),
                                 p.text,
                             );
+                            job.wrap = egui::text::TextWrapping::truncate_at_width(
+                                r.right() - 18.0 - (r.left() + 28.0),
+                            );
+                            let galley = ui.painter().layout_job(job);
+                            let cut = galley.elided;
+                            ui.painter().galley(
+                                egui::pos2(r.left() + 28.0, r.center().y - galley.size().y / 2.0),
+                                galley,
+                                p.text,
+                            );
+                            let resp = if cut { resp.on_hover_text(label) } else { resp };
                             crate::icons::paint(
                                 ui.painter(),
                                 Rect::from_center_size(
@@ -203,7 +216,7 @@ impl Studio {
                                     if crate::flyout::menu_row(
                                         ui,
                                         crate::flyout::RowIcon::Kind(k),
-                                        crate::widgets::kind_name(k),
+                                        crate::widgets::kind_label(k),
                                         "",
                                         kind == Some(k),
                                         true,
@@ -225,9 +238,9 @@ impl Studio {
                                     egui::Role::Button,
                                     true,
                                     if thread == SelThread::Mixed {
-                                        "Thread color: several"
+                                        tr("Thread color: several")
                                     } else {
-                                        "Thread color"
+                                        tr("Thread color")
                                     },
                                 )
                             });
@@ -248,16 +261,16 @@ impl Studio {
                                         Stroke::new(1.0, p.separator),
                                         egui::StrokeKind::Inside,
                                     );
-                                    format!(
-                                        "Thread: {}",
-                                        crate::threads::nearest(self.view_tools.brand, color).1
+                                    tr!(
+                                        "Thread: {name}",
+                                        name = crate::threads::named(self.view_tools.brand, color).1
                                     )
                                 }
                                 // Layers in different threads (or, never
                                 // here, none): no one color to show.
                                 _ => {
                                     crate::threads::paint_mixed(ui.painter(), sw, 4.0, &p);
-                                    "Several threads · click to pick one for all the selected layers"
+                                    tr("Several threads · click to pick one for all the selected layers")
                                         .to_string()
                                 }
                             };
@@ -285,7 +298,7 @@ impl Studio {
                                         );
                                     })
                                     .response
-                                    .on_hover_text("Font");
+                                    .on_hover_text(tr("Font"));
                                 if changed {
                                     crate::lettering::picked_font(&mut spec, &fonts);
                                 }
@@ -305,10 +318,13 @@ impl Studio {
                                 if r.drag_stopped() || r.lost_focus() {
                                     changed = true;
                                 }
-                                r.on_hover_text("Letter height");
+                                r.on_hover_text(tr("Letter height"));
                                 if ui
-                                    .toggle_value(&mut spec.bold, egui::RichText::new("B").strong())
-                                    .on_hover_text("Bold")
+                                    .toggle_value(
+                                        &mut spec.bold,
+                                        egui::RichText::new(trc("bold", "B")).strong(),
+                                    )
+                                    .on_hover_text(tr("Bold"))
                                     .changed()
                                 {
                                     changed = true;
@@ -316,24 +332,24 @@ impl Studio {
                                 if ui
                                     .toggle_value(
                                         &mut spec.italic,
-                                        egui::RichText::new("I").italics(),
+                                        egui::RichText::new(trc("italic", "I")).italics(),
                                     )
-                                    .on_hover_text("Italic")
+                                    .on_hover_text(tr("Italic"))
                                     .changed()
                                 {
                                     changed = true;
                                 }
                                 for (a, icon, name) in [
-                                    (zigzag::document::Align::Left, Icon::AlignLeft, "Align Left"),
+                                    (zigzag::document::Align::Left, Icon::AlignLeft, tr("Align Left")),
                                     (
                                         zigzag::document::Align::Center,
                                         Icon::AlignCenter,
-                                        "Align Center",
+                                        tr("Align Center"),
                                     ),
                                     (
                                         zigzag::document::Align::Right,
                                         Icon::AlignRight,
-                                        "Align Right",
+                                        tr("Align Right"),
                                     ),
                                 ] {
                                     if icon_button(ui, icon, name, spec.align == a, BUTTON)
@@ -350,20 +366,20 @@ impl Studio {
                             }
                             separator(ui);
                             if single.is_some()
-                                && icon_button(ui, Icon::Direct, "Edit Points", false, BUTTON)
-                                    .on_hover_text("Edit points (Direct Selection, A)")
+                                && icon_button(ui, Icon::Direct, tr("Edit Points"), false, BUTTON)
+                                    .on_hover_text(tr("Edit points (Direct Selection, A)"))
                                     .clicked()
                             {
                                 act = Some(Action::Tool(Tool::Direct));
                             }
-                            if icon_button(ui, Icon::RoundCorner, "Round Corners", false, BUTTON)
-                                .on_hover_text("Round Corners…")
+                            if icon_button(ui, Icon::RoundCorner, tr("Round Corners"), false, BUTTON)
+                                .on_hover_text(tr("Round Corners…"))
                                 .clicked()
                             {
                                 act = Some(Action::RoundCorners);
                             }
-                            if icon_button(ui, Icon::Simplify, "Simplify", false, BUTTON)
-                                .on_hover_text("Simplify… (fewer points, smoother curves)")
+                            if icon_button(ui, Icon::Simplify, tr("Simplify"), false, BUTTON)
+                                .on_hover_text(tr("Simplify… (fewer points, smoother curves)"))
                                 .clicked()
                             {
                                 act = Some(Action::SimplifyPath);
@@ -384,26 +400,26 @@ impl Studio {
                                 }
                             }
                             if idx.len() >= 2
-                                && icon_button(ui, Icon::PathUnite, "Unite", false, BUTTON)
-                                    .on_hover_text("Unite into one shape (Pathfinder)")
+                                && icon_button(ui, Icon::PathUnite, tr("Unite"), false, BUTTON)
+                                    .on_hover_text(tr("Unite into one shape (Pathfinder)"))
                                     .clicked()
                             {
                                 act = Some(Action::Pathfinder(Pathfinder::Unite));
                             }
-                            if icon_button(ui, Icon::Duplicate, "Duplicate", false, BUTTON)
+                            if icon_button(ui, Icon::Duplicate, tr("Duplicate"), false, BUTTON)
                                 .clicked()
                             {
                                 act = Some(Action::Duplicate);
                             }
                             separator(ui);
                             let more =
-                                icon_button(ui, Icon::More, "Task bar options", false, BUTTON);
+                                icon_button(ui, Icon::More, tr("Task bar options"), false, BUTTON);
                             egui::Popup::menu(&more).show(|ui| {
                                 ui.set_min_width(200.0);
                                 if crate::flyout::menu_row(
                                     ui,
                                     crate::flyout::RowIcon::None,
-                                    "Hide Task Bar",
+                                    tr("Hide Task Bar"),
                                     "",
                                     false,
                                     true,
@@ -416,7 +432,7 @@ impl Studio {
                                 if crate::flyout::menu_row(
                                     ui,
                                     crate::flyout::RowIcon::None,
-                                    "Pin Bar Position",
+                                    tr("Pin Bar Position"),
                                     "",
                                     pinned,
                                     true,
@@ -429,7 +445,7 @@ impl Studio {
                                 if crate::flyout::menu_row(
                                     ui,
                                     crate::flyout::RowIcon::None,
-                                    "Reset Bar Position",
+                                    tr("Reset Bar Position"),
                                     "",
                                     false,
                                     true,
@@ -487,7 +503,7 @@ impl Studio {
                             let (r, resp) =
                                 ui.allocate_exact_size(Vec2::splat(BUTTON), Sense::click());
                             resp.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::Role::Button, true, "Outline thread")
+                                egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Outline thread"))
                             });
                             if resp.hovered() {
                                 ui.painter().rect_filled(r, 6.0, p.hover);
@@ -514,9 +530,9 @@ impl Studio {
                                 Stroke::new(1.0, p.separator),
                                 egui::StrokeKind::Inside,
                             );
-                            let name = crate::threads::nearest(self.view_tools.brand, c).1;
+                            let name = crate::threads::named(self.view_tools.brand, c).1;
                             if resp
-                                .on_hover_text(format!("Outline thread: {name}"))
+                                .on_hover_text(tr!("Outline thread: {name}", name = name))
                                 .clicked()
                             {
                                 outline_picker = Some((s.uid, r.left_top()));
@@ -528,13 +544,13 @@ impl Studio {
                                         (
                                             default_width,
                                             0.6..=10.0,
-                                            "Width of the satin, centered on the shape's edge",
+                                            tr("Width of the satin, centered on the shape's edge"),
                                         )
                                     } else {
                                         (
                                             zigzag::params::defaults::BLANKET_WIDTH,
                                             1.0..=6.0,
-                                            "How far the prongs reach into the shape",
+                                            tr("How far the prongs reach into the shape"),
                                         )
                                     };
                                     let shown = s.params.width.unwrap_or(default);
@@ -557,7 +573,7 @@ impl Studio {
                                         egui::WidgetInfo::labeled(
                                             egui::Role::SpinButton,
                                             true,
-                                            "Outline width",
+                                            tr("Outline width"),
                                         )
                                     });
                                     // Only a change someone made.
@@ -572,7 +588,7 @@ impl Studio {
                                         ui,
                                         "outline-passes",
                                         &mut passes,
-                                        &[(1, "Single"), (3, "Triple")],
+                                        &[(1, tr("Single")), (3, tr("Triple"))],
                                     ) {
                                         s.params.repeats = Some(passes);
                                     }
@@ -587,8 +603,8 @@ impl Studio {
                             if gap > 0.0 {
                                 ui.add_space(gap);
                             }
-                            if icon_button(ui, Icon::NoOutline, "Remove outline", false, BUTTON)
-                                .on_hover_text("Remove the outline")
+                            if icon_button(ui, Icon::NoOutline, tr("Remove outline"), false, BUTTON)
+                                .on_hover_text(tr("Remove the outline"))
                                 .clicked()
                             {
                                 outline_removed = true;
@@ -638,23 +654,25 @@ impl Studio {
             // None yet: one is added, with its row open to set it up in.
             Some(false) => match self.set_outline(&idx, true) {
                 Ok(_) => {
-                    self.status = "Outline on: a running stitch round the edge. Its stitch, thread and width are in the bar's second row.".into();
+                    self.status = tr("Outline on: a running stitch round the edge. Its stitch, thread and width are in the bar's second row.").into();
                 }
-                Err(e) => self.status = format!("Couldn't add an outline: {e:#}"),
+                Err(e) => {
+                    self.status = tr!("Couldn't add an outline: {error}", error = format!("{e:#}"))
+                }
             },
             // One shape with an outline: its row opens or closes. The
             // outline stays as it is either way.
             Some(true) if single.is_some() => {
                 self.layout.outline_row_closed = !self.layout.outline_row_closed;
                 self.status = if self.layout.outline_row_closed {
-                    "Outline row closed. The outline is still there: its button shows its thread."
+                    tr("Outline row closed. The outline is still there: its button shows its thread.")
                         .into()
                 } else {
                     String::new()
                 };
             }
             Some(true) => {
-                self.status = "These all have outlines. Select one to set its outline up, or Object › Path › Remove Outline takes them all off.".into();
+                self.status = tr("These all have outlines. Select one to set its outline up, or Object › Path › Remove Outline takes them all off.").into();
             }
             None => {}
         }
@@ -671,7 +689,9 @@ impl Studio {
         if let Some((i, spec)) = text_edit {
             match self.update_lettering(i, &spec) {
                 Ok(()) => {}
-                Err(e) => self.status = format!("Couldn't update the text: {e:#}"),
+                Err(e) => {
+                    self.status = tr!("Couldn't update the text: {error}", error = format!("{e:#}"))
+                }
             }
         }
         let place = &mut self.layout.task_bar_place;
@@ -691,7 +711,8 @@ impl Studio {
         }
         if let Some(a) = act {
             if a == Action::ToggleTaskBar {
-                self.status = "Task bar hidden. View › Contextual Task Bar shows it again.".into();
+                self.status =
+                    tr("Task bar hidden. View › Contextual Task Bar shows it again.").into();
             }
             self.run_action(a);
         }
@@ -706,12 +727,12 @@ fn kind_button(
     on: bool,
 ) -> egui::Response {
     let p = pal_ui(ui);
-    let name = crate::widgets::kind_name(kind);
     let resp = ui.interact(
         at,
-        ui.make_persistent_id(("outline-kind", name)),
+        ui.make_persistent_id(("outline-kind", crate::widgets::kind_name(kind))),
         Sense::click(),
     );
+    let name = crate::widgets::kind_label(kind);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
     if on {
         let lit = if p.dark {
@@ -729,7 +750,7 @@ fn kind_button(
         kind,
         if on { p.text } else { p.secondary },
     );
-    resp.on_hover_text(format!("Outline: {name}"))
+    resp.on_hover_text(tr!("Outline: {kind}", kind = name))
 }
 
 /// The bar's outline button. Without an outline it's the plain icon. With
@@ -744,7 +765,7 @@ fn outline_button(
 ) -> egui::Response {
     let p = pal_ui(ui);
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(BUTTON), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, "Outline"));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, trc("stitch", "Outline")));
     if open {
         let lit = if p.dark {
             Color32::from_rgb(70, 70, 74)
@@ -790,9 +811,9 @@ fn outline_button(
         }
     }
     resp.on_hover_text(match (on, open) {
-        (false, _) => "Outline: a line of stitches round the shape, in its own thread",
-        (true, true) => "Outline: on (click to close its row; the outline stays)",
-        (true, false) => "Outline: on (click to open its row)",
+        (false, _) => tr("Outline: a line of stitches round the shape, in its own thread"),
+        (true, true) => tr("Outline: on (click to close its row; the outline stays)"),
+        (true, false) => tr("Outline: on (click to open its row)"),
     })
 }
 
@@ -805,7 +826,7 @@ enum PlaceChange {
 /// The grip at the bar's left end: drag it to move the bar. Returns how
 /// far it was dragged this frame.
 fn grip(ui: &mut egui::Ui) -> Vec2 {
-    grip_for(ui, "Move Task Bar")
+    grip_for(ui, tr("Move Task Bar"))
 }
 
 /// A bar's grip (see [`grip`]), named for what it moves.

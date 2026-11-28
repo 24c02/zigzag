@@ -68,6 +68,18 @@ enum Cmd {
         #[arg(long)]
         raw: bool,
     },
+    /// Send to a Brother or Baby Lock machine with Wireless LAN (as Brother's
+    /// Design Database Transfer does), over this computer's network.
+    Wlan {
+        #[command(subcommand)]
+        cmd: WlanCmd,
+    },
+    /// Send to a USB stick, or a machine plugged in by its USB cable that
+    /// shows up as a drive.
+    Usb {
+        #[command(subcommand)]
+        cmd: UsbCmd,
+    },
     /// Talk to a Brother Skitch (PP1) over Bluetooth.
     Skitch {
         #[command(subcommand)]
@@ -188,6 +200,50 @@ impl SettingsArgs {
 }
 
 #[derive(Subcommand)]
+enum UsbCmd {
+    /// List the USB drives plugged in.
+    List,
+    /// Write a design to the top of a drive: an SVG, sewn in the format
+    /// its machine reads (or --format), or a machine file as it is. An EXP
+    /// gets BERNINA's .inf thread colors beside it.
+    Send {
+        input: PathBuf,
+        /// The drive: its name or where it's mounted. Without it, the one
+        /// drive plugged in.
+        #[arg(long)]
+        to: Option<String>,
+        /// The machine file to write (pes, dst, exp, jef, vp3, pec). For an
+        /// SVG without it: the format of the machine it's set up for, else
+        /// PES.
+        #[arg(long)]
+        format: Option<String>,
+        /// Eject the drive afterwards.
+        #[arg(long)]
+        eject: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum WlanCmd {
+    /// Search this computer's network for machines that take designs.
+    Find,
+    /// What a machine says about itself, and its memory.
+    Info {
+        /// The machine's address (it shows it in Settings, Wireless LAN › Others).
+        host: String,
+    },
+    /// Send a design: an SVG (sewn as PES with its saved settings) or a
+    /// .pes, .dst, .phc, .phx or .pen file as it is.
+    Send {
+        input: PathBuf,
+        /// The machine's address. Without it, the one machine found on the
+        /// network.
+        #[arg(long)]
+        to: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
 enum SkitchCmd {
     /// Show machine model, firmware, hoop size and status.
     Info,
@@ -292,6 +348,8 @@ fn main() -> Result<()> {
             }
         }
         Cmd::Skitch { cmd, name, scan } => skitch(cmd, name, scan)?,
+        Cmd::Wlan { cmd } => wlan(cmd)?,
+        Cmd::Usb { cmd } => usb(cmd)?,
         Cmd::Capture { file, all, raw } => {
             use zigzag::machine::capture;
             let bytes = std::fs::read(&file)?;
@@ -382,6 +440,14 @@ fn write_output(doc: &Document, d: &Design, path: &Path, hoop: (f64, f64)) -> Re
     };
     std::fs::write(path, bytes)?;
     eprintln!("wrote {}", path.display());
+    // (And what goes beside it: BERNINA's thread colors beside an EXP.)
+    let (written, kept) = zigzag::formats::write_companions(d, &ext, path)?;
+    for p in written {
+        eprintln!("wrote {}", p.display());
+    }
+    for p in kept {
+        eprintln!("kept {} as it was (not ZigZag's)", p.display());
+    }
     Ok(())
 }
 
@@ -479,6 +545,211 @@ fn summary(d: &Design) {
             n
         );
     }
+}
+
+fn usb(cmd: UsbCmd) -> Result<()> {
+    use zigzag::machine::usb::{self, Drives};
+    let drives = usb::System.list();
+    match cmd {
+        UsbCmd::List => {
+            if drives.is_empty() {
+                bail!("no USB drive plugged in");
+            }
+            for d in &drives {
+                let free = d
+                    .free
+                    .map(|f| format!(", {} free", zigzag::machine::wlan::bytes(f)))
+                    .unwrap_or_default();
+                println!("{}  ({}{free})", d.name, d.path.display());
+            }
+        }
+        UsbCmd::Send {
+            input,
+            to,
+            format,
+            eject,
+        } => {
+            let ext = input
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let stem = input
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let files: Vec<(&str, Vec<u8>)> = if ext == "svg" {
+                let doc = Document::open(&input)?;
+                let d = doc.plan();
+                let fmt = format
+                    .as_deref()
+                    .or_else(|| {
+                        doc.settings
+                            .machine
+                            .as_deref()
+                            .and_then(zigzag::machine::profile::builtin_named)
+                            .and_then(|p| p.format)
+                    })
+                    .unwrap_or("pes");
+                let fmt = zigzag::machine::profile::machine_format(fmt)
+                    .filter(|f| *f != "pen")
+                    .ok_or_else(|| anyhow::anyhow!("can't write .{fmt} (pes, dst, exp, jef, vp3, pec)"))?;
+                let mut v = vec![(
+                    fmt,
+                    zigzag::formats::write_format_with(&d, fmt, &doc.settings.export_options())?,
+                )];
+                v.extend(zigzag::formats::companions(&d, fmt));
+                v
+            } else if let Some(fmt) = zigzag::machine::profile::machine_format(&ext) {
+                vec![(fmt, std::fs::read(&input)?)]
+            } else {
+                bail!("send an .svg or a machine file (.pes .dst .exp .jef .vp3 .pec)");
+            };
+            let drive = match &to {
+                Some(t) => drives
+                    .iter()
+                    .find(|d| d.name == *t || d.path == std::path::Path::new(t))
+                    .ok_or_else(|| anyhow::anyhow!("no drive called {t}: `zigzag usb list` lists them"))?,
+                None => match drives.as_slice() {
+                    [one] => one,
+                    [] => bail!("no USB drive plugged in"),
+                    _ => bail!("more than one drive: pick one with --to (`zigzag usb list`)"),
+                },
+            };
+            let w = usb::send(&drive.path, &stem, &files)?;
+            for f in &w.files {
+                println!("wrote {}", f.display());
+            }
+            if eject {
+                usb::System.eject(&drive.path)?;
+                println!("ejected {}: you can unplug it", drive.name);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn wlan(cmd: WlanCmd) -> Result<()> {
+    use zigzag::machine::wlan::{self, Wlan};
+    let w = Wlan::real();
+    let find = |w: &Wlan| {
+        eprintln!("searching this network for machines…");
+        w.find(&|_, _| {})
+    };
+    let describe = |host: &str, i: &wlan::Info| {
+        let field = i
+            .field_mm
+            .map(|(a, b)| {
+                format!(
+                    ", sews {} × {} mm",
+                    zigzag::params::fmt_num(a),
+                    zigzag::params::fmt_num(b)
+                )
+            })
+            .unwrap_or_default();
+        format!("{host:<16} {}{field}, firmware {}", i.label(), i.firmware)
+    };
+    match cmd {
+        WlanCmd::Find => {
+            let found = find(&w);
+            if found.is_empty() {
+                bail!(
+                    "no machine found. Is it on and awake, with Wireless LAN Enable on and joined to the same (2.4 GHz) network? \
+                     You can also give its address (Settings, Wireless LAN › Others on the machine)."
+                );
+            }
+            for f in &found {
+                println!("{}", describe(&f.host, &f.info));
+            }
+        }
+        WlanCmd::Info { host } => {
+            let i = w.info(&host)?;
+            println!("{}", describe(&host, &i));
+            if !i.takes_designs {
+                println!("takes designs: no (its transfer is off)");
+            }
+            if let Some(m) = i.max_bytes {
+                println!("largest file: {}", wlan::bytes(m));
+            }
+            let m = w.memory(&host)?;
+            println!(
+                "Wi-Fi pocket: {} free of {}; {} design{} in it",
+                wlan::bytes(m.free),
+                wlan::bytes(m.total),
+                m.files.len(),
+                if m.files.len() == 1 { "" } else { "s" }
+            );
+        }
+        WlanCmd::Send { input, to } => {
+            let ext = input
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            // Convert first, so design errors show before the search.
+            let (name, bytes, field) = if ext == "svg" {
+                let doc = Document::open(&input)?;
+                let d = doc.plan();
+                let bytes =
+                    zigzag::formats::write_format_with(&d, "pes", &doc.settings.export_options())?;
+                let b = d.bounds();
+                let size = (b.width() / 10.0, b.height() / 10.0);
+                (format!("{}.pes", doc.name), bytes, Some(size))
+            } else if wlan::FORMATS.contains(&ext.as_str()) {
+                let name = input
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                (name, std::fs::read(&input)?, None)
+            } else {
+                bail!(
+                    "send an .svg, or a {} file",
+                    wlan::FORMATS.map(|f| format!(".{f}")).join(", ")
+                );
+            };
+            let host = match to {
+                Some(h) => h,
+                None => match find(&w).as_slice() {
+                    [one] => one.host.clone(),
+                    [] => bail!("no machine found on this network: give its address with --to"),
+                    many => bail!(
+                        "more than one machine found; pick one with --to:\n{}",
+                        many.iter()
+                            .map(|f| describe(&f.host, &f.info))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    ),
+                },
+            };
+            let info = w.info(&host)?;
+            if let (Some((dw, dh)), Some((fw, fh))) = (field, info.field_mm)
+                && (dw > fw + 0.05 || dh > fh + 0.05)
+            {
+                bail!(
+                    "the design is {} × {} mm and {} sews at most {} × {} mm",
+                    zigzag::params::fmt_num(dw),
+                    zigzag::params::fmt_num(dh),
+                    info.label(),
+                    zigzag::params::fmt_num(fw),
+                    zigzag::params::fmt_num(fh)
+                );
+            }
+            eprintln!(
+                "sending {} ({}) to {}…",
+                name,
+                wlan::bytes(bytes.len() as u64),
+                info.label()
+            );
+            let r = w.send(&host, &name, &bytes)?;
+            match r.stored_as {
+                Some(n) => println!("sent: it's in the machine's Wi-Fi pocket as {n}"),
+                None => println!("sent: it's in the machine's Wi-Fi pocket"),
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(not(feature = "ble"))]
@@ -598,11 +869,11 @@ mod tests {
 
     #[test]
     fn machine_lines_says_nothing_extra_for_a_plain_profile() {
-        let p = zigzag::machine::profile::builtin_named("brother-4x4").unwrap();
+        let p = zigzag::machine::profile::builtin_named("janome-550e").unwrap();
         let s = machine_lines(p);
-        assert!(s.contains("brother-4x4"));
-        assert!(s.contains("hoops 100x100 mm"));
-        assert!(s.contains("; reads .pes"));
+        assert!(s.contains("janome-550e"));
+        assert!(s.contains("hoops 200x360"));
+        assert!(s.contains("; reads .jef"));
         assert!(!s.contains("min stitch"));
         assert!(!s.contains("lock"));
         assert!(!s.contains("sends over"));

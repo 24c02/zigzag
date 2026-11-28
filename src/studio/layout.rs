@@ -14,7 +14,9 @@ use zigzag::document::{Document, Fragment};
 use zigzag::geom::{
     Affine, Bounds, IDENTITY, P, affine_mul, rotate_about, scale_about, translation,
 };
+use zigzag::i18n::tr;
 use zigzag::svg::Geometry;
+use zigzag::{tr, trn};
 
 /// Grab handles on the selection box. Scale handles carry which sides move.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -126,6 +128,9 @@ pub struct LayoutState {
     /// Groups entered by double-clicking (Illustrator's isolation mode),
     /// outermost first. Clicks select inside the innermost one.
     pub isolated: Vec<String>,
+    /// The status line saying which group is entered, as it was set (so
+    /// leaving clears it, and not a newer one, in any language).
+    pub group_status: Option<String>,
     /// For Transform Again.
     pub last: Option<LastTransform>,
     /// The Offset Path window, when open: the distance (mm).
@@ -232,9 +237,9 @@ fn reference_locator(ui: &mut egui::Ui, current: (i8, i8)) -> Option<(i8, i8)> {
     let (slot, resp) =
         ui.allocate_exact_size(Vec2::splat(crate::theme::PANEL_ICON), egui::Sense::click());
     let r = Rect::from_center_size(slot.center(), Vec2::splat(22.0));
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Reference point"));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Reference point")));
     let resp =
-        resp.on_hover_text("Reference point: X and Y show this point; resizing keeps it in place");
+        resp.on_hover_text(tr("Reference point: X and Y show this point; resizing keeps it in place"));
     let painter = ui.painter();
     let cell = |k: i8| (k + 1) as f32 * 8.0 + 3.0;
     let mut picked = None;
@@ -570,10 +575,11 @@ impl Studio {
         }
         if let Some(g) = self.click_group(i) {
             self.layout.expanded.insert(g.clone());
-            self.status = format!(
-                "Editing group \"{}\". Press Esc or double-click empty canvas to leave it.",
-                self.group_label(&g)
+            self.status = tr!(
+                "Editing group \"{group}\". Press Esc or double-click empty canvas to leave it.",
+                group = self.group_label(&g)
             );
+            self.layout.group_status = Some(self.status.clone());
             self.layout.isolated.push(g);
         }
         self.click_select(i, false, false);
@@ -587,7 +593,10 @@ impl Studio {
         let members = self.group_members(&g);
         self.set_selection(&members);
         match self.scope() {
-            Some(outer) => self.status = format!("Editing group \"{}\".", self.group_label(outer)),
+            Some(outer) => {
+                self.status = tr!("Editing group \"{group}\".", group = self.group_label(outer));
+                self.layout.group_status = Some(self.status.clone());
+            }
             None => self.clear_group_status(),
         }
         true
@@ -602,7 +611,7 @@ impl Studio {
     }
 
     fn clear_group_status(&mut self) {
-        if self.status.starts_with("Editing group") {
+        if self.layout.group_status.take().as_ref() == Some(&self.status) {
             self.status.clear();
         }
     }
@@ -748,17 +757,26 @@ impl Studio {
         if !ok {
             return None;
         }
-        self.status = format!(
-            "Scaled {} to {:.0}% ({}) to fit the {} hoop.",
-            if had_sel {
-                "the selection"
-            } else {
-                "the design"
-            },
-            s * 100.0,
+        let (percent, size, hoop) = (
+            format!("{:.0}", s * 100.0),
             crate::units::fmt_size(b.width() * s, b.height() * s),
             crate::units::fmt_size(hw * 10.0, hh * 10.0),
         );
+        self.status = if had_sel {
+            tr!(
+                "Scaled the selection to {percent}% ({size}) to fit the {hoop} hoop.",
+                percent = percent,
+                size = size,
+                hoop = hoop
+            )
+        } else {
+            tr!(
+                "Scaled the design to {percent}% ({size}) to fit the {hoop} hoop.",
+                percent = percent,
+                size = size,
+                hoop = hoop
+            )
+        };
         Some(s)
     }
 
@@ -772,7 +790,7 @@ impl Studio {
         let from = self.selection_bounds();
         match self.structural(|d| d.transform(&idx, m)) {
             Ok(()) => {
-                self.status = format!("{what} {}.", self.selection_label(idx.len()));
+                self.status = did(what, &self.selection_label(idx.len()));
                 self.restore_selection(&uids);
                 self.layout.last = Some(LastTransform {
                     m,
@@ -783,7 +801,7 @@ impl Studio {
                 true
             }
             Err(e) => {
-                self.status = format!("Couldn't {}: {e:#}", what.to_lowercase());
+                self.status = tr!("Couldn't change it: {error}", error = format!("{e:#}"));
                 false
             }
         }
@@ -803,8 +821,8 @@ impl Studio {
                 .names
                 .get(i)
                 .cloned()
-                .unwrap_or_else(|| "object".into()),
-            _ => format!("{n} objects"),
+                .unwrap_or_else(|| tr("object").into()),
+            _ => trn!("{n} object", "{n} objects", n = n),
         }
     }
 
@@ -826,7 +844,7 @@ impl Studio {
             Ok(())
         }) {
             Ok(()) => {
-                self.status = format!("{what} {label}.");
+                self.status = did(what, &label);
                 self.set_selection(&new);
                 self.layout.last = Some(LastTransform {
                     m: translation(d),
@@ -837,7 +855,7 @@ impl Studio {
                 true
             }
             Err(e) => {
-                self.status = format!("Couldn't duplicate: {e:#}");
+                self.status = tr!("Couldn't duplicate: {error}", error = format!("{e:#}"));
                 false
             }
         }
@@ -867,7 +885,7 @@ impl Studio {
             Ok(())
         }) {
             Ok(()) => {
-                self.status = format!("{what} {label}.");
+                self.status = did(what, &label);
                 self.set_selection(&new);
                 self.layout.last = Some(LastTransform {
                     m,
@@ -878,7 +896,7 @@ impl Studio {
                 true
             }
             Err(e) => {
-                self.status = format!("Couldn't copy: {e:#}");
+                self.status = tr!("Couldn't copy: {error}", error = format!("{e:#}"));
                 false
             }
         }
@@ -944,24 +962,34 @@ impl Studio {
             Ok(()) => {
                 self.layout.last_pathfinder = Some(op);
                 self.set_selection(&made);
-                let objects = |k: usize| {
-                    if k == 1 {
-                        "1 object".to_string()
-                    } else {
-                        format!("{k} objects")
-                    }
-                };
+                let objects = |k: usize| trn!("{n} object", "{n} objects", n = k);
+                // (`Pathfinder::label` is a key too: translated here.)
+                let name = tr(op.label());
                 self.status = match op.shape_op() {
-                    Some(_) => format!("{}: {} into one shape.", op.label(), objects(n)),
-                    None => format!(
-                        "{}: {} from {}.",
-                        op.label(),
-                        objects(made.len()),
-                        objects(n)
+                    Some(_) => tr!(
+                        "{operation}: {objects} into one shape.",
+                        operation = name,
+                        objects = objects(n)
+                    ),
+                    None => tr!(
+                        "{operation}: {made} from {objects}.",
+                        operation = name,
+                        made = objects(made.len()),
+                        objects = objects(n)
                     ),
                 };
             }
-            Err(e) => self.status = format!("Couldn't {}: {e:#}", op.label().to_lowercase()),
+            Err(e) => {
+                // ("Couldn't unite": the name as a verb, in English.)
+                let name = tr(op.label());
+                let name = if zigzag::i18n::language() == "en" {
+                    name.to_lowercase()
+                } else {
+                    name.to_string()
+                };
+                self.status =
+                    tr!("Couldn't {operation}: {error}", operation = name, error = format!("{e:#}"))
+            }
         }
     }
 
@@ -975,9 +1003,12 @@ impl Studio {
         }) {
             Ok(()) => {
                 self.set_selection(&new);
-                self.status = format!("Offset by {mm:+.1} mm (the new shape is behind).");
+                self.status = tr!(
+                    "Offset by {distance} mm (the new shape is behind).",
+                    distance = format!("{mm:+.1}")
+                );
             }
-            Err(e) => self.status = format!("Couldn't offset: {e:#}"),
+            Err(e) => self.status = tr!("Couldn't offset: {error}", error = format!("{e:#}")),
         }
     }
 
@@ -996,12 +1027,13 @@ impl Studio {
                     self.layout.expanded.insert(g);
                 }
                 self.set_selection(&new);
-                self.status = format!(
-                    "Released into {} objects, grouped. Each one has its own stitch settings now.",
-                    new.len()
+                self.status = trn!(
+                    "Released into {n} object, grouped. Each one has its own stitch settings now.",
+                    "Released into {n} objects, grouped. Each one has its own stitch settings now.",
+                    n = new.len()
                 );
             }
-            Err(e) => self.status = format!("Couldn't release: {e:#}"),
+            Err(e) => self.status = tr!("Couldn't release: {error}", error = format!("{e:#}")),
         }
     }
 
@@ -1014,9 +1046,13 @@ impl Studio {
         }) {
             Ok(()) => {
                 self.set_selection(&new);
-                self.status = format!("Outlined {} line(s) into shapes.", new.len());
+                self.status = trn!(
+                    "Outlined {n} line into shapes.",
+                    "Outlined {n} lines into shapes.",
+                    n = new.len()
+                );
             }
-            Err(e) => self.status = format!("Couldn't outline: {e:#}"),
+            Err(e) => self.status = tr!("Couldn't outline: {error}", error = format!("{e:#}")),
         }
     }
 
@@ -1030,12 +1066,16 @@ impl Studio {
         }) {
             Ok(()) => {
                 self.set_selection(&new);
-                self.status = format!(
-                    "Broke it into {} satin columns, sewn as before. Reorder them in Layers or reshape their rails; they stay one piece of thread while they're in one group with the same settings.",
-                    new.len()
+                self.status = trn!(
+                    "Broke it into {n} satin column, sewn as before. Reorder them in Layers or reshape their rails; they stay one piece of thread while they're in one group with the same settings.",
+                    "Broke it into {n} satin columns, sewn as before. Reorder them in Layers or reshape their rails; they stay one piece of thread while they're in one group with the same settings.",
+                    n = new.len()
                 );
             }
-            Err(e) => self.status = format!("Couldn't break into columns: {e:#}"),
+            Err(e) => {
+                self.status =
+                    tr!("Couldn't break into columns: {error}", error = format!("{e:#}"))
+            }
         }
     }
 
@@ -1164,18 +1204,13 @@ impl Studio {
     pub fn remove_outline_selected(&mut self) {
         let idx = self.subjects();
         match self.set_outline(&idx, false) {
-            Ok(0) => self.status = "No outline to remove.".into(),
-            Ok(n) => {
-                self.status = format!(
-                    "Removed {}.",
-                    if n == 1 {
-                        "the outline".to_string()
-                    } else {
-                        format!("{n} outlines")
-                    }
-                );
+            Ok(0) => self.status = tr("No outline to remove.").into(),
+            Ok(1) => self.status = tr("Removed the outline.").into(),
+            Ok(n) => self.status = trn!("Removed {n} outline.", "Removed {n} outlines.", n = n),
+            Err(e) => {
+                self.status =
+                    tr!("Couldn't remove the outline: {error}", error = format!("{e:#}"))
             }
-            Err(e) => self.status = format!("Couldn't remove the outline: {e:#}"),
         }
     }
 
@@ -1183,17 +1218,19 @@ impl Studio {
     pub fn add_outline_selected(&mut self) {
         let idx = self.sel_indices();
         match self.set_outline(&idx, true) {
+            Ok(1) => {
+                self.status = tr("Added an outline: a running stitch round the edge. Its stitch, thread and width are in the task bar's second row.").into();
+            }
             Ok(n) => {
-                self.status = format!(
-                    "Added {}: a running stitch round the edge. Its stitch, thread and width are in the task bar's second row.",
-                    if n == 1 {
-                        "an outline".to_string()
-                    } else {
-                        format!("{n} outlines")
-                    }
+                self.status = trn!(
+                    "Added {n} outline: a running stitch round the edge. Its stitch, thread and width are in the task bar's second row.",
+                    "Added {n} outlines: a running stitch round the edge. Its stitch, thread and width are in the task bar's second row.",
+                    n = n
                 );
             }
-            Err(e) => self.status = format!("Couldn't add an outline: {e:#}"),
+            Err(e) => {
+                self.status = tr!("Couldn't add an outline: {error}", error = format!("{e:#}"))
+            }
         }
     }
 
@@ -1253,21 +1290,21 @@ impl Studio {
         use crate::dialog;
         let id = egui::Id::unique("round-corners");
         dialog::show(ctx, id, dialog::Place::Top, |ui| {
-            dialog::heading(ui, "Round Corners");
+            dialog::heading(ui, tr("Round Corners"));
             crate::theme::form(ui, "corner-form", |f| {
-                f.row("Radius", |ui, l| {
+                f.row(tr("Radius"), |ui, l| {
                     ui.add(crate::units::drag_mm(&mut d.radius, 0.0..=50.0, 0.05))
                         .labelled_by(l);
                 });
-                f.row("Corners", |ui, _| {
+                f.row(tr("Corners"), |ui, _| {
                     crate::theme::segmented(
                         ui,
                         "corner-kind",
                         &mut d.kind,
                         &[
-                            (CornerKind::Round, "Round"),
-                            (CornerKind::Inverted, "Inverted"),
-                            (CornerKind::Chamfer, "Chamfer"),
+                            (CornerKind::Round, tr("Round")),
+                            (CornerKind::Inverted, tr("Inverted")),
+                            (CornerKind::Chamfer, tr("Chamfer")),
                         ],
                     );
                 });
@@ -1275,17 +1312,23 @@ impl Studio {
             crate::theme::caption(
                 ui,
                 match (d.cut, d.only.is_empty()) {
-                    (0, _) => "No corners to round here.".to_string(),
-                    (n, true) => format!("{n} corners. Each rounds as far as its sides allow."),
-                    (n, false) => {
-                        format!("{n} selected corners. Each rounds as far as its sides allow.")
-                    }
+                    (0, _) => tr("No corners to round here.").to_string(),
+                    (n, true) => trn!(
+                        "{n} corner. Each rounds as far as its sides allow.",
+                        "{n} corners. Each rounds as far as its sides allow.",
+                        n = n
+                    ),
+                    (n, false) => trn!(
+                        "{n} selected corner. Each rounds as far as its sides allow.",
+                        "{n} selected corners. Each rounds as far as its sides allow.",
+                        n = n
+                    ),
                 },
             );
             dialog::buttons(ui, |ui| {
-                ok = dialog::primary(ui, "OK", true).clicked()
+                ok = dialog::primary(ui, tr("OK"), true).clicked()
                     || ui.input(|i| i.key_pressed(Key::Enter));
-                cancel = dialog::secondary(ui, "Cancel").clicked()
+                cancel = dialog::secondary(ui, tr("Cancel")).clicked()
                     || ui.input(|i| i.key_pressed(Key::Escape));
             });
         });
@@ -1315,9 +1358,9 @@ impl Studio {
                     Ok(())
                 });
                 self.status = if d.radius > 0.0 {
-                    format!("Rounded {} corners.", d.cut)
+                    trn!("Rounded {n} corner.", "Rounded {n} corners.", n = d.cut)
                 } else {
-                    format!("Made {} corners sharp.", d.cut)
+                    trn!("Made {n} corner sharp.", "Made {n} corners sharp.", n = d.cut)
                 };
             }
             self.path_edit.selected.clear();
@@ -1339,7 +1382,8 @@ impl Studio {
         };
         let mut open = true;
         let (mut ok, mut cancel) = (false, false);
-        egui::Window::new("Offset Path")
+        egui::Window::new(tr("Offset Path"))
+            .id(egui::Id::unique("offset-path"))
             .title_frame(crate::theme::title_frame(ctx))
             .open(&mut open)
             .resizable(false)
@@ -1347,17 +1391,17 @@ impl Studio {
             .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 90.0))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Offset");
+                    ui.label(tr("Offset"));
                     let r = ui.add(
                         crate::units::drag_mm(&mut mm, -20.0..=20.0, 0.1),
                     );
                     r.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::SpinButton, true, "Offset distance")
+                        egui::WidgetInfo::labeled(egui::Role::SpinButton, true, tr("Offset distance"))
                     });
                 });
                 crate::theme::caption(
                     ui,
-                    "A new shape around each selected object (inside, if negative), sewn just before it.",
+                    tr("A new shape around each selected object (inside, if negative), sewn just before it."),
                 );
                 ui.add_space(crate::theme::space::S);
                 // A button row (right-aligned), only as tall as its buttons.
@@ -1367,10 +1411,10 @@ impl Studio {
                     |ui| {
                     let accent = crate::theme::pal_ui(ui).accent;
                     ok = ui
-                        .add(egui::Button::new(egui::RichText::new("OK").color(egui::Color32::WHITE)).fill(accent))
+                        .add(egui::Button::new(egui::RichText::new(tr("OK")).color(egui::Color32::WHITE)).fill(accent))
                         .clicked()
                         || ui.input(|i| i.key_pressed(Key::Enter));
-                    cancel = ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape));
+                    cancel = ui.button(tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape));
                 });
             });
         self.layout.offset_dialog = Some(mm);
@@ -1429,12 +1473,12 @@ impl Studio {
         let mut doc = self.doc.clone();
         match doc.copy(&idx) {
             Ok(frags) => {
-                self.status = format!("Copied {}.", self.selection_label(idx.len()));
+                self.status = did("Copied", &self.selection_label(idx.len()));
                 self.layout.system_clipboard = Some(doc.fragments_svg(&frags));
                 self.layout.clipboard = frags;
                 self.layout.pastes = 0;
             }
-            Err(e) => self.status = format!("Couldn't copy: {e:#}"),
+            Err(e) => self.status = tr!("Couldn't copy: {error}", error = format!("{e:#}")),
         }
     }
 
@@ -1458,10 +1502,11 @@ impl Studio {
             Ok(())
         }) {
             Ok(()) => {
-                self.status = format!("Pasted {} object(s).", new.len());
+                self.status =
+                    trn!("Pasted {n} object.", "Pasted {n} objects.", n = new.len());
                 self.set_selection(&new);
             }
-            Err(e) => self.status = format!("Couldn't paste: {e:#}"),
+            Err(e) => self.status = tr!("Couldn't paste: {error}", error = format!("{e:#}")),
         }
     }
 
@@ -1474,8 +1519,8 @@ impl Studio {
         let label = self.selection_label(self.subjects().len());
         let idx = self.doc.with_outlines(&idx);
         match self.structural(|d| d.delete_many(&idx)) {
-            Ok(()) => self.status = format!("Deleted {label}."),
-            Err(e) => self.status = format!("Couldn't delete: {e:#}"),
+            Ok(()) => self.status = tr!("Deleted {object}.", object = label),
+            Err(e) => self.status = tr!("Couldn't delete: {error}", error = format!("{e:#}")),
         }
         self.set_selection(&[]);
     }
@@ -1986,11 +2031,14 @@ impl Studio {
                 bounds.width() * d.m[0].abs(),
                 bounds.height() * d.m[3].abs(),
             ),
-            DragMode::Rotate { .. } => format!(
-                "{:.0}°{}",
-                d.m[1].atan2(d.m[0]).to_degrees(),
-                if d.copy { " copy" } else { "" }
-            ),
+            DragMode::Rotate { .. } => {
+                let angle = format!("{:.0}", d.m[1].atan2(d.m[0]).to_degrees());
+                if d.copy {
+                    tr!("{angle}° copy", angle = angle)
+                } else {
+                    format!("{angle}°")
+                }
+            }
         })
     }
 
@@ -2041,7 +2089,7 @@ impl Studio {
         panel_form(ui, "transform-form", |fm| {
             // The fields first, in line with the labels; after them the
             // reference point, over the proportions lock.
-            let (x, y) = fm.row("Position", |ui, _| {
+            let (x, y) = fm.row(tr("Position"), |ui, _| {
                 let xy = (
                     field(ui, "X", &mut f[0], -500.0),
                     field(ui, "Y", &mut f[1], -500.0),
@@ -2052,16 +2100,17 @@ impl Studio {
                 xy
             });
             let (old_w, old_h) = (f[2], f[3]);
-            let (w, h) = fm.row("Size", |ui, _| {
-                let w = field(ui, "W", &mut f[2], 0.5);
-                let h = field(ui, "H", &mut f[3], 0.5);
+            let (w, h) = fm.row(tr("Size"), |ui, _| {
+                // (Width and height, by their first letters.)
+                let w = field(ui, tr("W"), &mut f[2], 0.5);
+                let h = field(ui, tr("H"), &mut f[3], 0.5);
                 if icon_button(
                     ui,
                     Icon::Link,
                     if lock {
-                        "Proportions locked"
+                        tr("Proportions locked")
                     } else {
-                        "Keep proportions"
+                        tr("Keep proportions")
                     },
                     lock,
                     PANEL_ICON,
@@ -2085,7 +2134,7 @@ impl Studio {
                     commit = Some(f);
                 }
             }
-            fm.row("Rotate", |ui, _| {
+            fm.row(tr("Rotate"), |ui, _| {
                 let r = ui.add(
                     egui::DragValue::new(&mut self.layout.rotate_by)
                         .speed(1.0)
@@ -2093,51 +2142,53 @@ impl Studio {
                         .suffix("°"),
                 );
                 r.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::SpinButton, true, "Rotation angle")
+                    egui::WidgetInfo::labeled(egui::Role::SpinButton, true, tr("Rotation angle"))
                 });
-                if (r.lost_focus() || ui.add(egui::Button::new("Apply").small()).clicked())
+                if (r.lost_focus() || ui.add(egui::Button::new(tr("Apply")).small()).clicked())
                     && self.layout.rotate_by != 0.0
                 {
                     rotate = Some(self.layout.rotate_by);
                 }
-                if icon_button(ui, Icon::RotateLeft, "Rotate Left 90°", false, PANEL_ICON).clicked()
+                if icon_button(ui, Icon::RotateLeft, tr("Rotate Left 90°"), false, PANEL_ICON).clicked()
                 {
                     rotate = Some(-90.0);
                 }
-                if icon_button(ui, Icon::RotateRight, "Rotate Right 90°", false, PANEL_ICON)
+                if icon_button(ui, Icon::RotateRight, tr("Rotate Right 90°"), false, PANEL_ICON)
                     .clicked()
                 {
                     rotate = Some(90.0);
                 }
             });
-            fm.row("Flip", |ui, _| {
-                if icon_button(ui, Icon::FlipH, "Flip Horizontal", false, PANEL_ICON).clicked() {
+            fm.row(tr("Flip"), |ui, _| {
+                if icon_button(ui, Icon::FlipH, tr("Flip Horizontal"), false, PANEL_ICON).clicked() {
                     flip = Some((-1.0, 1.0));
                 }
-                if icon_button(ui, Icon::FlipV, "Flip Vertical", false, PANEL_ICON).clicked() {
+                if icon_button(ui, Icon::FlipV, tr("Flip Vertical"), false, PANEL_ICON).clicked() {
                     flip = Some((1.0, -1.0));
                 }
                 ui.add_space(8.0);
-                if icon_button(ui, Icon::Target, "Center in Hoop", false, PANEL_ICON).clicked() {
+                if icon_button(ui, Icon::Target, tr("Center in Hoop"), false, PANEL_ICON).clicked() {
                     center = true;
                 }
-                if icon_button(ui, Icon::ZoomFit, "Fit to Hoop", false, PANEL_ICON).clicked() {
+                if icon_button(ui, Icon::ZoomFit, tr("Fit to Hoop"), false, PANEL_ICON).clicked() {
                     self.fit_to_hoop(false);
                 }
-                if icon_button(ui, Icon::Duplicate, "Duplicate", false, PANEL_ICON).clicked() {
+                if icon_button(ui, Icon::Duplicate, tr("Duplicate"), false, PANEL_ICON).clicked() {
                     self.duplicate_selected();
                 }
             });
             if self.subjects().len() >= 2 {
                 use zigzag::document::Pathfinder;
                 for (row, ops) in [
-                    ("Shape Modes", &Pathfinder::SHAPE_MODES[..]),
-                    ("Pathfinders", &Pathfinder::PATHFINDERS[..]),
+                    (tr("Shape Modes"), &Pathfinder::SHAPE_MODES[..]),
+                    (tr("Pathfinders"), &Pathfinder::PATHFINDERS[..]),
                 ] {
                     fm.row(row, |ui, _| {
                         for &op in ops {
-                            if icon_button(ui, pathfinder_icon(op), op.label(), false, PANEL_ICON)
-                                .on_hover_text(op.help())
+                            // (Their names and help are translated here:
+                            // `label` is a key, and both are the library's.)
+                            if icon_button(ui, pathfinder_icon(op), tr(op.label()), false, PANEL_ICON)
+                                .on_hover_text(tr(op.help()))
                                 .clicked()
                             {
                                 path_op = Some(op);
@@ -2183,6 +2234,26 @@ impl Studio {
         if center {
             self.transform_selected(translation(P::default() - c), "Centered");
         }
+    }
+}
+
+/// The status line for `what` (as `transform_selected` and the copies are
+/// told it: "Moved") done to `object` ("Moved Rectangle 1."), in the
+/// language in use. (`what` stays English: it's in the agents' errors.)
+fn did(what: &str, object: &str) -> String {
+    match what {
+        "Moved" => tr!("Moved {object}.", object = object),
+        "Nudged" => tr!("Nudged {object}.", object = object),
+        "Resized" => tr!("Resized {object}.", object = object),
+        "Rotated" => tr!("Rotated {object}.", object = object),
+        "Flipped" => tr!("Flipped {object}.", object = object),
+        "Centered" => tr!("Centered {object}.", object = object),
+        "Fitted" => tr!("Fitted {object}.", object = object),
+        "Transformed" => tr!("Transformed {object}.", object = object),
+        "Transformed again:" => tr!("Transformed again: {object}.", object = object),
+        "Copied" => tr!("Copied {object}.", object = object),
+        "Duplicated" => tr!("Duplicated {object}.", object = object),
+        _ => format!("{what} {object}."),
     }
 }
 

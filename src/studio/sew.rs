@@ -16,6 +16,10 @@ use crate::theme::{caption, icon_button, pal_ui, space};
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use zigzag::design::Design;
 use zigzag::machine::protocol::{self, Status};
+use zigzag::{
+    i18n::{tr, trc},
+    tr, trn,
+};
 
 /// Where in the job things are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,13 +41,31 @@ const STEPS: [(Step, &str); 6] = [
     (Step::Done, "Done"),
 ];
 
-/// A step's name, as the window shows it.
+/// A step's name, in English (what agents are told; [`step_label`] is
+/// the window's).
 pub fn step_name(at: Step) -> &'static str {
     STEPS
         .iter()
         .find(|(s, _)| *s == at)
         .map(|(_, n)| *n)
         .unwrap_or("")
+}
+
+/// A step's name, as the window shows it.
+fn step_label(at: Step) -> &'static str {
+    match at {
+        Step::Connect => tr("Connect"),
+        Step::Home => trc("step", "Home"),
+        Step::Send => tr("Send"),
+        Step::Trace => tr("Trial"),
+        Step::Sew => tr("Sew"),
+        Step::Done => tr("Done"),
+    }
+}
+
+/// "Sending 40%", for how far a design has gone to the machine.
+fn sending_percent(f: f32) -> String {
+    tr!("Sending {percent}%", percent = format!("{:.0}", f * 100.0))
 }
 
 /// The step a snapshot is at (`ours`: the machine has the design we sent).
@@ -81,7 +103,7 @@ const SEND_LABEL_W: f32 = 68.0;
 pub(crate) const GOOD: Color32 = Color32::from_rgb(52, 168, 83);
 
 /// A button filled with the accent color.
-fn primary(ui: &mut egui::Ui, text: &str) -> egui::Response {
+pub(crate) fn primary(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let accent = pal_ui(ui).accent;
     ui.add(
         egui::Button::new(RichText::new(text).color(Color32::WHITE))
@@ -108,7 +130,7 @@ fn stats(ui: &mut egui::Ui, big: &str, detail: &str, right: &str) {
 }
 
 /// A section's heading, with a note at the right.
-fn section_label(ui: &mut egui::Ui, text: &str, note: &str) {
+pub(crate) fn section_label(ui: &mut egui::Ui, text: &str, note: &str) {
     let p = pal_ui(ui);
     ui.horizontal(|ui| {
         ui.label(RichText::new(text).size(12.5).strong());
@@ -167,27 +189,50 @@ fn transport(
     resp
 }
 
-/// "1. …" lines, wrapped.
-fn numbered<S: AsRef<str>>(ui: &mut egui::Ui, items: &[S]) {
+/// The side of a step's number badge.
+pub(crate) const BADGE: f32 = 18.0;
+
+/// A step's number in a small round badge.
+pub(crate) fn step_badge(ui: &mut egui::Ui, k: usize) {
     let p = pal_ui(ui);
-    for (k, t) in items.iter().enumerate() {
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = space::XS;
-            ui.add_sized(
-                [14.0, 16.0],
-                egui::Label::new(
-                    RichText::new(format!("{}.", k + 1))
-                        .size(12.0)
-                        .color(p.secondary),
-                ),
-            );
-            ui.add(egui::Label::new(RichText::new(t.as_ref()).size(12.5).color(p.text)).wrap());
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(BADGE), egui::Sense::hover());
+    ui.painter()
+        .circle_filled(rect.center(), BADGE / 2.0, p.text.gamma_multiply(0.12));
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        k.to_string(),
+        egui::FontId::proportional(11.0),
+        p.text,
+    );
+}
+
+/// One step: its badge, then what to do, wrapped beside it.
+pub(crate) fn step_line(ui: &mut egui::Ui, k: usize, text: &str, size: f32) {
+    let p = pal_ui(ui);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S;
+        step_badge(ui, k);
+        ui.vertical(|ui| {
+            // The first line sits level with the badge's number.
+            ui.add_space(((BADGE - size * 1.3) / 2.0).max(0.0));
+            ui.add(egui::Label::new(RichText::new(text).size(size).color(p.text)).wrap());
         });
-    }
+    });
+}
+
+/// Numbered steps, each with its badge, wrapped.
+pub(crate) fn numbered<S: AsRef<str>>(ui: &mut egui::Ui, items: &[S]) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = space::S + 2.0;
+        for (k, t) in items.iter().enumerate() {
+            step_line(ui, k + 1, t.as_ref(), 12.5);
+        }
+    });
 }
 
 /// A card: a heading and what to do.
-fn card(ui: &mut egui::Ui, tint: Option<Color32>, add: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn card(ui: &mut egui::Ui, tint: Option<Color32>, add: impl FnOnce(&mut egui::Ui)) {
     let p = pal_ui(ui);
     let fill = match tint {
         Some(c) => c.gamma_multiply(if p.dark { 0.16 } else { 0.10 }),
@@ -204,7 +249,7 @@ fn card(ui: &mut egui::Ui, tint: Option<Color32>, add: impl FnOnce(&mut egui::Ui
         });
 }
 
-fn title(ui: &mut egui::Ui, text: &str) {
+pub(crate) fn title(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).size(14.0).strong());
 }
 
@@ -214,12 +259,12 @@ fn join(v: &[usize]) -> String {
     match s.len() {
         0 => String::new(),
         1 => s[0].clone(),
-        n => format!("{} and {}", s[..n - 1].join(", "), s[n - 1]),
+        n => tr!("{list} and {last}", list = s[..n - 1].join(", "), last = s[n - 1]),
     }
 }
 
 /// Thousands with commas.
-fn n(v: usize) -> String {
+pub(crate) fn n(v: usize) -> String {
     let s = v.to_string();
     let mut out = String::new();
     for (k, c) in s.chars().enumerate() {
@@ -267,27 +312,23 @@ fn headline(s: &Snapshot) -> String {
                 .filter(|m| !m.is_empty())
                 .unwrap_or_else(|| "Skitch".into());
             match (s.upload, s.status) {
-                (Some(f), _) => format!("{model} · Sending {:.0}%", f * 100.0),
-                (_, Some(st)) => format!("{model} · {}", st.label()),
+                (Some(f), _) => format!("{model} · {}", sending_percent(f)),
+                (_, Some(st)) => format!("{model} · {}", tr(st.label())),
                 _ => model,
             }
         }
-        Link::Searching => "Looking for the Skitch…".into(),
-        Link::Lost(_) => "Connection lost".into(),
-        Link::NotPaired => "Not paired".into(),
-        _ => "Not connected".into(),
+        Link::Searching => tr("Looking for the Skitch…").into(),
+        Link::Lost(_) => tr("Connection lost").into(),
+        Link::NotPaired => tr("Not paired").into(),
+        _ => tr("Not connected").into(),
     }
 }
 
 impl Studio {
-    fn thread(&self, c: [u8; 3]) -> Thread {
+    pub(crate) fn thread(&self, c: [u8; 3]) -> Thread {
         let brand = self.view_tools.brand;
-        let (_, name, number) = crate::threads::nearest(brand, c);
-        let b = if brand == crate::threads::Brand::Brother {
-            "Brother"
-        } else {
-            "Janome"
-        };
+        let (by, name, number) = crate::threads::named(brand, c);
+        let b = by.label();
         Thread {
             color: c,
             name: format!("{b} {}", crate::threads::label(name, number)),
@@ -470,29 +511,29 @@ impl Studio {
                 ui.add(egui::Spinner::new().size(12.0));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icon_button(ui, Icon::Minus, "Minimize", false, 24.0)
-                    .on_hover_text("Minimize: it carries on, and the status bar shows how it's doing")
+                if icon_button(ui, Icon::Minus, tr("Minimize"), false, 24.0)
+                    .on_hover_text(tr("Minimize: it carries on, and the status bar shows how it's doing"))
                     .clicked()
                 {
                     self.machine.open = false;
                 }
-                let more = icon_button(ui, Icon::More, "Skitch Menu", false, 24.0);
+                let more = icon_button(ui, Icon::More, tr("Skitch Menu"), false, 24.0);
                 ui.add_space(space::S);
                 stepper(ui, step(s, ours));
                 egui::Popup::menu(&more).show(|ui| {
                     ui.set_min_width(220.0);
                     if s.link == Link::Connected {
-                        if ui.button("Disconnect").clicked() {
+                        if ui.button(tr("Disconnect")).clicked() {
                             self.machine.ask(Cmd::Disconnect, ui.ctx());
                         }
-                    } else if s.link != Link::Searching && ui.button("Connect").clicked() {
+                    } else if s.link != Link::Searching && ui.button(tr("Connect")).clicked() {
                         self.machine.connect(false, ui.ctx());
                     }
                     if ui
-                        .button("Connect to a Simulated Machine")
-                        .on_hover_text(
+                        .button(tr("Connect to a Simulated Machine"))
+                        .on_hover_text(tr(
                             "Try it without a Skitch: the simulated one does each step on the machine by itself",
-                        )
+                        ))
                         .clicked()
                     {
                         self.machine.connect(true, ui.ctx());
@@ -500,27 +541,27 @@ impl Studio {
                     ui.separator();
                     ui.add(egui::Checkbox::new(
                         &mut self.machine.follow,
-                        "Show progress on the canvas",
+                        tr("Show progress on the canvas"),
                     ));
                     ui.add(egui::Checkbox::new(
                         &mut self.machine.trace_first,
-                        "Trial run after sending",
+                        tr("Trial run after sending"),
                     ));
                     ui.add(egui::Checkbox::new(
                         &mut self.machine.auto_show,
-                        "Show this when the machine needs you",
+                        tr("Show this when the machine needs you"),
                     ));
                     if ours && s.link == Link::Connected {
                         ui.separator();
-                        if ui.button("Send Again").clicked() {
+                        if ui.button(tr("Send Again")).clicked() {
                             let ctx = ui.ctx().clone();
                             self.send_design(&ctx);
                         }
                     }
                     ui.separator();
                     if ui
-                        .button("Skitch How-To Videos")
-                        .on_hover_text("Brother's videos: threading, the bobbin, the frame, a thread break, tension, cleaning")
+                        .button(tr("Skitch How-To Videos"))
+                        .on_hover_text(tr("Brother's videos: threading, the bobbin, the frame, a thread break, tension, cleaning"))
                         .clicked()
                     {
                         open_url(HOW_TO);
@@ -644,7 +685,7 @@ impl Studio {
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "Nothing to sew yet",
+                tr("Nothing to sew yet"),
                 egui::FontId::proportional(13.0),
                 p.secondary,
             );
@@ -660,18 +701,20 @@ impl Studio {
                     Pos2::new(bar.left() + bar.width() * f, bar.bottom()),
                 );
                 ui.painter().rect_filled(done, 3.0, p.accent);
-                stats(ui, &format!("Sending {:.0}%", f * 100.0), "", "");
+                stats(ui, &sending_percent(f), "", "");
             }
             (Some(sent), None) => self.timeline(ui, s, &sent),
             (None, None) => {
                 let b = self.design_bounds();
+                let total = self.design.stitch_count();
+                let count = n(total);
                 stats(
                     ui,
                     &crate::units::fmt_size(b.width(), b.height()),
-                    &format!("{} stitches", n(self.design.stitch_count())),
-                    &format!(
-                        "about {:.0} min",
-                        (self.design.stitch_count() as f64 / 400.0).ceil()
+                    &trn!("{count} stitch", "{count} stitches", n = total, count = count),
+                    &tr!(
+                        "about {minutes} min",
+                        minutes = format!("{:.0}", (total as f64 / 400.0).ceil())
                     ),
                 );
             }
@@ -695,7 +738,7 @@ impl Studio {
             },
         );
         resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Slider, movable, "Stitch timeline")
+            egui::WidgetInfo::labeled(egui::Role::Slider, movable, tr("Stitch timeline"))
         });
         let bar = Rect::from_center_size(r.center(), Vec2::new(w, 6.0));
         let x_of = |k: usize| bar.left() + bar.width() * k as f32 / total as f32;
@@ -746,7 +789,7 @@ impl Studio {
             }
             if let Some(pos) = resp.hover_pos() {
                 resp.clone()
-                    .on_hover_text(format!("Move the needle to stitch {}", n(pick(pos))));
+                    .on_hover_text(tr!("Move the needle to stitch {stitch}", stitch = n(pick(pos))));
             }
         }
         let speed = s.pattern.map(|p| p.speed).filter(|v| *v > 0).unwrap_or(400) as f64;
@@ -754,9 +797,9 @@ impl Studio {
         stats(
             ui,
             &format!("{:.0}%", shown as f32 / total as f32 * 100.0),
-            &format!("{} / {} stitches", n(shown), n(total)),
+            &tr!("{done} / {total} stitches", done = n(shown), total = n(total)),
             &if shown < total {
-                format!("{} left", clock(left))
+                tr!("{time} left", time = clock(left))
             } else {
                 String::new()
             },
@@ -805,23 +848,23 @@ impl Studio {
         let ble = cfg!(feature = "ble");
         match &s.link {
             Link::Searching => card(ui, None, |ui| {
-                title(ui, "Looking for the Skitch…");
+                title(ui, tr("Looking for the Skitch…"));
             }),
             Link::NotPaired => card(ui, Some(p.warning), |ui| {
-                title(ui, "Pair the Skitch with this computer");
+                title(ui, tr("Pair the Skitch with this computer"));
                 numbered(
                     ui,
                     &[
-                        "Hold the Skitch's Bluetooth button until it beeps.",
-                        "Click Try Again straight away. If your computer asks to pair, click Connect or Pair.",
+                        tr("Hold the Skitch's Bluetooth button until it beeps."),
+                        tr("Click Try Again straight away. If your computer asks to pair, click Connect or Pair."),
                     ],
                 );
                 ui.horizontal(|ui| {
-                    connect = primary(ui, "Try Again").clicked();
+                    connect = primary(ui, tr("Try Again")).clicked();
                     if cfg!(target_os = "macos")
                         && ui
-                            .button("Bluetooth Permission")
-                            .on_hover_text("Check ZigZag is allowed to use Bluetooth")
+                            .button(tr("Bluetooth Permission"))
+                            .on_hover_text(tr("Check ZigZag is allowed to use Bluetooth"))
                             .clicked()
                     {
                         open_bluetooth_settings();
@@ -830,26 +873,26 @@ impl Studio {
                 if cfg!(target_os = "macos") {
                     caption(
                         ui,
-                        "It won't show up in the Mac's Bluetooth settings: it pairs from here.",
+                        tr("It won't show up in the Mac's Bluetooth settings: it pairs from here."),
                     );
                 }
             }),
             Link::NotFound => card(ui, Some(p.warning), |ui| {
-                title(ui, "No Skitch found");
+                title(ui, tr("No Skitch found"));
                 numbered(
                     ui,
                     &[
-                        "Check it's on and close by.",
-                        "Close Artspira: the Skitch talks to one app at a time.",
-                        "First time? Hold its Bluetooth button until it beeps, then Try Again.",
+                        tr("Check it's on and close by."),
+                        tr("Close Artspira: the Skitch talks to one app at a time."),
+                        tr("First time? Hold its Bluetooth button until it beeps, then Try Again."),
                     ],
                 );
                 ui.horizontal(|ui| {
-                    connect = primary(ui, "Try Again").clicked();
+                    connect = primary(ui, tr("Try Again")).clicked();
                     if cfg!(target_os = "macos")
                         && ui
-                            .button("Bluetooth Permission")
-                            .on_hover_text("Check ZigZag is allowed to use Bluetooth")
+                            .button(tr("Bluetooth Permission"))
+                            .on_hover_text(tr("Check ZigZag is allowed to use Bluetooth"))
                             .clicked()
                     {
                         open_bluetooth_settings();
@@ -857,33 +900,33 @@ impl Studio {
                 });
             }),
             Link::Failed(msg) => card(ui, Some(p.error), |ui| {
-                title(ui, "Couldn't connect");
+                title(ui, tr("Couldn't connect"));
                 caption(ui, msg);
                 ui.horizontal(|ui| {
-                    connect = primary(ui, "Try Again").clicked();
+                    connect = primary(ui, tr("Try Again")).clicked();
                     if !ble {
-                        sim = ui.button("Use a Simulated Machine").clicked();
+                        sim = ui.button(tr("Use a Simulated Machine")).clicked();
                     }
                 });
             }),
             Link::Lost(_) => card(ui, Some(p.error), |ui| {
-                title(ui, "Lost the connection");
-                caption(ui, "It keeps sewing; reconnect to follow it.");
-                connect = primary(ui, "Reconnect").clicked();
+                title(ui, tr("Lost the connection"));
+                caption(ui, tr("It keeps sewing; reconnect to follow it."));
+                connect = primary(ui, tr("Reconnect")).clicked();
             }),
             Link::Off | Link::Connected => card(ui, None, |ui| {
-                title(ui, "Connect to your Skitch");
+                title(ui, tr("Connect to your Skitch"));
                 numbered(
                     ui,
                     &[
-                        "Turn the machine on.",
-                        "Close Artspira: the Skitch talks to one app at a time.",
+                        tr("Turn the machine on."),
+                        tr("Close Artspira: the Skitch talks to one app at a time."),
                     ],
                 );
                 ui.horizontal(|ui| {
-                    connect = primary(ui, "Connect").clicked();
+                    connect = primary(ui, tr("Connect")).clicked();
                     if !ble {
-                        sim = ui.button("Use a Simulated Machine").clicked();
+                        sim = ui.button(tr("Use a Simulated Machine")).clicked();
                     }
                 });
             }),
@@ -923,9 +966,9 @@ impl Studio {
             title(
                 ui,
                 if s.upload.is_some() {
-                    "Sending…"
+                    tr("Sending…")
                 } else {
-                    "Send the design"
+                    tr("Send the design")
                 },
             );
             if s.upload.is_some() {
@@ -938,15 +981,15 @@ impl Studio {
                     Icon::Warning,
                     &match max {
                         Some((mw, mh)) if w > mw || h > mh => {
-                            format!(
-                                "Too big for this machine: it sews up to {}.",
-                                crate::units::fmt_size(mw * 10.0, mh * 10.0)
+                            tr!(
+                                "Too big for this machine: it sews up to {size}.",
+                                size = crate::units::fmt_size(mw * 10.0, mh * 10.0)
                             )
                         }
                         _ if outside => {
-                            "Part of it is outside the hoop: move it in, or choose Centered.".into()
+                            tr("Part of it is outside the hoop: move it in, or choose Centered.").into()
                         }
-                        _ => "Too big for the hoop.".into(),
+                        _ => tr("Too big for the hoop.").into(),
                     },
                 );
             }
@@ -962,32 +1005,36 @@ impl Studio {
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
                             ui.set_min_width(SEND_LABEL_W);
-                            ui.label(RichText::new(label).size(12.5).color(p.secondary));
+                            // (Shortened, whole on hover, if a language's word is longer.)
+                            ui.add(
+                                egui::Label::new(RichText::new(label).size(12.5).color(p.secondary))
+                                    .truncate(),
+                            );
                         },
                     );
                     add(ui);
                 });
             };
-            row(ui, "Placement", &mut |ui| {
+            row(ui, tr("Placement"), &mut |ui| {
                 crate::theme::segmented(
                     ui,
                     "skitch-placement",
                     &mut self.machine.centered,
-                    &[(false, "As Placed"), (true, "Centered")],
+                    &[(false, tr("As Placed")), (true, tr("Centered"))],
                 );
             });
-            row(ui, "Trial run", &mut |ui| {
-                ui.checkbox(&mut self.machine.trace_first, "Trace the outline first")
-                    .on_hover_text(
+            row(ui, tr("Trial run"), &mut |ui| {
+                ui.checkbox(&mut self.machine.trace_first, tr("Trace the outline first"))
+                    .on_hover_text(tr(
                         "After sending, the needle goes around the design's outline without sewing, so you can check where it lands",
-                    );
+                    ));
             });
             ui.add_space(space::XS);
             ui.add_enabled_ui(total > 0 && !too_big, |ui| {
                 send = ui
                     .add_sized(
                         [ui.available_width(), 30.0],
-                        egui::Button::new(RichText::new("Send Design").color(Color32::WHITE))
+                        egui::Button::new(RichText::new(tr("Send Design")).color(Color32::WHITE))
                             .fill(p.accent),
                     )
                     .clicked();
@@ -1014,37 +1061,37 @@ impl Studio {
         let k = self.thread_index(s).unwrap_or(0);
         let started = self.at_stitch(s) > 0;
         let st = s.status.unwrap_or(Status::Idle);
-        let note = |k: usize| format!("Thread {} of {total}", k + 1);
+        let note = |k: usize| tr!("Thread {k} of {total}", k = k + 1, total = total);
         let thread = |k: usize| threads.get(k).map(|t| self.thread(t.0));
         match st {
             Status::Idle => card(ui, None, |ui| {
-                title(ui, "Do a trial run");
+                title(ui, tr("Do a trial run"));
                 caption(
                     ui,
-                    "The needle goes around the outline without sewing, to check where it lands.",
+                    tr("The needle goes around the outline without sewing, to check where it lands."),
                 );
             }),
             Status::WaitingForMaskTrace => card(ui, Some(p.accent), |ui| {
-                title(ui, "Press Accept on the machine");
-                caption(ui, "To start the trial run.");
+                title(ui, tr("Press Accept on the machine"));
+                caption(ui, tr("To start the trial run."));
             }),
             Status::MaskTracing => card(ui, None, |ui| {
-                title(ui, "Trial run…");
+                title(ui, tr("Trial run…"));
                 caption(
                     ui,
-                    "Check the needle clears the frame's magnets, seams and the brim.",
+                    tr("Check the needle clears the frame's magnets, seams and the brim."),
                 );
             }),
             Status::MaskTraceComplete if !started => card(ui, None, |ui| {
-                title(ui, "Put on the first thread");
+                title(ui, tr("Put on the first thread"));
                 if let Some(t) = thread(0) {
                     self.thread_row(ui, &t, &note(0));
                 }
             }),
             Status::ReadyToSew => card(ui, Some(p.accent), |ui| {
-                title(ui, "Press Start on the machine");
+                title(ui, tr("Press Start on the machine"));
                 if started {
-                    caption(ui, "To go back first, drag the bar or use Needle below.");
+                    caption(ui, tr("To go back first, drag the bar or use Needle below."));
                 }
                 if let Some(t) = thread(k) {
                     self.thread_row(ui, &t, &note(k));
@@ -1054,24 +1101,24 @@ impl Studio {
                 if k > 0 && threads.get(k).map(|t| t.0) == threads.get(k - 1).map(|t| t.0) =>
             {
                 card(ui, Some(p.warning), |ui| {
-                    title(ui, "Same thread again");
+                    title(ui, tr("Same thread again"));
                     if let Some(t) = thread(k) {
                         self.thread_row(ui, &t, &note(k));
                     }
-                    caption(ui, "Press Start on the machine.");
+                    caption(ui, tr("Press Start on the machine."));
                 })
             }
             Status::WaitingForColorChange => card(ui, Some(p.warning), |ui| {
-                title(ui, "Change the thread");
+                title(ui, tr("Change the thread"));
                 if let Some(t) = thread(k) {
                     self.thread_row(ui, &t, &note(k));
                 }
                 numbered(
                     ui,
                     &[
-                        "Cut and pull out the old thread.",
-                        "Thread this one, needle too.",
-                        "Press Start on the machine.",
+                        tr("Cut and pull out the old thread."),
+                        tr("Thread this one, needle too."),
+                        tr("Press Start on the machine."),
                     ],
                 );
             }),
@@ -1080,33 +1127,46 @@ impl Studio {
                     self.thread_row(ui, &t, &note(k));
                 }
                 if let Some(t) = thread(k + 1) {
-                    caption(ui, format!("Next: {}", t.name));
+                    caption(ui, tr!("Next: {thread}", thread = t.name));
                 }
             }),
             Status::Stopped => card(ui, Some(p.error), |ui| {
-                title(ui, "Stopped");
-                caption(ui, "Clear the problem on the machine.");
+                title(ui, tr("Stopped"));
+                caption(ui, tr("Clear the problem on the machine."));
             }),
             Status::Complete => card(ui, Some(GOOD), |ui| {
-                title(ui, "Finished");
+                title(ui, tr("Finished"));
                 numbered(
                     ui,
                     &[
-                        "Take the hoop off and trim the jump threads.",
-                        "Press Accept on the machine.",
+                        tr("Take the hoop off and trim the jump threads."),
+                        tr("Press Accept on the machine."),
                     ],
                 );
             }),
             _ => card(ui, Some(p.warning), |ui| {
                 // Paused or interrupted part-way.
-                title(ui, "Paused");
-                caption(ui, "Drag the bar to move the needle, then Resume.");
+                title(ui, tr("Paused"));
+                caption(ui, tr("Drag the bar to move the needle, then Resume."));
                 if let Some((code, back)) = s.rolled_back
                     && let Some(h) = protocol::error_help(code)
                 {
+                    // (Lower case in English, mid-sentence; a translation
+                    // keeps its own case: German nouns are capitalized.)
+                    let why = tr(h.title);
+                    let why = if why == h.title {
+                        why.to_lowercase()
+                    } else {
+                        why.to_string()
+                    };
                     caption(
                         ui,
-                        format!("Moved back {back} stitches ({}).", h.title.to_lowercase()),
+                        trn!(
+                            "Moved back {n} stitch ({why}).",
+                            "Moved back {n} stitches ({why}).",
+                            n = back,
+                            why = why
+                        ),
                     );
                 }
                 if let Some(t) = thread(k) {
@@ -1127,9 +1187,9 @@ impl Studio {
             Status::MaskTraceComplete | Status::Paused | Status::Interrupted | Status::Complete
         ) && !busy;
         let start_label = match st {
-            Status::Paused | Status::Interrupted => "Resume",
-            Status::Complete => "Sew Again",
-            _ => "Start",
+            Status::Paused | Status::Interrupted => tr("Resume"),
+            Status::Complete => tr("Sew Again"),
+            _ => tr("Start"),
         };
         let can_trace = matches!(st, Status::Idle | Status::MaskTraceComplete)
             || (st == Status::ReadyToSew && !started);
@@ -1142,31 +1202,31 @@ impl Studio {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::XS + 2.0;
             if transport(ui, Icon::Play, start_label, can_start, can_start)
-                .on_hover_text("Readies the machine: then press Start on it")
+                .on_hover_text(tr("Readies the machine: then press Start on it"))
                 .clicked()
             {
                 ask = Some(Cmd::Sew);
             }
-            transport(ui, Icon::Pause, "Pause", false, false).on_hover_text(
+            transport(ui, Icon::Pause, tr("Pause"), false, false).on_hover_text(tr(
                 "Pause with the Start/Stop button on the Skitch: it can't be paused over Bluetooth.",
-            );
-            let stop_btn = transport(ui, Icon::Stop, "Stop", can_stop, false).on_hover_text(
+            ));
+            let stop_btn = transport(ui, Icon::Stop, tr("Stop"), can_stop, false).on_hover_text(
                 if can_stop {
-                    "End the job: the design comes off the machine"
+                    tr("End the job: the design comes off the machine")
                 } else {
-                    "Pause it with the Start/Stop button on the Skitch first."
+                    tr("Pause it with the Start/Stop button on the Skitch first.")
                 },
             );
             egui::Popup::from_toggle_button_response(&stop_btn)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| {
                     ui.set_min_width(220.0);
-                    ui.label(RichText::new("End this job?").strong());
+                    ui.label(RichText::new(tr("End this job?")).strong());
                     caption(
                         ui,
-                        "The design comes off the machine. Send it again to start over.",
+                        tr("The design comes off the machine. Send it again to start over."),
                     );
-                    if ui.button("End Job").clicked() {
+                    if ui.button(tr("End Job")).clicked() {
                         stop = true;
                         ui.close();
                     }
@@ -1176,9 +1236,9 @@ impl Studio {
                     ui,
                     Icon::Target,
                     if st == Status::Idle {
-                        "Trial Run"
+                        tr("Trial Run")
                     } else {
-                        "Trial Again"
+                        tr("Trial Again")
                     },
                     true,
                     st == Status::Idle,
@@ -1196,14 +1256,14 @@ impl Studio {
             let max = sent.pen.stitches as i64;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                caption(ui, "Needle");
+                caption(ui, tr("Needle"));
                 for (icon, label, d) in [
-                    (Icon::ChevronsLeft, "Back 100 stitches", -100),
-                    (Icon::ChevronLeft, "Back 10 stitches", -10),
-                    (Icon::Minus, "Back 1 stitch", -1),
-                    (Icon::Plus, "On 1 stitch", 1),
-                    (Icon::ChevronRight, "On 10 stitches", 10),
-                    (Icon::ChevronsRight, "On 100 stitches", 100),
+                    (Icon::ChevronsLeft, tr("Back 100 stitches"), -100),
+                    (Icon::ChevronLeft, tr("Back 10 stitches"), -10),
+                    (Icon::Minus, tr("Back 1 stitch"), -1),
+                    (Icon::Plus, tr("On 1 stitch"), 1),
+                    (Icon::ChevronRight, tr("On 10 stitches"), 10),
+                    (Icon::ChevronsRight, tr("On 100 stitches"), 100),
                 ] {
                     if icon_button(ui, icon, label, false, 24.0)
                         .on_hover_text(label)
@@ -1214,8 +1274,8 @@ impl Studio {
                 }
                 if let Some(b) = sent.pen.block_at(at as usize)
                     && ui
-                        .small_button("Thread Start")
-                        .on_hover_text("Back to where this thread began")
+                        .small_button(tr("Thread Start"))
+                        .on_hover_text(tr("Back to where this thread began"))
                         .clicked()
                 {
                     ask = Some(Cmd::SetStitch(sent.pen.blocks[b].start as u16));
@@ -1234,7 +1294,7 @@ impl Studio {
 
     /// The threads in sewing order, like a printer's filament slots: done,
     /// on now, to come; before sending, the ones to have ready.
-    fn threads_list(&mut self, ui: &mut egui::Ui, s: &Snapshot, at: Step) {
+    pub(crate) fn threads_list(&mut self, ui: &mut egui::Ui, s: &Snapshot, at: Step) {
         let p = pal_ui(ui);
         let threads = self.job_threads(s);
         if threads.is_empty() {
@@ -1247,9 +1307,9 @@ impl Studio {
             section_label(
                 ui,
                 if sewing {
-                    "Threads"
+                    tr("Threads")
                 } else {
-                    "Threads to have ready"
+                    tr("Threads to have ready")
                 },
                 "",
             );
@@ -1298,19 +1358,19 @@ impl Studio {
         let first = self
             .job_threads(s)
             .first()
-            .map(|t| format!("Threaded with {}", self.thread(t.0).name))
-            .unwrap_or_else(|| "Threaded with the first color".into());
+            .map(|t| tr!("Threaded with {thread}", thread = self.thread(t.0).name))
+            .unwrap_or_else(|| tr("Threaded with the first color").into());
         let items = [
-            "Bobbin wound and in".to_string(),
+            tr("Bobbin wound and in").to_string(),
             first,
-            "Fabric hooped smooth and tight".into(),
-            "Hoop on the machine".into(),
-            "Needle up".into(),
+            tr("Fabric hooped smooth and tight").into(),
+            tr("Hoop on the machine").into(),
+            tr("Needle up").into(),
         ];
         // Open for a first stitch-out; folded by someone who knows the
         // drill, it stays folded (as every section that folds does).
         let open = self.prefs.fold_open("before-you-sew", true);
-        if crate::theme::fold_header(ui, "Before you sew", open).clicked() {
+        if crate::theme::fold_header(ui, tr("Before you sew"), open).clicked() {
             self.prefs.set_fold("before-you-sew", !open);
         }
         if open {
@@ -1326,7 +1386,7 @@ impl Studio {
     fn details(&mut self, ui: &mut egui::Ui, s: &Snapshot) {
         let Some(i) = &s.info else { return };
         let open = self.prefs.fold_open("machine-details", false);
-        if crate::theme::fold_header(ui, "Machine details", open).clicked() {
+        if crate::theme::fold_header(ui, tr("Machine details"), open).clicked() {
             self.prefs.set_fold("machine-details", !open);
         }
         if open {
@@ -1336,16 +1396,16 @@ impl Studio {
                         ui.label(RichText::new(value).size(12.0));
                     });
                 };
-                row("Model", i.model.trim().to_string());
-                row("Serial", i.serial.clone());
-                row("Firmware", i.software_version.clone());
+                row(tr("Model"), i.model.trim().to_string());
+                row(tr("Serial"), i.serial.clone());
+                row(tr("Firmware"), i.software_version.clone());
                 row(
-                    "Sewing area",
+                    tr("Sewing area"),
                     crate::units::fmt_size(i.max_width as f64, i.max_height as f64),
                 );
                 if let Some((since, ever)) = s.counts {
-                    row("Stitches sewn", n(ever as usize));
-                    row("Since service", n(since as usize));
+                    row(tr("Stitches sewn"), n(ever as usize));
+                    row(tr("Since service"), n(since as usize));
                 }
             });
         }
@@ -1358,7 +1418,7 @@ impl Studio {
     fn settings_probe(&mut self, ui: &mut egui::Ui, s: &Snapshot) {
         let p = pal_ui(ui);
         let open = self.prefs.fold_open("settings-bytes", false);
-        if crate::theme::fold_header(ui, "Settings bytes", open).clicked() {
+        if crate::theme::fold_header(ui, tr("Settings bytes"), open).clicked() {
             self.prefs.set_fold("settings-bytes", !open);
         }
         if !open {
@@ -1368,17 +1428,17 @@ impl Studio {
                 ui.spacing_mut().item_spacing.y = space::XS + 2.0;
                 caption(
                     ui,
-                    "To work out what these mean: read them, change one setting in Artspira (disconnect here first), reconnect and read again.",
+                    tr("To work out what these mean: read them, change one setting in Artspira (disconnect here first), reconnect and read again."),
                 );
                 let mut read = false;
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.machine.settings_label)
-                            .hint_text("What you changed in Artspira")
+                            .hint_text(tr("What you changed in Artspira"))
                             .desired_width(ui.available_width() - 70.0),
                     );
                     read = ui
-                        .add_enabled(s.doing.is_none(), egui::Button::new("Read"))
+                        .add_enabled(s.doing.is_none(), egui::Button::new(tr("Read")))
                         .clicked();
                 });
                 if read {
@@ -1394,7 +1454,7 @@ impl Studio {
                         .map(|j| zigzag::machine::capture::changed(&reads[j].1, bytes))
                         .unwrap_or_default();
                     ui.label(
-                        RichText::new(if label.is_empty() { "(no label)" } else { label })
+                        RichText::new(if label.is_empty() { tr("(no label)") } else { label })
                             .size(11.5)
                             .color(p.secondary),
                     );
@@ -1415,21 +1475,30 @@ impl Studio {
                     }
                     ui.label(job);
                     if !marks.is_empty() {
-                        caption(ui, format!("Changed: byte {}", join(&marks)));
+                        caption(ui, trn!("Changed: byte {bytes}", "Changed: bytes {bytes}", n = marks.len(), bytes = join(&marks)));
                     }
                 }
                 if let Some(path) = crate::machine::settings_log_path() {
-                    caption(ui, format!("Kept in {}", path.display()));
+                    caption(ui, tr!("Kept in {path}", path = path.display()));
                 }
         });
     }
 
-    /// The machine at the right of the status bar, always there: its icon,
-    /// and (connected) what it's doing and how far, with a small bar. Click
-    /// for the Skitch window. While the window's minimized this is how you
+    /// The machine at the right of the status bar, there whenever the
+    /// document's machine is one ZigZag sends to: its icon, and (connected)
+    /// what it's doing and how far, with a small bar. Click for the Skitch
+    /// window (or, for a machine on Wi-Fi, see [`Studio::wlan_chip`]). While the window's minimized this is how you
     /// follow it; a thread change, an error or the end bring the window
     /// back.
     pub fn machine_chip(&mut self, ui: &mut egui::Ui) {
+        // The document's machine's: over Wi-Fi, its own; the Skitch's
+        // here; none for one on its USB cable only (there's nothing to
+        // follow: Send finds it) or one ZigZag doesn't send to.
+        match self.direct_link() {
+            Some("brother-wlan") => return self.wlan_chip(ui),
+            Some("skitch") => {}
+            _ => return,
+        }
         let s = self.machine.snapshot();
         self.machine_attention(&s);
         let p = pal_ui(ui);
@@ -1462,28 +1531,28 @@ impl Studio {
                     _ => GOOD,
                 };
                 let text = match (s.upload, s.status) {
-                    (Some(f), _) => format!("Sending {:.0}%", f * 100.0),
+                    (Some(f), _) => sending_percent(f),
                     (_, Some(Status::WaitingForColorChange)) => {
                         let next = self
                             .thread_index(&s)
                             .and_then(|k| self.job_threads(&s).get(k).map(|t| t.0))
                             .map(|c| self.thread(c).name)
                             .unwrap_or_default();
-                        format!("Change thread: {}", next.trim_start_matches("Brother "))
+                        tr!("Change thread: {thread}", thread = next.trim_start_matches("Brother "))
                     }
                     (_, Some(st)) => match frac {
                         Some(f) if st != Status::Complete => {
-                            format!("{} {:.0}%", st.label(), f * 100.0)
+                            format!("{} {:.0}%", tr(st.label()), f * 100.0)
                         }
-                        _ => st.label().to_string(),
+                        _ => tr(st.label()).to_string(),
                     },
-                    _ => "Connected".into(),
+                    _ => tr("Connected").into(),
                 };
                 (ink, Some(text), frac.or(s.upload))
             }
-            Link::Searching => (p.secondary, Some("Connecting…".to_string()), None),
-            Link::Lost(_) => (p.error, Some("Connection lost".to_string()), None),
-            Link::NotPaired => (p.warning, Some("Not paired".to_string()), None),
+            Link::Searching => (p.secondary, Some(tr("Connecting…").to_string()), None),
+            Link::Lost(_) => (p.error, Some(tr("Connection lost").to_string()), None),
+            Link::NotPaired => (p.warning, Some(tr("Not paired").to_string()), None),
             _ => (p.secondary, None, None),
         };
         let galley = text.map(|t| {
@@ -1498,7 +1567,7 @@ impl Studio {
             + galley.as_ref().map(|g| g.size().x + 6.0).unwrap_or(0.0)
             + if bar_w > 0.0 { bar_w + 8.0 } else { 0.0 };
         let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 22.0), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Skitch status"));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Skitch status")));
         if resp.hovered() || self.machine.open {
             ui.painter().rect_filled(r, 5.0, p.hover);
         }
@@ -1521,26 +1590,13 @@ impl Studio {
             Pos2::new(r.left() + 13.0, r.center().y),
             Vec2::splat(crate::theme::STATUS_ICON),
         );
-        if working && s.upload.is_none() {
-            icons::paint(ui.painter(), icon_r, Icon::MachineFrame, ink);
-            // From under the arm down to (almost) the bed and back.
-            let rate = if s.status == Some(Status::MaskTracing) {
+        let rate =
+            (working && s.upload.is_none()).then_some(if s.status == Some(Status::MaskTracing) {
                 1.2
             } else {
                 2.6
-            };
-            let dip = 0.5 + 0.5 * (t * rate * std::f32::consts::TAU).sin();
-            let at = |y: f32| icon_r.left_top() + Vec2::new(0.18, y) * icon_r.width();
-            ui.painter().line_segment(
-                [at(0.5), at(0.58 + 0.26 * dip)],
-                Stroke::new(
-                    icons::line_width(icon_r.width(), ui.ctx().pixels_per_point()),
-                    ink,
-                ),
-            );
-        } else {
-            icons::paint(ui.painter(), icon_r, Icon::Machine, ink);
-        }
+            });
+        paint_machine(ui.painter(), icon_r, ink, rate, t);
         if working {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(33));
@@ -1575,9 +1631,9 @@ impl Studio {
             }
         }
         let tip = match &s.link {
-            Link::Off => "Skitch: not connected. Click to connect.",
-            _ if self.machine.open => "Minimize the Skitch window",
-            _ => "Show the Skitch window",
+            Link::Off => tr("Skitch: not connected. Click to connect."),
+            _ if self.machine.open => tr("Minimize the Skitch window"),
+            _ => tr("Show the Skitch window"),
         };
         if resp.on_hover_text(tip).clicked() {
             self.toggle_machine_window();
@@ -1648,14 +1704,14 @@ fn stepper(ui: &mut egui::Ui, at: Step) {
     let galleys: Vec<_> = STEPS
         .iter()
         .enumerate()
-        .map(|(k, (_, label))| {
+        .map(|(k, (step, _))| {
             let c = match k.cmp(&here) {
                 std::cmp::Ordering::Less => p.secondary,
                 std::cmp::Ordering::Equal => p.text,
                 std::cmp::Ordering::Greater => p.tertiary,
             };
             ui.painter()
-                .layout_no_wrap(label.to_string(), font.clone(), c)
+                .layout_no_wrap(step_label(*step).to_string(), font.clone(), c)
         })
         .collect();
     const GAP: f32 = 18.0;
@@ -1689,8 +1745,8 @@ fn stepper(ui: &mut egui::Ui, at: Step) {
 fn home_card(ui: &mut egui::Ui) {
     let help = protocol::error_help(0x72).expect("homing help");
     card(ui, None, |ui| {
-        title(ui, "Home the machine");
-        numbered(ui, help.steps);
+        title(ui, tr("Home the machine"));
+        numbered(ui, &help.steps.iter().map(|s| tr(s)).collect::<Vec<_>>());
     });
 }
 
@@ -1700,11 +1756,109 @@ fn error_card(ui: &mut egui::Ui, code: u8, help: &protocol::ErrorHelp) {
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
             icons::paint(ui.painter(), r, Icon::Warning, p.error);
-            title(ui, help.title);
+            title(ui, tr(help.title));
         });
-        caption(ui, format!("{} (error 0x{code:02X})", help.description));
-        numbered(ui, help.steps);
+        caption(
+            ui,
+            tr!(
+                "{description} (error {code})",
+                description = tr(help.description),
+                code = format!("0x{code:02X}")
+            ),
+        );
+        numbered(ui, &help.steps.iter().map(|s| tr(s)).collect::<Vec<_>>());
     });
+}
+
+/// The machine's icon in `r`. With a `rate` (times a second) its needle
+/// goes up and down, from under the arm to (almost) the bed and back: the
+/// machine at work, or being reached. (The caller keeps repainting.)
+pub(crate) fn paint_machine(
+    painter: &egui::Painter,
+    r: Rect,
+    ink: Color32,
+    rate: Option<f32>,
+    t: f32,
+) {
+    let Some(rate) = rate else {
+        icons::paint(painter, r, Icon::Machine, ink);
+        return;
+    };
+    icons::paint(painter, r, Icon::MachineFrame, ink);
+    let dip = 0.5 + 0.5 * (t * rate * std::f32::consts::TAU).sin();
+    let at = |y: f32| r.left_top() + Vec2::new(0.18, y) * r.width();
+    painter.line_segment(
+        [at(0.5), at(0.58 + 0.26 * dip)],
+        Stroke::new(
+            icons::line_width(r.width(), painter.pixels_per_point()),
+            ink,
+        ),
+    );
+}
+
+/// The machine's icon in `r` in `base`, with a stretch of its outline in
+/// `ink` going round and round it: the machine being looked for. (The
+/// caller keeps repainting.)
+pub(crate) fn paint_machine_trace(
+    painter: &egui::Painter,
+    r: Rect,
+    base: Color32,
+    ink: Color32,
+    t: f32,
+) {
+    icons::paint(painter, r, Icon::Machine, base);
+    // The outline of the arm, pillar and bed, as `Icon::Machine` draws it.
+    const OUTLINE: [(f32, f32); 9] = [
+        (0.1, 0.2),
+        (0.88, 0.2),
+        (0.88, 0.78),
+        (0.66, 0.78),
+        (0.66, 0.4),
+        (0.26, 0.4),
+        (0.26, 0.5),
+        (0.1, 0.5),
+        (0.1, 0.2),
+    ];
+    let side = r.width().min(r.height());
+    let o = r.center() - Vec2::splat(side / 2.0);
+    let pts: Vec<Pos2> = OUTLINE
+        .iter()
+        .map(|&(x, y)| o + Vec2::new(x, y) * side)
+        .collect();
+    let lens: Vec<f32> = pts.windows(2).map(|w| (w[1] - w[0]).length()).collect();
+    let total: f32 = lens.iter().sum();
+    // A third of the way round, a lap every 1.6 s.
+    let start = (t / 1.6).fract() * total;
+    let run = total / 3.0;
+    // The point `d` along the outline (wrapping round).
+    let at = |d: f32| {
+        let mut d = d.rem_euclid(total);
+        for (k, &l) in lens.iter().enumerate() {
+            if d <= l {
+                return pts[k] + (pts[k + 1] - pts[k]) * (d / l.max(1e-6));
+            }
+            d -= l;
+        }
+        pts[pts.len() - 1]
+    };
+    // From the start, by each corner it passes (this lap or the next),
+    // to the end.
+    let mut line = vec![at(start)];
+    for lap in [0.0, total] {
+        let mut d = 0.0;
+        for (k, &l) in lens.iter().enumerate() {
+            d += l;
+            let c = d + lap;
+            if c > start && c < start + run {
+                line.push(pts[k + 1]);
+            }
+        }
+    }
+    line.push(at(start + run));
+    painter.add(egui::Shape::line(
+        line,
+        Stroke::new(icons::line_width(side, painter.pixels_per_point()), ink),
+    ));
 }
 
 /// Brother's how-to videos for the Skitch.
@@ -1761,6 +1915,8 @@ mod tests {
             );
         let sim = Sim::new(sim);
         h.state_mut().machine.sim = Some(sim.clone());
+        // (The document's machine: with none chosen there's no Send.)
+        h.state_mut().choose_machine(Some("brother-skitch"));
         h.run_steps(3);
         (h, sim)
     }
@@ -2020,7 +2176,8 @@ mod tests {
             needs_homing: false,
             ..fast()
         });
-        // The machine's icon is always in the status bar; it opens the window.
+        // The machine's icon is in the status bar for a machine ZigZag
+        // sends to; it opens the window.
         h.get_by_label("Skitch status").click();
         h.run_steps(2);
         assert!(h.state().machine.open);

@@ -8,6 +8,7 @@ use crate::theme::pal_ui;
 use crate::threads::{Brand, chart, nearest, swatch};
 use eframe::egui::{self, Rect, Sense, Stroke, Vec2};
 use std::path::PathBuf;
+use zigzag::{i18n::tr, tr, trn};
 
 /// Where swatches come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,8 +38,37 @@ pub struct Palettes {
     pub renaming: Option<String>,
     /// The picker's Custom Color section is open.
     pub custom_open: bool,
+    /// The makers' charts in their catalog numbers' order (the palette
+    /// menu's Sort by Number), not by color. Your own palettes keep yours.
+    pub charts_by_number: bool,
     path: Option<PathBuf>,
+    /// A maker's chart as last shown (its brand and order): sorted and
+    /// named once, not each frame the picker's open.
+    #[allow(clippy::type_complexity)]
+    chart_shown: std::cell::RefCell<Option<((Brand, bool), Vec<([u8; 3], String)>)>>,
 }
+
+/// A color's place in a rainbow: by hue, red round to violet; greys and
+/// near-greys after them, light to dark.
+fn rainbow_key(c: [u8; 3]) -> (u8, i32) {
+    let [r, g, b] = c.map(|v| v as f32 / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let chroma = max - min;
+    if chroma < 0.12 {
+        return (1, -((max + min) * 500.0) as i32);
+    }
+    let h = if max == r {
+        ((g - b) / chroma).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / chroma + 2.0
+    } else {
+        (r - g) / chroma + 4.0
+    };
+    (0, (h * 1000.0) as i32 * 10 + ((1.0 - max) * 9.0) as i32)
+}
+
+/// The most height the swatches take before they scroll.
+const SWATCHES_H: f32 = 320.0;
 
 fn hex(c: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
@@ -80,7 +110,8 @@ impl Palettes {
             "palettes": self.mine.iter().map(|p| serde_json::json!({
                 "name": p.name,
                 "colors": p.colors.iter().map(|&c| hex(c)).collect::<Vec<_>>(),
-            })).collect::<Vec<_>>()
+            })).collect::<Vec<_>>(),
+            "charts_by_number": self.charts_by_number,
         })
     }
 
@@ -92,6 +123,7 @@ impl Palettes {
             Source::Mine(k) => Some(self.mine.get(k).map(|p| p.name.clone())),
             _ => None,
         };
+        self.charts_by_number = v["charts_by_number"].as_bool().unwrap_or(false);
         self.mine.clear();
         for e in v["palettes"].as_array().into_iter().flatten() {
             self.mine.push(UserPalette {
@@ -127,8 +159,8 @@ impl Palettes {
 
     pub fn name(&self, s: Source) -> String {
         match s {
-            Source::Chart(Brand::Brother) => "Brother".into(),
-            Source::Chart(Brand::Janome) => "Janome".into(),
+            // (Every thread in the maker's chart, not a kit's.)
+            Source::Chart(b) => tr!("All {brand} Colors", brand = b.chart_name()),
             Source::Mine(k) => self.mine.get(k).map(|p| p.name.clone()).unwrap_or_default(),
         }
     }
@@ -136,7 +168,22 @@ impl Palettes {
     /// The colors of a palette, each with a name to show.
     pub fn colors(&self, s: Source, naming: Brand) -> Vec<([u8; 3], String)> {
         match s {
-            Source::Chart(b) => chart(b)
+            Source::Chart(b) => {
+                let key = (b, self.charts_by_number);
+                if let Some((k, v)) = &*self.chart_shown.borrow()
+                    && *k == key
+                {
+                    return v.clone();
+                }
+                // (By color, as a rainbow; or as the maker numbers them.)
+                let mut threads = chart(b);
+                if !self.charts_by_number {
+                    threads.sort_by_cached_key(|t| rainbow_key(t.0));
+                } else {
+                    // (Those with a catalog number by it; any without, after.)
+                    threads.sort_by_key(|t| (t.2.is_none(), t.2));
+                }
+                let v: Vec<([u8; 3], String)> = threads
                 .into_iter()
                 .map(|(c, n, k)| {
                     (
@@ -147,7 +194,10 @@ impl Palettes {
                         },
                     )
                 })
-                .collect(),
+                .collect();
+                *self.chart_shown.borrow_mut() = Some((key, v.clone()));
+                v
+            }
             Source::Mine(k) => self
                 .mine
                 .get(k)
@@ -160,7 +210,7 @@ impl Palettes {
                             let brother = crate::threads::brother_exact(c)
                                 .map(|(n, k)| crate::threads::label(n, Some(k)));
                             let chart = || {
-                                [naming, Brand::Brother, Brand::Janome]
+                                [naming, Brand::Brother, Brand::Janome, Brand::Madeira]
                                     .into_iter()
                                     .map(|b| nearest(b, c))
                                     .find(|t| t.0 == c)
@@ -169,7 +219,7 @@ impl Palettes {
                             let name = match brother {
                                 Some(b) if naming == Brand::Brother => b,
                                 b => chart().or(b).unwrap_or_else(|| {
-                                    format!("{} · near {}", hex(c), nearest(naming, c).1)
+                                    tr!("{hex} · near {name}", hex = hex(c), name = nearest(naming, c).1)
                                 }),
                             };
                             (c, name)
@@ -180,14 +230,15 @@ impl Palettes {
         }
     }
 
-    /// A new palette (named "Palette N" unless `name` is given). Returns it.
+    /// A new palette (named "Palette N", in the language in use, unless
+    /// `name` is given). Returns it.
     pub fn create(&mut self, name: Option<String>, colors: Vec<[u8; 3]>) -> Source {
         let name = name.unwrap_or_else(|| {
             let mut n = self.mine.len() + 1;
-            while self.mine.iter().any(|p| p.name == format!("Palette {n}")) {
+            while self.mine.iter().any(|p| p.name == tr!("Palette {n}", n = n)) {
                 n += 1;
             }
-            format!("Palette {n}")
+            tr!("Palette {n}", n = n)
         });
         let mut colors = colors;
         colors.dedup();
@@ -267,7 +318,7 @@ impl Studio {
                     .selected_text(self.palettes.name(src))
                     .width(field_w)
                     .show_ui(ui, |ui| {
-                        for b in [Brand::Brother, Brand::Janome] {
+                        for b in Brand::ALL {
                             let s = Source::Chart(b);
                             ui.selectable_value(&mut choice, s, self.palettes.name(s));
                         }
@@ -281,7 +332,7 @@ impl Studio {
                     })
                     .response
                     .widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Palette")
+                        egui::WidgetInfo::labeled(egui::Role::ComboBox, true, tr("Palette"))
                     });
                 if choice != src {
                     self.palettes.source = choice;
@@ -293,7 +344,7 @@ impl Studio {
             // The palette menu.
             let (r, resp) = ui.allocate_exact_size(Vec2::new(22.0, 20.0), Sense::click());
             resp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, "Palette menu")
+                egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Palette menu"))
             });
             if resp.hovered() {
                 ui.painter().rect_filled(r, 4.0, p.hover);
@@ -306,36 +357,57 @@ impl Studio {
             );
             egui::Popup::menu(&resp).show(|ui| {
                 ui.set_min_width(200.0);
-                if ui.button("New Palette").clicked() {
+                if ui.button(tr("New Palette")).clicked() {
                     self.palettes.create(None, Vec::new());
                     self.palettes.renaming = Some(self.palettes.name(self.palettes.source));
                 }
-                ui.menu_button("New Palette from Thread Kit", |ui| {
+                ui.menu_button(tr("New Palette from Thread Kit"), |ui| {
                     ui.set_min_width(220.0);
                     for (bi, brand) in crate::kits::brands().into_iter().enumerate() {
                         if bi > 0 {
                             ui.separator();
                         }
+                        // (A kit's name and line are translated here, where
+                        // they're shown: the kits are found by name.)
                         for kit in crate::kits::KITS.iter().filter(|k| k.brand == brand) {
                             if ui
-                                .button(kit.name)
-                                .on_hover_text(format!(
-                                    "{} ({} threads)",
-                                    kit.about,
-                                    kit.numbers.len()
+                                .button(tr(kit.name))
+                                .on_hover_text(trn!(
+                                    "{about} ({n} thread)",
+                                    "{about} ({n} threads)",
+                                    n = kit.numbers.len(),
+                                    about = tr(kit.about)
                                 ))
                                 .clicked()
                             {
                                 self.palettes
-                                    .create(Some(kit.name.to_string()), kit.colors());
+                                    .create(Some(tr(kit.name).to_string()), kit.colors());
                                 // Name threads after the kit's brand.
                                 self.set_thread_chart(kit.brand);
                                 ui.close();
                             }
                         }
                     }
+                    // A maker whose kits we don't know: its whole chart.
+                    ui.separator();
+                    let janome = tr!("All {brand} Colors", brand = "Janome");
+                    if ui
+                        .button(&janome)
+                        .on_hover_text(trn!(
+                            "Every color in the {brand} chart ({n} thread)",
+                            "Every color in the {brand} chart ({n} threads)",
+                            n = chart(Brand::Janome).len(),
+                            brand = "Janome"
+                        ))
+                        .clicked()
+                    {
+                        let colors = chart(Brand::Janome).into_iter().map(|t| t.0).collect();
+                        self.palettes.create(Some(janome), colors);
+                        self.set_thread_chart(Brand::Janome);
+                        ui.close();
+                    }
                 });
-                if ui.button("New Palette from This Design").clicked() {
+                if ui.button(tr("New Palette from This Design")).clicked() {
                     let colors = self.design_threads().into_iter().map(|t| t.0).collect();
                     let name = if self.doc.name.is_empty() {
                         None
@@ -344,12 +416,25 @@ impl Studio {
                     };
                     self.palettes.create(name, colors);
                 }
+                // A maker's chart: by color (a rainbow), or by its numbers.
+                if matches!(src, Source::Chart(_)) {
+                    ui.separator();
+                    if crate::dock::menu_toggle(ui, &mut self.palettes.charts_by_number, tr("Sort by Number"))
+                        .on_hover_text(tr(
+                            "In the maker's catalog numbers' order, as on its printed chart. Off: by color, as a rainbow.",
+                        ))
+                        .clicked()
+                    {
+                        self.palettes.save();
+                        ui.close();
+                    }
+                }
                 if let Source::Mine(k) = src {
                     ui.separator();
-                    if ui.button("Rename Palette").clicked() {
+                    if ui.button(tr("Rename Palette")).clicked() {
                         self.palettes.renaming = Some(self.palettes.name(src));
                     }
-                    if ui.button("Delete Palette").clicked() {
+                    if ui.button(tr("Delete Palette")).clicked() {
                         self.palettes.delete(k);
                     }
                 }
@@ -376,9 +461,20 @@ impl Studio {
         if matches!(src, Source::Mine(_)) {
             tiles.push(None); // the + tile
         }
-        ui.scope(|ui| {
+        // As many rows as fit a set height, the rest scrolled to: a whole
+        // chart (Madeira's 425) mustn't take the window down the screen.
+        // (Only the rows in view are drawn: a chart's are many.)
+        let rows: Vec<_> = tiles.chunks(cols).collect();
+        // (Rows a gap apart, as `show_rows` measures them.)
+        let spacing = ui.spacing().item_spacing.y;
+        ui.spacing_mut().item_spacing.y = gap;
+        egui::ScrollArea::vertical()
+            .id_salt("palette-swatches")
+            .max_height(SWATCHES_H)
+            .auto_shrink([false, true])
+            .show_rows(ui, size, rows.len(), |ui, range| {
             ui.spacing_mut().item_spacing = Vec2::splat(gap);
-            for row in tiles.chunks(cols) {
+            for &row in &rows[range] {
                 ui.horizontal(|ui| {
                     for tile in row {
                         match tile {
@@ -393,14 +489,14 @@ impl Studio {
                                 }
                                 r.context_menu(|ui| {
                                     if let Source::Mine(k) = src
-                                        && ui.button("Remove from Palette").clicked()
+                                        && ui.button(tr("Remove from Palette")).clicked()
                                     {
                                         remove = Some((k, *c));
                                         ui.close();
                                     }
                                     for (k, pname) in &mine {
                                         if src != Source::Mine(*k)
-                                            && ui.button(format!("Add to {pname}")).clicked()
+                                            && ui.button(tr!("Add to {name}", name = pname)).clicked()
                                         {
                                             add = Some((*k, *c));
                                             ui.close();
@@ -417,7 +513,7 @@ impl Studio {
                                     egui::WidgetInfo::labeled(
                                         egui::Role::Button,
                                         current.is_some(),
-                                        "Add Color",
+                                        tr("Add Color"),
                                     )
                                 });
                                 let c = if current.is_some() {
@@ -433,7 +529,7 @@ impl Studio {
                                 );
                                 icons::paint(ui.painter(), r.shrink(size * 0.28), Icon::Plus, c);
                                 let resp = resp
-                                    .on_hover_text("Add the selection's thread to this palette");
+                                    .on_hover_text(tr("Add the selection's thread to this palette"));
                                 if resp.clicked()
                                     && let Some(cur) = current
                                 {
@@ -445,8 +541,12 @@ impl Studio {
                 });
             }
         });
+        ui.spacing_mut().item_spacing.y = spacing;
         if colors.is_empty() && matches!(src, Source::Mine(_)) {
-            crate::theme::caption(ui, "Empty. Select an object and click + to add its thread.");
+            crate::theme::caption(
+                ui,
+                tr("Empty. Select an object and click + to add its thread."),
+            );
         }
         if let Some((k, c)) = add {
             self.palettes.add(k, c);
@@ -460,6 +560,25 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
+    /// A maker's chart runs as a rainbow (greys last, light to dark), or by
+    /// its catalog numbers; your own palette keeps your order.
+    #[test]
+    fn charts_run_by_color_or_by_number() {
+        let mut p = Palettes::default();
+        let hue = |c: [u8; 3]| rainbow_key(c);
+        let by_color = p.colors(Source::Chart(Brand::Brother), Brand::Brother);
+        let keys: Vec<_> = by_color.iter().map(|t| hue(t.0)).collect();
+        assert!(keys.windows(2).all(|w| w[0] <= w[1]), "a rainbow");
+        assert_eq!(by_color.last().map(|t| t.0), Some([0, 0, 0]), "black last");
+        p.charts_by_number = true;
+        let by_number = p.colors(Source::Chart(Brand::Brother), Brand::Brother);
+        assert!(by_number[0].1.ends_with("(001)"), "{}", by_number[0].1);
+        assert_eq!(by_number.len(), by_color.len());
+        p.create(Some("Mine".into()), vec![[0, 0, 0], [255, 0, 0], [0, 0, 255]]);
+        let mine: Vec<_> = p.colors(p.source, Brand::Brother).iter().map(|t| t.0).collect();
+        assert_eq!(mine, [[0, 0, 0], [255, 0, 0], [0, 0, 255]], "as arranged");
+    }
+
     use super::*;
 
     #[test]

@@ -11,6 +11,7 @@ use zigzag::document::{Document, Settings};
 use zigzag::geom::{Bounds, P};
 use zigzag::params::{Kind, Params};
 use zigzag::svg::{self, Geometry, Shape};
+use zigzag::{i18n::tr, tr, trn};
 
 /// The standard hoops, smallest first; any other size is a custom hoop.
 /// (id, label, width mm, height mm). The id is the size as files and
@@ -167,6 +168,9 @@ pub struct Studio {
     pub(crate) hovered: Option<usize>, // index
     pub view: View,
     pub canvas_rect: Rect,
+    /// The fingers on a touch screen, and whether two of them are moving
+    /// the view (see `touch`).
+    pub(crate) fingers: crate::touch::Fingers,
     pub(crate) fit_pending: bool,
     pub tool: Tool,
     pub(crate) angle_drag: Option<Pos2>,
@@ -198,7 +202,7 @@ pub struct Studio {
     pub(crate) palettes: crate::palettes::Palettes,
     /// File › Open Recent (see `recent.rs`).
     pub(crate) recent: crate::recent::Recent,
-    /// The machines to choose from, and the one new documents start with.
+    /// The machines to choose from, and the app's (every tab's).
     pub(crate) machines: crate::machines::Machines,
     /// Settings kept for this computer, and the Settings window.
     pub(crate) prefs: crate::settings::Prefs,
@@ -238,6 +242,10 @@ pub struct Studio {
     pub(crate) stitch_mesh: std::cell::RefCell<Option<canvas::StitchMesh>>,
     /// The stitches drawn by the GPU (None: by the painter, as in tests).
     pub(crate) gpu: Option<std::cell::RefCell<crate::gpu::StitchGpu>>,
+    /// Comparing the renderers (`ZIGZAG_BENCH`, see `render_bench`).
+    pub(crate) render_bench: Option<crate::render_bench::RenderBench>,
+    /// What draws the window, this launch (Settings › General › Renderer).
+    pub(crate) renderer: crate::gpu::Renderer,
     /// Screenshots and recordings for the README (`ZIGZAG_CAPTURE`).
     pub(crate) capture: Option<crate::capture::Capture>,
     /// The design's bounds, by the plan they were measured on (the title
@@ -311,6 +319,8 @@ pub struct Studio {
     pub egui_ctx: Option<egui::Context>,
     /// The Skitch: the connection, and what was sent to it.
     pub machine: crate::machine::Machine,
+    /// Sending over Wi-Fi to a machine on the network.
+    pub wlan: crate::wlan::WlanSend,
     /// The stitches as the machine is sewing them, tessellated.
     pub(crate) sew_mesh: std::cell::RefCell<Option<canvas::StitchMesh>>,
     /// Stitches drawn up to a limit (the player, a sew in progress).
@@ -334,6 +344,8 @@ pub struct Studio {
     pub(crate) focus_again: bool,
     /// File › Share… (see `share.rs`).
     pub(crate) share: crate::share::ShareUi,
+    /// File › Open from Cloud (see `library`).
+    pub(crate) library: crate::library::LibraryUi,
     /// Help › Contact Support… (see `support.rs`).
     pub(crate) support: crate::support::SupportUi,
     /// Settings › Account: signed in to zigzag.diy (see `account.rs`).
@@ -391,7 +403,8 @@ impl Studio {
         s.apply_prefs();
         s.apply_agent_log();
         // (Not while a script is taking pictures.)
-        s.updates_on = std::env::var_os("ZIGZAG_CAPTURE").is_none();
+        // (Nor where updates come from elsewhere: see `platform`.)
+        s.updates_on = std::env::var_os("ZIGZAG_CAPTURE").is_none() && crate::platform::UPDATES;
         if s.updates_on {
             s.crash = crate::crash::dir().and_then(|d| crate::crash::unreported(&d));
         }
@@ -400,6 +413,8 @@ impl Studio {
         if s.capture.is_some() {
             use crate::settings::Section;
             match std::env::var("ZIGZAG_CAPTURE_SHOW").as_deref() {
+                // The Stitch Lines view.
+                Ok("lines") => s.view_tools.stitch_view = crate::canvas::StitchView::Lines,
                 Ok("settings") => s.open_settings(Section::Machines),
                 Ok("settings-general") => s.open_settings(Section::General),
                 Ok("settings-agent") => s.open_settings(Section::Agent),
@@ -414,6 +429,8 @@ impl Studio {
                     s.open_settings(Section::Account);
                     s.account.step = crate::account::Step::Code("you@example.com".into());
                 }
+                // The Cloud Designs window (File › Open from Cloud…).
+                Ok("cloud") => s.open_library(),
                 Ok("select") => s.select_index(Some(0)),
                 Ok("issues") => s.open_issues = true,
                 // (A selection box, part way through being dragged out.)
@@ -621,6 +638,90 @@ impl Studio {
                         }));
                     s.updater.open = true;
                 }
+                // (The Wi-Fi Send window, on a simulated machine: found,
+                // sent to, or on another network so none is found.
+                // Development builds only: a release build has no
+                // simulated machine to show.)
+                #[cfg(debug_assertions)]
+                Ok(w @ ("wlan" | "wlan-sent" | "wlan-none" | "wlan-permission" | "wlan-connecting" | "wlan-advanced" | "wlan-several")) => {
+                    s.choose_machine(Some("brother-5x7"));
+                    if w == "wlan-connecting" {
+                        // (Partway through a search that never ends.)
+                        s.wlan.chosen = None;
+                        s.wlan.shared.lock().unwrap().searching = Some((96, 254));
+                    } else if w == "wlan-none" || w == "wlan-permission" {
+                        if w == "wlan-permission" {
+                            s.wlan.page = crate::wlan::Page::Permission;
+                        }
+                        s.wlan.sim = Some(
+                            zigzag::machine::wlan::SimMachine::new("10.99.0.7")
+                                .searching([10, 98, 0]),
+                        );
+                        s.wlan.chosen = None;
+                        s.wlan.search(&cc.egui_ctx);
+                    } else {
+                        s.wlan.use_sim(true, &cc.egui_ctx);
+                    }
+                    s.wlan.open = true;
+                    if w == "wlan-advanced" {
+                        s.open_connections();
+                    }
+                    if w == "wlan-several" || w == "wlan-advanced" {
+                        // (Two more machines on the network, and one the
+                        // design is too big for.)
+                        for _ in 0..100 {
+                            if s.wlan.snapshot().searched {
+                                break;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(20));
+                        }
+                        let mut snap = s.wlan.shared.lock().unwrap();
+                        if let Some(first) = snap.found.first().cloned() {
+                            let memory = snap.memory.first().map(|m| m.1.clone());
+                            for (host, name, field) in [
+                                ("10.99.0.12", "Sewing Room PE900", Some((130.0, 180.0))),
+                                ("10.99.0.31", "Studio M370", Some((40.0, 40.0))),
+                            ] {
+                                let mut f = first.clone();
+                                f.host = host.into();
+                                f.info.name = name.into();
+                                f.info.field_mm = field;
+                                snap.found.push(f);
+                                // (The last of them off: known, not found.)
+                                if host == "10.99.0.31" {
+                                    snap.missing.push(host.into());
+                                } else if let Some(m) = &memory {
+                                    snap.memory.push((host.into(), m.clone()));
+                                }
+                            }
+                        }
+                    }
+                    if w == "wlan-sent" {
+                        let _ = s.wlan_send_design();
+                    }
+                }
+                // (Send to Machine for a machine on its USB cable, a
+                // simulated one plugged in: development builds only.)
+                #[cfg(debug_assertions)]
+                Ok(w @ ("usb" | "usb-sent" | "usb-none")) => {
+                    s.choose_machine(Some(
+                        &std::env::var("ZIGZAG_CAPTURE_MACHINE")
+                            .unwrap_or_else(|_| "brother-4x4".into()),
+                    ));
+                    let drives = zigzag::machine::usb::SimDrives::new();
+                    if w != "usb-none" {
+                        let dir = std::env::temp_dir().join("zigzag-capture-usb");
+                        let _ = std::fs::remove_dir_all(&dir);
+                        drives.plug(&dir, "SE600", "Brother SE600");
+                    }
+                    s.wlan.sim_drives = Some(drives);
+                    s.wlan.list_drives_now();
+                    s.wlan.open = true;
+                    if w == "usb-sent" {
+                        s.wlan.drive = s.wlan.snapshot().drives.first().map(|d| d.path.clone());
+                        let _ = s.wlan_send_design();
+                    }
+                }
                 // (The machine window, on a simulated machine.)
                 Ok("skitch") => {
                     s.machine.open = true;
@@ -629,14 +730,35 @@ impl Studio {
                 _ => {}
             }
         }
-        if std::env::var_os("TL_NO_GPU").is_none()
-            && let Some(gl) = cc.gl.clone()
-        {
-            match crate::gpu::StitchGpu::new(gl) {
-                Ok(g) => s.gpu = Some(std::cell::RefCell::new(g)),
-                Err(e) => s.status = format!("Stitches drawn by the CPU ({e}).",),
+        s.renderer = if cc.gl.is_some() {
+            crate::gpu::Renderer::OpenGl
+        } else {
+            crate::gpu::Renderer::Wgpu
+        };
+        // Started with the other renderer, the chosen one having failed.
+        if let Ok(why) = std::env::var(crate::gpu::FALLBACK_ENV) {
+            s.status = why;
+        }
+        if std::env::var_os("TL_NO_GPU").is_none() {
+            let made = if let Some(gl) = cc.gl.clone() {
+                Some(crate::gpu::StitchGpu::new(gl))
+            } else {
+                #[cfg(feature = "wgpu")]
+                {
+                    cc.wgpu_render_state
+                        .as_ref()
+                        .map(crate::gpu::StitchGpu::new_wgpu)
+                }
+                #[cfg(not(feature = "wgpu"))]
+                None
+            };
+            match made {
+                Some(Ok(g)) => s.gpu = Some(std::cell::RefCell::new(g)),
+                Some(Err(e)) => s.status = tr!("Stitches drawn by the CPU ({error}).", error = e),
+                None => {}
             }
         }
+        s.render_bench = crate::render_bench::RenderBench::from_env();
         if resume && !s.machine.open {
             // Reopens the Skitch window, which reconnects; once the machine
             // reports the design, its progress shows on it again.
@@ -647,12 +769,16 @@ impl Studio {
                 .as_ref()
                 .map(|x| x.design.name.clone())
                 .unwrap_or_default();
-            s.status = format!("{} · Picking up the job on the Skitch: {name}.", s.status);
+            s.status = format!(
+                "{} · {}",
+                s.status,
+                tr!("Picking up the job on the Skitch: {name}.", name = name)
+            );
         }
         #[cfg(target_os = "macos")]
         match crate::native_menu::NativeMenu::new(cc.egui_ctx.clone(), &s) {
             Ok(m) => s.native_menu = Some(m),
-            Err(e) => s.status = format!("Menu bar unavailable: {e}"),
+            Err(e) => s.status = tr!("Menu bar unavailable: {error}", error = e),
         }
         s.mcp_ui.port = mcp_port;
         if let Some(port) = mcp_port {
@@ -668,8 +794,13 @@ impl Studio {
                 Ok(server) => s.mcp = Some(server),
                 Err(e) => {
                     s.status = format!(
-                        "{} · MCP server couldn't start on port {port}: {e}",
-                        s.status
+                        "{} · {}",
+                        s.status,
+                        tr!(
+                            "MCP server couldn't start on port {port}: {error}",
+                            port = port,
+                            error = e
+                        )
                     );
                     s.mcp_ui.start_error = Some(e.to_string());
                 }
@@ -701,6 +832,7 @@ impl Studio {
             hovered: None,
             view: View::default(),
             canvas_rect: Rect::NOTHING,
+            fingers: Default::default(),
             fit_pending: true,
             tool: Tool::Select,
             angle_drag: None,
@@ -739,6 +871,8 @@ impl Studio {
             menu_synced: f64::NEG_INFINITY,
             stitch_mesh: Default::default(),
             gpu: None,
+            render_bench: None,
+            renderer: crate::gpu::Renderer::OpenGl,
             capture: None,
             bounds_memo: Default::default(),
             satin_memo: Default::default(),
@@ -761,7 +895,7 @@ impl Studio {
             editing: false,
             pending_history: None,
             file_dialog: None,
-            status: "Open an SVG (or drop one on the window).".into(),
+            status: tr("Open an SVG (or drop one on the window).").into(),
             title: String::new(),
             mcp: None,
             mcp_ui: Default::default(),
@@ -773,6 +907,7 @@ impl Studio {
             ui_scale: Default::default(),
             egui_ctx: None,
             machine: Default::default(),
+            wlan: Default::default(),
             sew_mesh: Default::default(),
             limited_mesh: Default::default(),
             preview_sewn_mesh: Default::default(),
@@ -783,6 +918,7 @@ impl Studio {
             inbox: None,
             focus_again: false,
             share: Default::default(),
+            library: Default::default(),
             support: Default::default(),
             account: Default::default(),
             sync: Default::default(),
@@ -811,35 +947,41 @@ impl Studio {
         {
             self.switch_tab(i);
             self.recent.note(path);
-            self.status = format!("{} is open in this tab.", path.display());
+            self.status = tr!("{file} is open in this tab.", file = path.display());
             return;
         }
         match Document::open(path) {
             Ok(doc) => {
                 let n = doc.shapes.len();
                 if !self.open_document(doc) {
-                    self.status = format!(
-                        "{} is already open, with unsaved changes (kept).",
-                        path.display()
+                    self.status = tr!(
+                        "{file} is already open, with unsaved changes (kept).",
+                        file = path.display()
                     );
                     return;
                 }
                 self.recent.note(path);
-                self.status = format!("Opened {} ({n} objects).", path.display());
+                self.status = trn!("Opened {file} ({n} object).", "Opened {file} ({n} objects).", n = n, file = path.display());
                 // Artwork too big for the hoop is scaled down to fit (one
                 // undo step). Stitch files keep their size.
                 let svg = path
                     .extension()
                     .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
                 if svg && let Some(s) = self.fit_to_hoop(true) {
-                    self.status = format!(
-                        "Opened {}. It was bigger than the hoop, so it's scaled to {:.0}%. Undo puts it back to full size.",
-                        path.display(),
-                        s * 100.0
+                    self.status = tr!(
+                        "Opened {file}. It was bigger than the hoop, so it's scaled to {percent}%. Undo puts it back to full size.",
+                        file = path.display(),
+                        percent = format!("{:.0}", s * 100.0)
                     );
                 }
             }
-            Err(e) => self.status = format!("Couldn't open {}: {e:#}", path.display()),
+            Err(e) => {
+                self.status = tr!(
+                    "Couldn't open {file}: {error}",
+                    file = path.display(),
+                    error = format!("{e:#}")
+                )
+            }
         }
     }
 
@@ -906,9 +1048,9 @@ impl Studio {
                 self.follow_plan(was);
             }
             Err(e) => {
-                self.status = format!(
-                    "Couldn't update the stitches ({}); showing the last plan.",
-                    crate::planner::panic_text(&e)
+                self.status = tr!(
+                    "Couldn't update the stitches ({error}); showing the last plan.",
+                    error = crate::planner::panic_text(&e)
                 );
                 self.dirty = false;
                 self.planner.superseded();
@@ -1144,8 +1286,8 @@ impl Studio {
         self.dirty = true;
         self.modified = true;
         self.status = match h {
-            History::Undo => "Undone.".into(),
-            History::Redo => "Redone.".into(),
+            History::Undo => tr("Undone.").into(),
+            History::Redo => tr("Redone.").into(),
         };
         true
     }
@@ -1163,7 +1305,7 @@ impl Studio {
     pub fn set_units(&mut self, u: crate::units::Unit) {
         self.dock.units = u;
         crate::units::set_current(u);
-        self.status = format!("Showing lengths in {}.", u.label().to_lowercase());
+        self.status = tr!("Showing lengths in {unit}.", unit = tr(u.label()));
     }
 
     /// The density map of the current plan, worked out once per plan.
@@ -1222,13 +1364,26 @@ impl Studio {
 
     /// The hoop's name: a standard hoop's, one of the machine's by its
     /// size and the machine, or a custom one's size.
+    /// In English: it's written into the worksheet (see
+    /// [`Studio::hoop_label_shown`] for the canvas).
     pub fn hoop_label(&self) -> String {
+        self.hoop_label_in(false)
+    }
+
+    /// The hoop's name on the canvas, in the interface's language (the
+    /// standard hoops' labels, from [`HOOPS`], translated here).
+    pub(crate) fn hoop_label_shown(&self) -> String {
+        self.hoop_label_in(true)
+    }
+
+    fn hoop_label_in(&self, shown: bool) -> String {
+        let t = |s: &'static str| if shown { tr(s) } else { s };
         let (w, h) = self.doc.settings.hoop;
         let size = || crate::units::fmt_size(w * 10.0, h * 10.0);
         match (standard_hoop((w, h)), self.machine()) {
-            (Some(x), _) => x.1.to_string(),
+            (Some(x), _) => t(x.1).to_string(),
             (None, Some(p)) if p.has_hoop((w, h)) => format!("{} · {}", size(), p.name),
-            _ => format!("Custom · {}", size()),
+            _ => format!("{} · {}", if shown { tr("Custom") } else { "Custom" }, size()),
         }
     }
 
@@ -1247,15 +1402,18 @@ impl Studio {
                 self.recent.note(&p);
                 self.stable = self.doc.clone();
                 self.modified = false;
-                self.status = format!(
-                    "Saved {} (settings are stored in the object names)",
-                    p.display()
+                self.status = tr!(
+                    "Saved {file} (settings are stored in the object names)",
+                    file = p.display()
                 );
                 self.dirty = true;
+                // (One of your designs on zigzag.diy goes up too: last, so
+                // what it says, signed out or failing, is what shows.)
+                self.library_after_save(&p);
                 true
             }
             Err(e) => {
-                self.status = format!("Couldn't save: {e:#}");
+                self.status = tr!("Couldn't save: {error}", error = format!("{e:#}"));
                 false
             }
         }
@@ -1288,16 +1446,17 @@ impl Studio {
 
     pub fn export_to(&mut self, ext: &str, path: &Path) -> anyhow::Result<()> {
         self.plan_now();
-        let bytes = if ext == "html" {
-            self.worksheet_html()?.into_bytes()
+        if ext == "html" {
+            std::fs::write(path, self.worksheet_html()?)?;
         } else {
-            zigzag::formats::write_format_with(
+            // (With the files that go beside it: BERNINA's colors for EXP.)
+            zigzag::formats::write_file_with(
                 &self.design,
                 ext,
                 &self.doc.settings.export_options(),
-            )?
-        };
-        std::fs::write(path, bytes)?;
+                path,
+            )?;
+        }
         Ok(())
     }
 
@@ -1324,9 +1483,9 @@ impl Studio {
         self.status = match written {
             Ok(()) => {
                 crate::sew::open_url(&path.to_string_lossy());
-                "Opened the worksheet in your browser to print".into()
+                tr("Opened the worksheet in your browser to print").into()
             }
-            Err(e) => format!("Couldn't make the worksheet: {e}"),
+            Err(e) => tr!("Couldn't make the worksheet: {error}", error = e),
         };
     }
 
@@ -1393,7 +1552,11 @@ impl Studio {
             }
             Ok(())
         });
-        self.status = format!("Pasted stitch settings onto {n} object(s).");
+        self.status = trn!(
+            "Pasted stitch settings onto {n} object.",
+            "Pasted stitch settings onto {n} objects.",
+            n = n
+        );
     }
 
     /// Edit › Select Same Stitch Type.
@@ -1405,9 +1568,11 @@ impl Studio {
             .collect();
         let n = same.len();
         self.set_selection(&same);
-        self.status = format!(
-            "{n} {} object(s) selected.",
-            crate::widgets::kind_name(kind).to_lowercase()
+        self.status = trn!(
+            "{n} object selected: {kind}.",
+            "{n} objects selected: {kind}.",
+            n = n,
+            kind = tr(crate::widgets::kind_name(kind))
         );
     }
 
@@ -1425,8 +1590,8 @@ impl Studio {
             Ok(())
         });
         self.status = match r {
-            Ok(()) => "Reversed: it sews from the other end now.".into(),
-            Err(e) => format!("Couldn't reverse: {e:#}"),
+            Ok(()) => tr("Reversed: it sews from the other end now.").into(),
+            Err(e) => tr!("Couldn't reverse: {error}", error = format!("{e:#}")),
         };
     }
 
@@ -1473,7 +1638,7 @@ impl Studio {
             .map(|i| self.doc.shapes[i].uid);
         let label = match moving {
             [i] => self.names.get(*i).cloned().unwrap_or_default(),
-            many => format!("{} layers", many.len()),
+            many => trn!("{n} layer", "{n} layers", n = many.len()),
         };
         let moving = moving.to_vec();
         let done = self.structural(|d| {
@@ -1484,13 +1649,17 @@ impl Studio {
         match done {
             Ok(()) => {
                 self.status = match group {
-                    Some(g) => format!("Moved {label} into {}.", self.group_label(g)),
-                    None => format!("Moved {label} out of its group."),
+                    Some(g) => tr!(
+                        "Moved {what} into {group}.",
+                        what = label,
+                        group = self.group_label(g)
+                    ),
+                    None => tr!("Moved {what} out of its group.", what = label),
                 };
                 true
             }
             Err(e) => {
-                self.status = format!("Couldn't move {label}: {e}");
+                self.status = tr!("Couldn't move {what}: {error}", what = label, error = e);
                 false
             }
         }
@@ -1501,7 +1670,7 @@ impl Studio {
     pub fn group_selected(&mut self) {
         let sel = self.sel_indices();
         if self.subjects().len() < 2 {
-            self.status = "Select two or more layers to group.".into();
+            self.status = tr("Select two or more layers to group.").into();
             return;
         }
         let uids: Vec<usize> = sel.iter().map(|&i| self.doc.shapes[i].uid).collect();
@@ -1518,9 +1687,9 @@ impl Studio {
                 // (Shown shut, as one thing, and selected as that.)
                 let members = made.map(|g| self.group_members(&g)).unwrap_or_default();
                 self.set_selection(&members);
-                self.status = format!("Grouped {} layers.", members.len());
+                self.status = trn!("Grouped {n} layer.", "Grouped {n} layers.", n = members.len());
             }
-            Err(e) => self.status = format!("Couldn't group: {e}"),
+            Err(e) => self.status = tr!("Couldn't group: {error}", error = e),
         }
     }
 
@@ -1533,7 +1702,7 @@ impl Studio {
         let done = self.structural(|d| {
             out = d.ungroup(&sel)?;
             if out == 0 {
-                anyhow::bail!("nothing selected is in a group");
+                anyhow::bail!("{}", tr("nothing selected is in a group"));
             }
             Ok(())
         });
@@ -1541,13 +1710,13 @@ impl Studio {
             Ok(()) => {
                 let now = self.uid_indices(&uids);
                 self.set_selection(&now);
-                self.status = format!(
-                    "Took {out} {} out of {} group.",
-                    if out == 1 { "layer" } else { "layers" },
-                    if out == 1 { "its" } else { "their" }
+                self.status = trn!(
+                    "Took {n} layer out of its group.",
+                    "Took {n} layers out of their group.",
+                    n = out
                 );
             }
-            Err(e) => self.status = format!("Couldn't ungroup: {e}"),
+            Err(e) => self.status = tr!("Couldn't ungroup: {error}", error = e),
         }
     }
 
@@ -1573,7 +1742,7 @@ impl Studio {
         }
         let label = match moving.as_slice() {
             [i] => self.names.get(*i).cloned().unwrap_or_default(),
-            many => format!("{} layers", many.len()),
+            many => trn!("{n} layer", "{n} layers", n = many.len()),
         };
         let done = self.structural(|d| {
             let mut old: Vec<Option<zigzag::svg::Shape>> = std::mem::take(&mut d.shapes)
@@ -1584,7 +1753,7 @@ impl Studio {
             Ok(())
         });
         if done.is_ok() {
-            self.status = format!("Moved {label} in the sewing order.");
+            self.status = tr!("Moved {what} in the sewing order.", what = label);
         }
         done.is_ok()
     }
@@ -1620,7 +1789,7 @@ impl Studio {
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,
             Err(e) => {
-                self.status = format!("Couldn't read {}: {e}", path.display());
+                self.status = tr!("Couldn't read {file}: {error}", file = path.display(), error = e);
                 return;
             }
         };
@@ -1631,16 +1800,27 @@ impl Studio {
         }) {
             Ok(()) => {
                 self.set_selection(&added);
-                self.status = format!("Placed {} ({} objects).", path.display(), added.len());
+                self.status = trn!(
+                    "Placed {file} ({n} object).",
+                    "Placed {file} ({n} objects).",
+                    n = added.len(),
+                    file = path.display()
+                );
                 if let Some(s) = self.fit_to_hoop(true) {
-                    self.status = format!(
-                        "Placed {}. It was bigger than the hoop, so it's scaled to {:.0}%. Undo puts it back to full size.",
-                        path.display(),
-                        s * 100.0
+                    self.status = tr!(
+                        "Placed {file}. It was bigger than the hoop, so it's scaled to {percent}%. Undo puts it back to full size.",
+                        file = path.display(),
+                        percent = format!("{:.0}", s * 100.0)
                     );
                 }
             }
-            Err(e) => self.status = format!("Couldn't place {}: {e:#}", path.display()),
+            Err(e) => {
+                self.status = tr!(
+                    "Couldn't place {file}: {error}",
+                    file = path.display(),
+                    error = format!("{e:#}")
+                )
+            }
         }
     }
 }
@@ -1653,7 +1833,7 @@ impl Studio {
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
             Err(e) => {
-                self.status = format!("Couldn't read {}: {e}", path.display());
+                self.status = tr!("Couldn't read {file}: {error}", file = path.display(), error = e);
                 return;
             }
         };
@@ -1669,10 +1849,21 @@ impl Studio {
         }) {
             Ok(()) => {
                 self.set_selection(&added);
-                self.status = format!("Placed {} ({} objects).", path.display(), added.len());
+                self.status = trn!(
+                    "Placed {file} ({n} object).",
+                    "Placed {file} ({n} objects).",
+                    n = added.len(),
+                    file = path.display()
+                );
             }
             // (Not a file of the kind its name says, or one with no stitches.)
-            Err(e) => self.status = format!("Couldn't read {}: {e:#}", path.display()),
+            Err(e) => {
+                self.status = tr!(
+                    "Couldn't read {file}: {error}",
+                    file = path.display(),
+                    error = format!("{e:#}")
+                )
+            }
         }
     }
 }
@@ -1742,8 +1933,12 @@ impl eframe::App for Studio {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         crate::app_icon::sync(ui.ctx());
-        crate::lights::sync(crate::chrome::TITLEBAR_H);
+        crate::lights::sync(crate::chrome::bars(ui.ctx()).titlebar);
         crate::profile::whole_frame(frame.info().cpu_usage);
+        if let Some(mut b) = self.render_bench.take() {
+            b.tick(self, ui.ctx(), frame.info().cpu_usage);
+            self.render_bench = Some(b);
+        }
         self.frame(ui);
         // A copy from a panel button, this frame.
         self.flush_system_clipboard(ui.ctx());
@@ -1955,7 +2150,7 @@ impl Studio {
         let mut opened = false;
         for e in crate::link::take() {
             match e {
-                Event::Started(name) => self.status = format!("Downloading {name}…"),
+                Event::Started(name) => self.status = tr!("Downloading {name}…", name = name),
                 Event::Failed(why) => self.status = why,
                 Event::Ready(path) => {
                     self.load(&path);
@@ -1993,6 +2188,14 @@ impl Studio {
         self.take_account_news();
         self.sync_tick(&ctx);
         crate::units::set_current(self.dock.units);
+        // (What's drawn without the studio to hand asks the frame's layout.)
+        crate::theme::set_compact(&ctx, self.prefs.compact);
+        // A finger is blunter than a pointer: on a touch screen, a touch that
+        // lands near a control (within 10 points, twice egui's own
+        // allowance) is a touch on it.
+        if crate::dock::touch_screen(&ctx) && ctx.global_style().interaction.interact_radius < 10.0 {
+            ctx.all_styles_mut(|s| s.interaction.interact_radius = 10.0);
+        }
         crate::profile::begin();
         self.sync_ui_scale(&ctx);
 
@@ -2018,7 +2221,7 @@ impl Studio {
             });
             for p in images {
                 if !self.attach_file(&p) {
-                    self.status = format!("Couldn't attach {}.", p.display());
+                    self.status = tr!("Couldn't attach {file}.", file = p.display());
                 }
             }
             rest
@@ -2048,6 +2251,9 @@ impl Studio {
         self.tick_fonts(&ctx);
         self.take_plan();
         crate::profile::mark("input");
+        // (A file opened, or a tab come to the front, set up for another
+        // machine than the app's: see `follow_app_machine`.)
+        self.follow_app_machine();
         // (A design just opened waits a moment for fonts it's downloading,
         // rather than being planned in a stand-in first.)
         if self.dirty && !self.fonts_hold_plan() {
@@ -2062,8 +2268,9 @@ impl Studio {
         crate::profile::mark("snapshot");
 
         let pal = crate::theme::pal(&ctx);
+        let bars = crate::chrome::bars(&ctx);
         egui::Panel::top("titlebar")
-            .exact_size(crate::chrome::TITLEBAR_H)
+            .exact_size(bars.titlebar)
             .resizable(false)
             .show_separator_line(false)
             .frame(
@@ -2073,7 +2280,7 @@ impl Studio {
             )
             .show(ui, |ui| self.titlebar(ui));
         egui::Panel::bottom("statusbar")
-            .exact_size(30.0)
+            .exact_size(bars.statusbar)
             .resizable(false)
             .frame(
                 egui::Frame::new()
@@ -2082,7 +2289,7 @@ impl Studio {
             )
             .show(ui, |ui| self.status_bar(ui));
         egui::Panel::left("tools")
-            .exact_size(crate::chrome::TOOLS_W)
+            .exact_size(bars.tools)
             .resizable(false)
             .frame(egui::Frame::new().fill(pal.dock))
             .show(ui, |ui| self.tool_strip(ui));
@@ -2096,12 +2303,16 @@ impl Studio {
             if !self.dock_shown(side) {
                 continue;
             }
-            // Separate ids so each mode keeps its own width.
-            let id = match (side, self.dock_iconic(side)) {
-                (Place::Left, false) => "left-dock",
-                (Place::Left, true) => "left-dock-icons",
-                (_, false) => "right-dock",
-                (_, true) => "right-dock-icons",
+            // Separate ids so each mode, and each layout, keeps its own
+            // width.
+            let compact = self.prefs.compact;
+            let id = match (side, self.dock_iconic(side), compact) {
+                (Place::Left, false, false) => "left-dock",
+                (Place::Left, false, true) => "left-dock-compact",
+                (Place::Left, true, _) => "left-dock-icons",
+                (_, false, false) => "right-dock",
+                (_, false, true) => "right-dock-compact",
+                (_, true, _) => "right-dock-icons",
             };
             let mut panel = if side == Place::Left {
                 egui::Panel::left(id)
@@ -2110,13 +2321,21 @@ impl Studio {
             };
             let resizable = !self.dock_iconic(side);
             panel = if !resizable {
-                panel.exact_size(crate::dock::ICON_STRIP_W).resizable(false)
+                panel.exact_size(bars.icon_strip).resizable(false)
             } else if side == Place::Left {
-                panel.default_size(340.0).min_size(240.0).max_size(560.0)
+                let start = if compact { 240.0 } else { 340.0 };
+                panel.default_size(start).min_size(240.0).max_size(560.0)
+            } else if compact {
+                // (Starts at its narrowest, its panels stacked to fit: see
+                // `theme::narrow`.)
+                panel
+                    .default_size(RIGHT_DOCK_NARROWEST)
+                    .min_size(RIGHT_DOCK_NARROWEST)
+                    .max_size(460.0)
             } else {
                 // (Room for the stitch types in one row, and the Transform
                 // panel's rows side by side; narrower, they wrap.)
-                panel.default_size(364.0).min_size(270.0).max_size(460.0)
+                panel.default_size(400.0).min_size(270.0).max_size(460.0)
             };
             // A wider band to take hold of the edge in (a finger's, on a
             // touch screen) than egui's few points; the contents keep theirs.
@@ -2183,9 +2402,11 @@ impl Studio {
         self.simplify_window(&ctx);
         self.design_window(&ctx);
         self.machine_window(&ctx);
+        self.wlan_window(&ctx);
         self.cleanup_window(&ctx);
         self.swatch_window(&ctx);
         self.share_window(&ctx);
+        self.library_window(&ctx);
         self.shape_window(&ctx);
         self.rotate_window(&ctx);
         self.trace_window(&ctx);
@@ -2239,7 +2460,7 @@ impl Studio {
 
     fn update_title(&mut self, ctx: &egui::Context) {
         let name = if self.doc.name.is_empty() {
-            "untitled"
+            tr("untitled")
         } else {
             &self.doc.name
         };
@@ -2267,7 +2488,7 @@ impl Studio {
             self.layout.cleanup_dialog = None;
             self.shapes.dialog = None;
             if self.trace.take().is_some() {
-                self.status = "Trace canceled.".into();
+                self.status = tr("Trace canceled.").into();
             }
             self.dock_ui.flyout = None;
             return;
@@ -2347,10 +2568,16 @@ impl Studio {
 // ---------------------------------------------------------------- canvas
 
 impl Studio {
-    /// Open or close the Skitch window (File › Send to Skitch, and the
-    /// toolbar's Send button), connecting when it opens.
+    /// Open or close the window that sends to the document's machine
+    /// (File › Send to Machine, and the toolbar's Send button): Send to
+    /// Machine for one on the network or that reads a USB drive, else the
+    /// Skitch window, connecting when it opens.
     pub fn send_action(&mut self) {
-        self.toggle_machine_window();
+        if self.sends_by_window() {
+            self.toggle_wlan_window();
+        } else {
+            self.toggle_machine_window();
+        }
     }
 
     /// The object under `p`: inside the entered group first, then anywhere.
@@ -2466,9 +2693,9 @@ impl Studio {
                     Sense::click(),
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text("Click to reshape how the thread gets here");
+                .on_hover_text(tr("Click to reshape how the thread gets here"));
             resp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, "Reshape this connection")
+                egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Reshape this connection"))
             });
             on_it |= resp.hovered();
             if resp.clicked() {
@@ -2534,7 +2761,7 @@ impl Studio {
                     egui::WidgetInfo::labeled(
                         egui::Role::Button,
                         true,
-                        format!("Thread route point {}", k + 1),
+                        tr!("Thread route point {n}", n = k + 1),
                     )
                 });
                 hot |= resp.hovered();
@@ -2575,7 +2802,7 @@ impl Studio {
                             Sense::drag(),
                         )
                         .on_hover_cursor(egui::CursorIcon::Grab)
-                        .on_hover_text("Drag to add a point to the thread's route");
+                        .on_hover_text(tr("Drag to add a point to the thread's route"));
                     on_it |= resp.hovered() || resp.dragged();
                     if let Some(p) = resp.interact_pointer_pos().filter(|_| resp.dragged()) {
                         self.route_drag = Some(RouteDrag {
@@ -2832,15 +3059,15 @@ impl Studio {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
                             if ui
-                                .add(egui::Button::new("Exit Group").small())
-                                .on_hover_text("Leave this group (Esc)")
+                                .add(egui::Button::new(tr("Exit Group")).small())
+                                .on_hover_text(tr("Leave this group (Esc)"))
                                 .clicked()
                             {
                                 go_to = Some(self.layout.isolated.len() - 1);
                             }
                             ui.add_space(crate::theme::space::XS);
                             let n = self.layout.isolated.len();
-                            let crumbs: Vec<String> = std::iter::once("Document".to_string())
+                            let crumbs: Vec<String> = std::iter::once(tr("Document").to_string())
                                 .chain(self.layout.isolated.iter().map(|g| self.group_label(g)))
                                 .collect();
                             for (k, name) in crumbs.iter().enumerate() {
@@ -2890,7 +3117,10 @@ impl Studio {
     }
 
     fn canvas(&mut self, ui: &mut egui::Ui) {
-        let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+        let (mut resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+        // (Two fingers on a touch screen move the view, and the tools see
+        // none of it.)
+        self.touch_navigate(ui.ctx(), &mut resp);
         let rect = resp.rect;
         // Working on the canvas puts a floating Agent panel away, if that's
         // asked for (not while pinning notes for it).
@@ -2929,6 +3159,14 @@ impl Studio {
                     (b.width() / 10.0).max(20.0),
                     (b.height() / 10.0).max(20.0),
                 );
+            }
+            // (Closer in, for a script's screenshots: ZIGZAG_CAPTURE_ZOOM.)
+            if self.capture.is_some()
+                && let Some(z) = std::env::var("ZIGZAG_CAPTURE_ZOOM")
+                    .ok()
+                    .and_then(|v| v.parse::<f32>().ok())
+            {
+                self.view.scale *= z;
             }
             self.fit_pending = !settled;
             if !settled {
@@ -3245,11 +3483,11 @@ impl Studio {
                 use crate::flyout::RowIcon;
                 use crate::icons::Icon;
                 for (a, label, icon) in [
-                    (A::Paste, "Paste", RowIcon::None),
-                    (A::SelectAll, "Select All", RowIcon::Icon(Icon::Select)),
-                    (A::AddText, "Add Text…", RowIcon::Icon(Icon::Text)),
-                    (A::Place, "Place…", RowIcon::Icon(Icon::Plus)),
-                    (A::ZoomFit, "Zoom to Fit", RowIcon::Icon(Icon::ZoomFit)),
+                    (A::Paste, tr("Paste"), RowIcon::None),
+                    (A::SelectAll, tr("Select All"), RowIcon::Icon(Icon::Select)),
+                    (A::AddText, tr("Add Text…"), RowIcon::Icon(Icon::Text)),
+                    (A::Place, tr("Place…"), RowIcon::Icon(Icon::Plus)),
+                    (A::ZoomFit, tr("Zoom to Fit"), RowIcon::Icon(Icon::ZoomFit)),
                 ] {
                     self.action_row(ui, a, label, icon);
                 }
@@ -3265,7 +3503,7 @@ impl Studio {
             &self.view,
             hw,
             hh,
-            &self.hoop_label(),
+            &self.hoop_label_shown(),
             over,
             color32(self.doc.settings.cloth),
         );
@@ -3437,9 +3675,9 @@ impl Studio {
                 rect,
                 match (self.sel_index().is_some(), add) {
                     (_, true) => {
-                        "Click a path's outline to add a point · Option deletes points instead"
+                        tr("Click a path's outline to add a point · Option deletes points instead")
                     }
-                    (_, false) => "Click a point to delete it · Option adds points instead",
+                    (_, false) => tr("Click a point to delete it · Option adds points instead"),
                 },
             );
         }
@@ -3448,9 +3686,9 @@ impl Studio {
                 &painter,
                 rect,
                 if self.sel_index().is_none() {
-                    "Click a shape to edit its points"
+                    tr("Click a shape to edit its points")
                 } else {
-                    "Click a smooth point for a corner · drag from a point for smooth handles · drag a handle to move it alone, click its end to take it in · drag a curve to bend it"
+                    tr("Click a smooth point for a corner · drag from a point for smooth handles · drag a handle to move it alone, click its end to take it in · drag a curve to bend it")
                 },
             );
         }
@@ -3461,7 +3699,7 @@ impl Studio {
                 self.hud(
                     &painter,
                     rect,
-                    "Lettering is edited with its text settings, not point by point.",
+                    tr("Lettering is edited with its text settings, not point by point."),
                 );
             }
         }
@@ -3484,9 +3722,9 @@ impl Studio {
         }
         if self.tool == Tool::Angle {
             let msg = if self.selected_fill().is_some() {
-                "Drag across the fill to set the stitch direction · Shift snaps to 15° · Esc to finish"
+                tr("Drag across the fill to set the stitch direction · Shift snaps to 15° · Esc to finish")
             } else {
-                "Select a Fill object, then drag to set its stitch direction"
+                tr("Select a Fill object, then drag to set its stitch direction")
             };
             self.hud(&painter, rect, msg);
         }
@@ -3563,6 +3801,11 @@ pub(crate) fn give_settings(shape: &mut Shape, src: &Params) {
         ..src.clone()
     };
 }
+
+/// The right dock at its narrowest in the Compact layout: two rows of five
+/// stitch types, its panels' settings stacked under their names (see
+/// `theme::narrow`).
+pub const RIGHT_DOCK_NARROWEST: f32 = 190.0;
 
 /// Whether any of a shape is inside the box from `lo` to `hi`: a stretch of
 /// its outline, or (the box being inside a filled shape) its fill.
@@ -3829,9 +4072,10 @@ impl Studio {
         if self.session.rec != before {
             self.agent.follow = Some(self.session.rec);
             if !self.agent.running() {
-                self.agent.log.push(crate::agent::Entry::Info(format!(
-                    "{} is working here, from the chat in “{asked_in}”.",
-                    self.agent.kind.name()
+                self.agent.log.push(crate::agent::Entry::Info(tr!(
+                    "{agent} is working here, from the chat in “{document}”.",
+                    agent = self.agent.kind.name(),
+                    document = asked_in
                 )));
             }
         }

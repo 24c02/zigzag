@@ -60,12 +60,34 @@ ChangesAssociations=yes
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputName}
 
+; One installer for every language ZigZag has (zigzag::i18n::LANGUAGES): it
+; asks which at the start, offering Windows' own first, and ZigZag starts in
+; the one chosen (Software\ZigZag\Language, below). Each is named by the
+; code ZigZag uses for it.
+ShowLanguageDialog=yes
+LanguageDetectionMethod=uilanguage
+
 [Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
+; Inno Setup's own text for each, then ZigZag's (messages\*.isl: UTF-8 with
+; a byte order mark, which Inno Setup needs to read anything but ASCII).
+; Simplified Chinese has no Inno Setup translation of its own: its setup
+; wizard's own words are English, ZigZag's are Chinese.
+Name: "en"; MessagesFile: "compiler:Default.isl,messages\en.isl"
+Name: "de"; MessagesFile: "compiler:Languages\German.isl,messages\de.isl"
+Name: "fr"; MessagesFile: "compiler:Languages\French.isl,messages\fr.isl"
+Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl,messages\es.isl"
+Name: "it"; MessagesFile: "compiler:Languages\Italian.isl,messages\it.isl"
+Name: "pt_BR"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl,messages\pt_BR.isl"
+Name: "nl"; MessagesFile: "compiler:Languages\Dutch.isl,messages\nl.isl"
+Name: "pl"; MessagesFile: "compiler:Languages\Polish.isl,messages\pl.isl"
+Name: "tr"; MessagesFile: "compiler:Languages\Turkish.isl,messages\tr.isl"
+Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl,messages\ja.isl"
+Name: "zh_Hans"; MessagesFile: "compiler:Default.isl,messages\zh_Hans.isl"
+Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl,messages\ko.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
-Name: "addtopath"; Description: "Add zigzag-cli to the PATH, for use in a terminal"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+Name: "addtopath"; Description: "{cm:AddToPath}"; Flags: unchecked
 
 [Files]
 Source: "{#SourceDir}\ZigZag.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -82,6 +104,9 @@ Name: "{autoprograms}\ZigZag"; Filename: "{app}\ZigZag.exe"
 Name: "{autodesktop}\ZigZag"; Filename: "{app}\ZigZag.exe"; Tasks: desktopicon
 
 [Registry]
+; The language chosen above: what ZigZag starts in, until one's picked in
+; its Settings (src/studio/language.rs).
+Root: HKA; Subkey: "Software\ZigZag"; ValueType: string; ValueName: "Language"; ValueData: "{language}"; Flags: uninsdeletekey
 ; zigzag:// links, the same keys ZigZag.exe writes for itself when it starts
 ; (src/studio/link.rs), so Open on a share page works before the first run.
 Root: HKA; Subkey: "Software\Classes\zigzag"; ValueType: string; ValueName: ""; ValueData: "URL:ZigZag"; Flags: uninsdeletekey
@@ -105,7 +130,7 @@ Root: HKA; Subkey: "Software\Classes\Applications\ZigZag.exe\SupportedTypes"; Va
 Root: HKA; Subkey: "Software\Classes\Applications\ZigZag.exe\SupportedTypes"; ValueType: string; ValueName: ".vp3"; ValueData: ""
 
 [Run]
-Filename: "{app}\ZigZag.exe"; Description: "Open ZigZag"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\ZigZag.exe"; Description: "{cm:LaunchProgram,ZigZag}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 function EnvRoot: Integer;

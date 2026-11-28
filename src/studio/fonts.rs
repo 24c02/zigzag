@@ -15,6 +15,7 @@ use zigzag::svg::font_files;
 use std::sync::mpsc;
 
 use serde_json::Value;
+use zigzag::{i18n::tr, tr, trn};
 
 /// One family in the catalogue.
 #[derive(Clone, Debug, PartialEq)]
@@ -213,9 +214,9 @@ pub fn fetch_family(
         if !path.exists() {
             let bytes = get(&v.url)?;
             if sha256_hex(&bytes) != v.sha256 {
-                return Err(format!(
-                    "the download of {} didn't match the catalogue (it may have been cut short)",
-                    f.family
+                return Err(tr!(
+                    "the download of {font} didn't match the catalogue (it may have been cut short)",
+                    font = f.family
                 ));
             }
             let folder = path.parent().ok_or("no folder")?;
@@ -475,7 +476,7 @@ impl FontStore {
         let Some(dir) = self.dir() else {
             self.getting.remove(&f.family);
             self.failed
-                .insert(f.family.clone(), "there's no settings folder to keep it in".into());
+                .insert(f.family.clone(), tr("there's no settings folder to keep it in").into());
             return true;
         };
         let tx = self.tx.clone();
@@ -568,6 +569,44 @@ impl FontStore {
     }
 }
 
+/// Of the lettering fonts `named`, those another device can't get: neither
+/// bundled with ZigZag nor in zigzag.diy's catalogue (fonts this computer
+/// has of its own, which aren't ours to pass on). Nothing is said while the
+/// catalogue isn't known (offline, at first), rather than guess.
+pub fn only_here(named: &[String], bundled: &[String], catalogue: &[CatFont], known: bool) -> Vec<String> {
+    if !known {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::new();
+    for f in named {
+        let shared = bundled.iter().any(|b| b.eq_ignore_ascii_case(f))
+            || catalogue.iter().any(|c| c.family.eq_ignore_ascii_case(f));
+        if !shared && !out.iter().any(|o| o.eq_ignore_ascii_case(f)) {
+            out.push(f.clone());
+        }
+    }
+    out
+}
+
+/// What the Share panel says about such fonts.
+pub fn only_here_note(fonts: &[String]) -> String {
+    let names = match fonts {
+        [one] => one.clone(),
+        [rest @ .., last] => tr!(
+            "{list} and {last}",
+            list = rest.iter().map(String::as_str).collect::<Vec<_>>().join(", "),
+            last = last
+        ),
+        [] => String::new(),
+    };
+    trn!(
+        "The lettering is in a font only this computer has ({names}). Elsewhere it's shown in a font like it until that one's installed. The machine files sew the same either way.",
+        "The lettering is in fonts only this computer has ({names}). Elsewhere it's shown in fonts like them until they're installed. The machine files sew the same either way.",
+        n = fonts.len(),
+        names = names
+    )
+}
+
 /// A font that can't be had, said in a dialog.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FontWarning {
@@ -583,6 +622,24 @@ pub struct FontWarning {
 const HOLD: std::time::Duration = std::time::Duration::from_secs(8);
 
 impl crate::app::Studio {
+    /// The document's lettering fonts that another device can't get (see
+    /// [`only_here`]).
+    pub(crate) fn fonts_only_here(&self) -> Vec<String> {
+        let named: Vec<String> = self.doc.lettering_texts().into_iter().map(|t| t.0).collect();
+        if named.is_empty() {
+            return Vec::new();
+        }
+        let bundled: Vec<String> = zigzag::svg::bundled_font_dir()
+            .map(|d| bundled_list(&d).into_iter().map(|b| b.0).collect())
+            .unwrap_or_default();
+        only_here(
+            &named,
+            &bundled,
+            &self.font_store.catalogue,
+            self.font_store.catalogue_known(),
+        )
+    }
+
     /// The fonts the document in front names that aren't here: downloaded
     /// from the catalogue if it has them, else said so. Called when a
     /// document is opened and when its tab comes to the front.
@@ -651,7 +708,7 @@ impl crate::app::Studio {
         if !self.fonts_here().iter().any(|h| h.eq_ignore_ascii_case(font)) {
             self.font_store.want_catalogue();
             if self.font_store.fetch(font) {
-                self.status = format!("Downloading the font {font}…");
+                self.status = tr!("Downloading the font {font}…", font = font);
             }
         }
     }
@@ -665,7 +722,7 @@ impl crate::app::Studio {
             if opening {
                 self.font_store.hold_until = Some(std::time::Instant::now() + HOLD);
             }
-            self.status = format!("Downloading the font {font}…");
+            self.status = tr!("Downloading the font {font}…", font = font);
         } else if self.font_store.catalogue_known() {
             self.warn_font_missing(font);
         } else {
@@ -701,7 +758,11 @@ impl crate::app::Studio {
                 .map(|c| c.to_string())
                 .collect::<Vec<_>>()
                 .join(" ");
-            self.status = format!("{font} has no {list}: it's left blank, or as the font's empty box.");
+            self.status = tr!(
+                "{font} has no {list}: it's left blank, or as the font's empty box.",
+                font = font,
+                list = list
+            );
         }
     }
 
@@ -709,14 +770,16 @@ impl crate::app::Studio {
         if !self.font_store.warned.insert(font.to_lowercase()) {
             return;
         }
-        self.status = format!("The font {font} isn't on this computer: a stand-in is shown.");
+        self.status =
+            tr!("The font {font} isn't on this computer: a stand-in is shown.", font = font);
         self.font_store.warning = Some(FontWarning {
             family: font.to_string(),
-            title: format!("{font} isn't on this computer"),
-            body: format!(
+            title: tr!("{font} isn't on this computer", font = font),
+            body: tr!(
                 "This design's lettering is set in {font}, which isn't installed here and \
                  isn't one ZigZag can download. It's shown, and would sew, in a stand-in \
-                 font. Install {font} and open the design again to see it as it was made."
+                 font. Install {font} and open the design again to see it as it was made.",
+                font = font
             ),
             retry: false,
         });
@@ -739,7 +802,7 @@ impl crate::app::Studio {
         let here = self.fonts_here();
         let is_here = |f: &str| here.iter().any(|h| h.eq_ignore_ascii_case(f));
         if let Err(e) = self.doc.reload_fonts() {
-            self.status = format!("Couldn't redraw the lettering: {e:#}");
+            self.status = tr!("Couldn't redraw the lettering: {error}", error = format!("{e:#}"));
             return;
         }
         let resets: Vec<String> = self
@@ -804,7 +867,7 @@ impl crate::app::Studio {
         };
         if arrived.fonts.iter().any(|f| waiting_here(self, f)) {
             self.reload_document_fonts();
-            self.status = format!("Downloaded {}.", arrived.fonts.join(", "));
+            self.status = tr!("Downloaded {fonts}.", fonts = arrived.fonts.join(", "));
         }
         // (Only of a font the lettering still names: one tried on the way
         // to another is nobody's loss.)
@@ -818,13 +881,16 @@ impl crate::app::Studio {
                 && named.iter().any(|n| n.eq_ignore_ascii_case(&f))
                 && self.font_store.warned.insert(f.to_lowercase())
             {
-                self.status = format!("Couldn't download the font {f}: a stand-in is shown.");
+                self.status =
+                    tr!("Couldn't download the font {font}: a stand-in is shown.", font = f);
                 self.font_store.warning = Some(FontWarning {
                     family: f.clone(),
-                    title: format!("Couldn't download {f}"),
-                    body: format!(
-                        "This lettering is set in {f}, which ZigZag couldn't download ({why}). \
-                         It's shown, and would sew, in a stand-in font until {f} is here."
+                    title: tr!("Couldn't download {font}", font = f),
+                    body: tr!(
+                        "This lettering is set in {font}, which ZigZag couldn't download ({why}). \
+                         It's shown, and would sew, in a stand-in font until {font} is here.",
+                        font = f,
+                        why = why
                     ),
                     retry: true,
                 });
@@ -854,10 +920,10 @@ impl crate::app::Studio {
             dialog::body(ui, &w.body);
             dialog::buttons(ui, |ui| {
                 if w.retry {
-                    retry = dialog::primary(ui, "Try Again", true).clicked();
-                    close = dialog::secondary(ui, "OK").clicked();
+                    retry = dialog::primary(ui, tr("Try Again"), true).clicked();
+                    close = dialog::secondary(ui, tr("OK")).clicked();
                 } else {
-                    close = dialog::primary(ui, "OK", true).clicked();
+                    close = dialog::primary(ui, tr("OK"), true).clicked();
                 }
                 close |= ui.input(|i| {
                     i.key_pressed(egui::Key::Escape)
@@ -879,6 +945,32 @@ impl crate::app::Studio {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_font_only_this_computer_has_is_named_and_shared_ones_are_not() {
+        let cat = |f: &str| CatFont {
+            family: f.into(),
+            slug: f.to_lowercase(),
+            category: "display".into(),
+            license: "OFL".into(),
+            embroidery: false,
+            variants: Vec::new(),
+        };
+        let named: Vec<String> = ["Cooper Black", "lobster", "Hershey Sans", "Cooper Black", "Futura"]
+            .map(String::from)
+            .to_vec();
+        let bundled = vec!["Hershey Sans".to_string()];
+        let catalogue = vec![cat("Lobster")];
+        assert_eq!(
+            only_here(&named, &bundled, &catalogue, true),
+            vec!["Cooper Black".to_string(), "Futura".to_string()]
+        );
+        // Not knowing the catalogue (offline), nothing is said.
+        assert!(only_here(&named, &bundled, &catalogue, false).is_empty());
+        let note = only_here_note(&["Cooper Black".into(), "Futura".into()]);
+        assert!(note.contains("fonts only this computer has (Cooper Black and Futura)"), "{note}");
+        assert!(only_here_note(&["Futura".into()]).contains("a font only"));
+    }
 
     #[test]
     fn sha256_matches_the_standard_vectors() {

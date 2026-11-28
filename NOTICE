@@ -12,6 +12,38 @@ Respira (https://github.com/jhbruhn/respira)
   Embroidery thread numbers (src/studio/threads.rs), and the PEN stitch
   encoder (src/formats/pen.rs).
 
+Ember Bridge (https://github.com/EmberSoftwareInc/ember-bridge)
+  Copyright (c) 2026 EmberSoftwareInc and contributors
+  Licensed under the MIT License:
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions: The above copyright
+    notice and this permission notice shall be included in all copies or
+    substantial portions of the Software.
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+Brother Embroidery Connect (https://github.com/evozago/brother-embroidery-connect)
+  Copyright (c) 2026 Estêvão Zago
+  Licensed under the MIT License:
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions: The above copyright
+    notice and this permission notice shall be included in all copies or
+    substantial portions of the Software.
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+  Followed: the Brother Wireless LAN ("pedxml") protocol of Design Database
+  Transfer as these projects reverse-engineered it, the layout of its upload
+  request and the captured machine replies used as test fixtures
+  (src/machine/wlan.rs). Mac Stitch Drop
+  (https://github.com/george-vice/mac-stitch-drop, MIT) and Brother WiFi
+  Transfer's protocol notes (https://github.com/tminichetti/brother-wifi-transfer)
+  were read for how other firmwares differ; no code was taken from them.
+
 pyembroidery (https://github.com/EmbroidePy/pyembroidery)
   Copyright (c) 2018 Tatarize
   Licensed under the MIT License:

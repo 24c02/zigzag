@@ -138,6 +138,10 @@ pub struct TextSpec {
     /// Pair kerning: (character index, mm) moves that character and the
     /// rest of its line by that much, so the gap before it changes.
     pub kern: Vec<(usize, f64)>,
+    /// What kind of letters the font has, as last read from it (see
+    /// [`svg::FontLike`]): kept, so a computer without the font sets the
+    /// text in one like it.
+    pub like: Option<svg::FontLike>,
 }
 
 impl Default for TextSpec {
@@ -161,11 +165,18 @@ impl Default for TextSpec {
             path_offset: 0.0,
             path_flip: false,
             kern: Vec::new(),
+            like: None,
         }
     }
 }
 
 impl TextSpec {
+    /// What kind of letters the font has: read from it where it's here,
+    /// else as it was where it was (see [`Self::like`]).
+    pub fn font_like(&self) -> Option<svg::FontLike> {
+        svg::font_like(&self.font).or(self.like)
+    }
+
     /// The kerning before character `at`, mm.
     pub fn kern_at(&self, at: usize) -> f64 {
         self.kern
@@ -245,9 +256,15 @@ pub fn default_font() -> String {
 }
 
 fn font_attrs(spec: &TextSpec) -> String {
+    // The font, then others like it for a computer that hasn't got it
+    // (as CSS does it): the text is still in the font where it's here.
+    let family = match spec.font_like() {
+        Some(like) => format!("'{}', {}", spec.font.replace('\'', ""), like.fallbacks()),
+        None => spec.font.clone(),
+    };
     format!(
         "font-family=\"{}\" font-weight=\"{}\" font-style=\"{}\"",
-        xml_escape(&spec.font),
+        xml_escape(&family),
         if spec.bold { "bold" } else { "normal" },
         if spec.italic { "italic" } else { "normal" }
     )
@@ -421,6 +438,10 @@ impl TextSpec {
                 self.path_flip as u8
             ));
         }
+        if let Some(like) = self.font_like() {
+            s.push_str(";like=");
+            s.push_str(like.name());
+        }
         if !self.kern.is_empty() {
             s.push_str(";kern=");
             s.push_str(
@@ -461,6 +482,7 @@ impl TextSpec {
                 "case" => s.case = Case::parse(v).unwrap_or_default(),
                 "offset" => s.path_offset = num.unwrap_or(0.0).clamp(0.0, 1.0),
                 "flip" => s.path_flip = v == "1",
+                "like" => s.like = svg::FontLike::parse(v),
                 "kern" => {
                     s.kern = v
                         .split(',')
@@ -1194,6 +1216,54 @@ mod tests {
         // And what a new text is set in is one of those offered, where
         // there are any.
         assert!(fonts.is_empty() || fonts.contains(&default_font()));
+    }
+
+    #[test]
+    fn a_font_this_computer_hasnt_got_is_set_in_one_like_it() {
+        // What kind of letters a font has, read from its letters (these
+        // say nothing of themselves) or its own description.
+        assert_eq!(svg::font_like("Dancing Script"), Some(svg::FontLike::Script));
+        assert_eq!(svg::font_like("Oswald"), Some(svg::FontLike::Sans));
+        assert_eq!(svg::font_like("Graduate"), Some(svg::FontLike::Serif));
+        assert_eq!(svg::font_like("No Such Font Anywhere"), None);
+        // Lettering in a script font names others like it after it…
+        let set = |font: &str| {
+            let mut d = Document::empty();
+            let spec = TextSpec {
+                text: "Ivy".into(),
+                font: font.into(),
+                ..TextSpec::default()
+            };
+            d.add_lettering(&spec, (0.0, 0.0)).unwrap();
+            d
+        };
+        let saved = set("Satisfy").to_svg().unwrap();
+        assert!(
+            saved.contains(r#"font-family="'Satisfy', 'Dancing Script', cursive""#),
+            "{saved}"
+        );
+        // …so on a computer without it (here, a font no one has), it's
+        // drawn in one of those, and still says which font it's in.
+        let gone = saved.replace("Satisfy", "Gone Script");
+        let mut d = Document::from_svg(&gone, "t", None).unwrap();
+        let spec = d.lettering(0).unwrap();
+        assert_eq!(spec.font, "Gone Script");
+        assert_eq!(spec.like, Some(svg::FontLike::Script));
+        assert!(!d.shapes.is_empty(), "drawn");
+        // Changed there, it's set in the stand-in (as Dancing Script is, at
+        // that size) and keeps saying what the font is like.
+        d.set_lettering(0, &TextSpec { size_mm: 12.0, ..spec.clone() }).unwrap();
+        let mut dancing = set("Dancing Script");
+        let like_it = TextSpec { size_mm: 12.0, ..dancing.lettering(0).unwrap() };
+        dancing.set_lettering(0, &like_it).unwrap();
+        let width = |d: &Document| svg::shapes_bounds(&d.shapes).width();
+        assert!(
+            (width(&d) - width(&dancing)).abs() < 0.02 * width(&dancing),
+            "{} vs {}",
+            width(&d),
+            width(&dancing)
+        );
+        assert!(d.to_svg().unwrap().contains("'Gone Script', 'Dancing Script', cursive"));
     }
 
     #[test]

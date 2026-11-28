@@ -3,7 +3,10 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use zigzag::params::{Kind, Params};
 use zigzag::svg::{Geometry, Shape};
+use zigzag::{i18n::tr, tr};
 
+/// A stitch type's name, in English: it's also what agents are told (MCP
+/// results), so it's translated where it's shown (`kind_label`).
 pub fn kind_name(k: Kind) -> &'static str {
     match k {
         Kind::Fill => "Fill",
@@ -22,45 +25,50 @@ pub fn kind_name(k: Kind) -> &'static str {
     }
 }
 
+/// A stitch type's name as it's shown, in the language in use.
+pub fn kind_label(k: Kind) -> &'static str {
+    tr(kind_name(k))
+}
+
 pub fn kind_help(k: Kind, on_filled_shape: bool) -> &'static str {
     match (k, on_filled_shape) {
         (Kind::Fill, _) => {
-            "Tatami fill: rows of stitches that cover an area. Best for shapes wider than ~7 mm. (F)"
+            tr("Tatami fill: rows of stitches that cover an area. Best for shapes wider than ~7 mm. (F)")
         }
         (Kind::Satin, true) => {
-            "Satin column across the shape (narrow shapes, letters, rings), or a satin border along its outline. (S)"
+            tr("Satin column across the shape (narrow shapes, letters, rings), or a satin border along its outline. (S)")
         }
         (Kind::Satin, false) => {
-            "Satin column: smooth, shiny zigzag 1–7 mm wide. Great for lettering and borders. (S)"
+            tr("Satin column: smooth, shiny zigzag 1–7 mm wide. Great for lettering and borders. (S)")
         }
-        (Kind::Run, true) => "Running stitch along the outline: a thin line. (R)",
-        (Kind::Run, false) => "Running stitch: a thin line for details and fine outlines. (R)",
-        (Kind::Skip, _) => "Don't stitch this object. (X)",
+        (Kind::Run, true) => tr("Running stitch along the outline: a thin line. (R)"),
+        (Kind::Run, false) => tr("Running stitch: a thin line for details and fine outlines. (R)"),
+        (Kind::Skip, _) => tr("Don't stitch this object. (X)"),
         (Kind::Contour, _) => {
-            "Contour fill: rows that follow the outline inward, like ripples, or a spiral out from the center. Good for organic shapes. (C)"
+            tr("Contour fill: rows that follow the outline inward, like ripples, or a spiral out from the center. Good for organic shapes. (C)")
         }
         (Kind::Blanket, true) => {
-            "Blanket (E-stitch) edge: a line with prongs into the shape. Classic appliqué and patch edge. (B)"
+            tr("Blanket (E-stitch) edge: a line with prongs into the shape. Classic appliqué and patch edge. (B)")
         }
-        (Kind::Blanket, false) => "Blanket (E-stitch): a line with prongs to one side. (B)",
+        (Kind::Blanket, false) => tr("Blanket (E-stitch): a line with prongs to one side. (B)"),
         (Kind::Applique, _) => {
-            "Appliqué: sews a placement line, stops for you to lay fabric, tacks it down, stops for you to trim, then covers the edge with satin."
+            tr("Appliqué: sews a placement line, stops for you to lay fabric, tacks it down, stops for you to trim, then covers the edge with satin.")
         }
         (Kind::Manual, _) => {
-            "Manual: every point of the path is a needle point, exactly as drawn. Used for imported machine files and hand digitizing. (M)"
+            tr("Manual: every point of the path is a needle point, exactly as drawn. Used for imported machine files and hand digitizing. (M)")
         }
         (Kind::Meander, _) => {
-            "Meander: one wandering line through the shape, quilting style. Light and soft; good on thin fabric and for large areas."
+            tr("Meander: one wandering line through the shape, quilting style. Light and soft; good on thin fabric and for large areas.")
         }
         (Kind::Ripple, _) => {
-            "Ripple: open running-stitch rows following the outline, like ripples on water, or one spiral from the center."
+            tr("Ripple: open running-stitch rows following the outline, like ripples on water, or one spiral from the center.")
         }
-        (Kind::Cross, _) => "Cross-stitch: a grid of X's, like hand cross-stitch. Flat and blocky.",
+        (Kind::Cross, _) => tr("Cross-stitch: a grid of X's, like hand cross-stitch. Flat and blocky."),
         (Kind::Tartan, _) => {
-            "Tartan: woven stripes in several threads. Set the stripes below; each thread sews as its own color."
+            tr("Tartan: woven stripes in several threads. Set the stripes below; each thread sews as its own color.")
         }
         (Kind::Motif, _) => {
-            "Motif fill: your own small drawing repeated over the shape in rows of running stitch. Draw a line, select it with the shape, and choose Use as Motif."
+            tr("Motif fill: your own small drawing repeated over the shape in rows of running stitch. Draw a line, select it with the shape, and choose Use as Motif.")
         }
     }
 }
@@ -86,9 +94,12 @@ pub const ALL_KINDS: [Kind; 13] = [
 /// (only a line can't take one: the types that cover an area).
 pub fn kind_unavailable(k: Kind) -> String {
     format!(
-        "{}\n{} covers an area, so it needs a filled shape. This object is a line.",
+        "{}\n{}",
         kind_blurb(k),
-        kind_name(k)
+        tr!(
+            "{name} covers an area, so it needs a filled shape. This object is a line.",
+            name = kind_label(k)
+        )
     )
 }
 
@@ -134,15 +145,17 @@ pub fn underlay_box(ui: &mut egui::Ui, p: &mut Params, label: &str) {
 /// Stitch-type tile: a painted preview of the stitch over its name.
 /// A stitch type as a compact icon button (the Stitch panel's row): the
 /// same look whether or not anything is selected. Its tooltip names it.
+/// Dragged along the row, it moves (see [`stitch_type_row`]), whether or
+/// not it can be picked.
 pub fn kind_button(ui: &mut egui::Ui, k: Kind, selected: bool, enabled: bool) -> egui::Response {
     let sense = if enabled {
-        Sense::click()
+        Sense::click_and_drag()
     } else {
-        Sense::hover()
+        Sense::drag()
     };
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(30.0), sense);
     resp.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, kind_name(k))
+        egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, kind_label(k))
     });
     let p = crate::theme::pal_ui(ui);
     let painter = ui.painter();
@@ -190,7 +203,7 @@ pub fn kind_tile(
     };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), sense);
     resp.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, kind_name(k))
+        egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, kind_label(k))
     });
     let p = crate::theme::pal_ui(ui);
     let painter = ui.painter();
@@ -206,13 +219,7 @@ pub fn kind_tile(
             Vec2::splat(18.0),
         );
         draw_kind_icon(painter, icon, k, p.tertiary);
-        painter.text(
-            Pos2::new(rect.center().x, rect.bottom() - crate::theme::space::S),
-            egui::Align2::CENTER_BOTTOM,
-            kind_name(k),
-            egui::FontId::proportional(11.0),
-            p.tertiary,
-        );
+        tile_name(painter, rect, kind_label(k), p.tertiary);
         return resp;
     }
     let (bg, border) = if selected {
@@ -240,14 +247,35 @@ pub fn kind_tile(
         Vec2::splat(18.0),
     );
     draw_kind_icon(painter, icon, k, fg);
-    painter.text(
-        Pos2::new(rect.center().x, rect.bottom() - crate::theme::space::S),
-        egui::Align2::CENTER_BOTTOM,
-        kind_name(k),
-        egui::FontId::proportional(11.0),
+    tile_name(
+        painter,
+        rect,
+        kind_label(k),
         if selected { p.accent } else { p.text },
     );
     resp
+}
+
+/// A tile's name along its bottom, on one line: at 11 points, or smaller
+/// (down to 9) when that's too wide for the tile, as in a narrow panel;
+/// shortened with "…" when it's wider still (a long translation). The
+/// tile's tooltip says what it is in full.
+fn tile_name(painter: &egui::Painter, rect: Rect, name: &str, c: Color32) {
+    let wide = painter
+        .layout_no_wrap(name.to_string(), egui::FontId::proportional(11.0), c)
+        .size()
+        .x;
+    let room = rect.width() - 6.0;
+    let size = if wide <= room { 11.0 } else { (11.0 * room / wide).max(9.0) };
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(name.to_string(), egui::FontId::proportional(size), c);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 4.0);
+    let galley = painter.layout_job(job);
+    let at = Pos2::new(
+        rect.center().x - galley.size().x / 2.0,
+        rect.bottom() - crate::theme::space::S - galley.size().y,
+    );
+    painter.galley(at, galley, c);
 }
 
 pub fn draw_kind_icon(p: &egui::Painter, r: Rect, k: Kind, c: Color32) {
@@ -434,25 +462,25 @@ pub fn draw_kind_icon(p: &egui::Painter, r: Rect, k: Kind, c: Color32) {
 /// What each stitch type is for, in a sentence.
 pub fn kind_blurb(k: Kind) -> &'static str {
     match k {
-        Kind::Fill => "Rows of stitches covering an area wider than ~7 mm.",
-        Kind::Satin => "Glossy columns 1–7 mm wide: borders, letters, rings.",
-        Kind::Run => "A line of stitches for details; triple run is bolder.",
-        Kind::Contour => "Rows following the outline inward.",
-        Kind::Blanket => "A line with prongs, for appliqué and patch edges.",
-        Kind::Applique => "Fabric instead of stitches, with stops to place and trim it.",
-        Kind::Manual => "Every point is a needle point, exactly as drawn.",
-        Kind::Meander => "One wandering line, quilting style: light and soft.",
-        Kind::Ripple => "Open rows following the outline, or one spiral.",
-        Kind::Cross => "A grid of X's, like hand cross-stitch.",
-        Kind::Tartan => "Woven stripes in several threads.",
-        Kind::Motif => "Your own motif repeated in rows of running stitch.",
-        Kind::Skip => "Not stitched.",
+        Kind::Fill => tr("Rows of stitches covering an area wider than ~7 mm."),
+        Kind::Satin => tr("Glossy columns 1–7 mm wide: borders, letters, rings."),
+        Kind::Run => tr("A line of stitches for details; triple run is bolder."),
+        Kind::Contour => tr("Rows following the outline inward."),
+        Kind::Blanket => tr("A line with prongs, for appliqué and patch edges."),
+        Kind::Applique => tr("Fabric instead of stitches, with stops to place and trim it."),
+        Kind::Manual => tr("Every point is a needle point, exactly as drawn."),
+        Kind::Meander => tr("One wandering line, quilting style: light and soft."),
+        Kind::Ripple => tr("Open rows following the outline, or one spiral."),
+        Kind::Cross => tr("A grid of X's, like hand cross-stitch."),
+        Kind::Tartan => tr("Woven stripes in several threads."),
+        Kind::Motif => tr("Your own motif repeated in rows of running stitch."),
+        Kind::Skip => tr("Not stitched."),
     }
 }
 
-/// The stitch types at a glance: icons with tooltips, or (with `info`) a
-/// list with a line about each.
-pub fn stitch_type_guide(ui: &mut egui::Ui) {
+/// The stitch types at a glance: icons with tooltips. With `collapse`
+/// (the Stitch panel's Auto-Adjust), in one row.
+pub fn stitch_type_guide(ui: &mut egui::Ui, collapse: bool, order: &mut Vec<Kind>) -> bool {
     let kinds = [
         Kind::Fill,
         Kind::Satin,
@@ -466,15 +494,150 @@ pub fn stitch_type_guide(ui: &mut egui::Ui) {
         Kind::Tartan,
         Kind::Motif,
     ];
+    stitch_type_row(ui, &kinds, order, collapse, |ui, k| {
+        kind_button(ui, k, false, false).on_hover_ui(|ui| {
+            ui.label(egui::RichText::new(kind_label(k)).strong());
+            ui.label(kind_blurb(k));
+        })
+    })
+}
+
+/// `kinds` in the order kept (`order`, every stitch type; those it
+/// doesn't name at the end, as `kinds` has them).
+pub fn in_order(kinds: &[Kind], order: &[Kind]) -> Vec<Kind> {
+    let mut v: Vec<Kind> = order.iter().copied().filter(|k| kinds.contains(k)).collect();
+    for &k in kinds {
+        if !v.contains(&k) {
+            v.push(k);
+        }
+    }
+    v
+}
+
+/// Stitch types as icons in a row, in the order kept (`order`), each drawn
+/// by `button`. With `collapse` (Auto-Adjust), as many as fit, then a
+/// "…" tile that shows the rest (the less used, at the end) and folds
+/// them away again. While every stitch
+/// type is showing ("…" opened, or Auto-Adjust off), one dragged along the
+/// row moves, a line showing where it'll go: `order` changes (every
+/// stitch type, for the whole app: see `DockState::stitch_order`). As
+/// Illustrator's Edit Toolbar (and VectorCraft's, `edit_toolbar.rs`):
+/// tools rearrange only while the drawer of them all is open, so a click
+/// meant for one never moves it. Whether one was moved.
+pub fn stitch_type_row(
+    ui: &mut egui::Ui,
+    kinds: &[Kind],
+    order: &mut Vec<Kind>,
+    collapse: bool,
+    mut button: impl FnMut(&mut egui::Ui, Kind) -> egui::Response,
+) -> bool {
+    let kinds = in_order(kinds, order);
+    let gap = crate::theme::space::XS;
+    let step = 30.0 + gap;
+    let fit = if collapse {
+        ((ui.available_width() + gap) / step).floor().max(2.0) as usize
+    } else {
+        kinds.len()
+    };
+    let more_id = egui::Id::unique("stitch-types-more");
+    let all = ui.data(|d| d.get_temp::<bool>(more_id)).unwrap_or(false);
+    let shown = if all || fit >= kinds.len() {
+        kinds.len()
+    } else {
+        fit - 1
+    };
+    let can_move = shown == kinds.len();
+    let mut toggle = false;
+    let mut rects: Vec<(Kind, egui::Rect)> = Vec::new();
+    let mut dragging: Option<Kind> = None;
+    let mut dropped: Option<Kind> = None;
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::splat(crate::theme::space::XS);
-        for k in kinds {
-            kind_button(ui, k, false, false).on_hover_ui(|ui| {
-                ui.label(egui::RichText::new(kind_name(k)).strong());
-                ui.label(kind_blurb(k));
-            });
+        ui.spacing_mut().item_spacing = Vec2::splat(gap);
+        for &k in &kinds[..shown] {
+            let r = button(ui, k);
+            if r.dragged() {
+                dragging = Some(k);
+            }
+            if r.drag_stopped() {
+                dropped = Some(k);
+            }
+            rects.push((k, r.rect));
+        }
+        if fit < kinds.len() {
+            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+            let label = if all {
+                tr("Fewer Stitch Types")
+            } else {
+                tr("More Stitch Types")
+            };
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+            // A tile as big as the stitch types', a shade darker.
+            let p = crate::theme::pal_ui(ui);
+            let (fill, ink) = if resp.hovered() {
+                (p.pressed, p.text)
+            } else {
+                (p.control, p.secondary)
+            };
+            ui.painter().rect_filled(rect, 6.0, fill);
+            crate::icons::paint(
+                ui.painter(),
+                egui::Rect::from_center_size(rect.center(), Vec2::splat(16.0)),
+                if all {
+                    crate::icons::Icon::ChevronLeft
+                } else {
+                    crate::icons::Icon::More
+                },
+                ink,
+            );
+            toggle = resp.on_hover_text(label).clicked();
         }
     });
+    // Moving one: where the pointer is, a line between the stitch types it
+    // would go between; let go, it goes there.
+    let target = |at: egui::Pos2| -> usize {
+        rects
+            .iter()
+            .position(|(_, r)| {
+                at.y < r.bottom() + gap && (at.y < r.top() - gap || at.x < r.center().x)
+            })
+            .unwrap_or(rects.len())
+    };
+    let mut moved = false;
+    if let Some(at) = ui.ctx().pointer_interact_pos().filter(|_| can_move) {
+        if dragging.is_some() {
+            let t = target(at);
+            let x = match rects.get(t) {
+                Some((_, r)) => (r.left() - gap / 2.0, *r),
+                None => rects.last().map_or((0.0, egui::Rect::NOTHING), |(_, r)| (r.right() + gap / 2.0, *r)),
+            };
+            let p = crate::theme::pal_ui(ui);
+            ui.painter().vline(x.0, x.1.y_range(), egui::Stroke::new(2.0, p.accent));
+        }
+        if let Some(k) = dropped {
+            let t = target(at);
+            let from = rects.iter().position(|(m, _)| *m == k).unwrap_or(0);
+            let mut row: Vec<Kind> = rects.iter().map(|(m, _)| *m).collect();
+            let to = if t > from { t - 1 } else { t };
+            if to != from {
+                row.remove(from);
+                row.insert(to.min(row.len()), k);
+                // (The new order of those shown, then the rest as they were:
+                // every stitch type, those not in this row too.)
+                let mut whole = row;
+                for &m in kinds[shown..].iter().chain(order.iter()).chain(ALL_KINDS.iter()) {
+                    if !whole.contains(&m) {
+                        whole.push(m);
+                    }
+                }
+                *order = whole;
+                moved = true;
+            }
+        }
+    }
+    if toggle {
+        ui.data_mut(|d| d.insert_temp(more_id, !all));
+    }
+    moved
 }
 
 /// A small color field: saturation/brightness square, hue strip and a hex
@@ -529,7 +692,7 @@ pub fn compact_color_picker(ui: &mut egui::Ui, c: &mut [u8; 3]) -> bool {
     ui.painter()
         .circle_stroke(m, 5.0, Stroke::new(1.0, Color32::from_black_alpha(120)));
     resp.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Slider, true, "Saturation and brightness")
+        egui::WidgetInfo::labeled(egui::Role::Slider, true, tr("Saturation and brightness"))
     });
 
     let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 12.0), Sense::click_and_drag());
@@ -560,7 +723,7 @@ pub fn compact_color_picker(ui: &mut egui::Ui, c: &mut [u8; 3]) -> bool {
         Stroke::new(1.5, Color32::WHITE),
         egui::StrokeKind::Middle,
     );
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, "Hue"));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, tr("Hue")));
 
     if changed {
         ui.data_mut(|d| d.insert_temp(hue_id, hsva.h));
@@ -576,7 +739,7 @@ pub fn compact_color_picker(ui: &mut egui::Ui, c: &mut [u8; 3]) -> bool {
     let r = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = crate::theme::space::S;
         ui.label(
-            egui::RichText::new("Hex")
+            egui::RichText::new(tr("Hex"))
                 .size(12.0)
                 .color(crate::theme::pal_ui(ui).secondary),
         );

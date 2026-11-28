@@ -16,6 +16,7 @@ use zigzag::design::Design;
 use zigzag::document::Document;
 use zigzag::formats::preview::Mark;
 use zigzag::geom::P;
+use zigzag::{i18n::tr, tr, trn};
 
 /// The notes' color: the interface's blue.
 fn note_color(ctx: &egui::Context) -> Color32 {
@@ -381,7 +382,7 @@ pub fn annotate_button(ui: &mut egui::Ui, on: bool) -> egui::Response {
         Icon::Comment,
         if on { Color32::WHITE } else { p.text },
     );
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, "Annotate"));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, tr("Annotate")));
     resp
 }
 
@@ -406,8 +407,8 @@ fn note_row(ui: &mut egui::Ui, n: &Note, line: f32, out: &mut Option<NotesAction
     ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing.x = space::S;
         let (icon, tip, act) = match n.state {
-            NoteState::Sent => (Icon::Check, "Resolve", NotesAction::Resolve(n.id)),
-            _ => (Icon::Close, "Remove Note", NotesAction::Remove(n.id)),
+            NoteState::Sent => (Icon::Check, tr("Resolve"), NotesAction::Resolve(n.id)),
+            _ => (Icon::Close, tr("Remove Note"), NotesAction::Remove(n.id)),
         };
         let w = ui.available_width() - BUTTON - space::S;
         ui.allocate_ui_with_layout(
@@ -419,7 +420,7 @@ fn note_row(ui: &mut egui::Ui, n: &Note, line: f32, out: &mut Option<NotesAction
                 ui.set_min_height(line);
                 let empty = n.text.trim().is_empty();
                 let text = if empty {
-                    "Add a comment…".to_string()
+                    tr("Add a comment…").to_string()
                 } else {
                     n.text.trim().to_string()
                 };
@@ -528,7 +529,7 @@ pub fn send_button(ui: &mut egui::Ui, enabled: bool, running: bool) -> egui::Res
             stroke,
         ));
     }
-    let label = if running { "Stop" } else { "Send" };
+    let label = if running { tr("Stop") } else { tr("Send") };
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled || running, label));
     resp.on_hover_text(label)
 }
@@ -603,7 +604,7 @@ pub fn turn_controls(
             let (before, after, side) = lit(review.showing, t.id);
             if !t.variants.is_empty() {
                 let n = t.variants.len();
-                let label = format!("Compare {n} Version{}", if n == 1 { "" } else { "s" });
+                let label = trn!("Compare {n} Version", "Compare {n} Versions", n = n);
                 if turn_button(ui, Icon::Compare, &label, side).clicked() {
                     out = Some(if side {
                         TurnAction::Close
@@ -613,13 +614,13 @@ pub fn turn_controls(
                 }
                 return;
             }
-            if turn_button(ui, Icon::BeforeHalf, "Before", before).clicked() && !before {
+            if turn_button(ui, Icon::BeforeHalf, tr("Before"), before).clicked() && !before {
                 out = Some(TurnAction::Before(t.id));
             }
-            if turn_button(ui, Icon::AfterHalf, "After", after).clicked() && !after {
+            if turn_button(ui, Icon::AfterHalf, tr("After"), after).clicked() && !after {
                 out = Some(TurnAction::After);
             }
-            if turn_button(ui, Icon::Compare, "Side by Side", side).clicked() {
+            if turn_button(ui, Icon::Compare, tr("Side by Side"), side).clicked() {
                 out = Some(if side {
                     TurnAction::After
                 } else {
@@ -629,7 +630,7 @@ pub fn turn_controls(
         });
     })
     .response
-    .on_disabled_hover_text("This was in another document");
+    .on_disabled_hover_text(tr("This was in another document"));
     out
 }
 
@@ -690,15 +691,21 @@ fn thousands(n: usize) -> String {
 /// original's, how many more or fewer.
 fn pane_facts(d: &Design, original: Option<&Design>) -> String {
     let n = d.stitch_count();
-    let mut s = format!("{} stitches · {} colors", thousands(n), d.blocks.len());
+    let mut s = format!(
+        "{} · {}",
+        trn!("{count} stitch", "{count} stitches", n = n, count = thousands(n)),
+        trn!("{n} color", "{n} colors", n = d.blocks.len())
+    );
     if let Some(o) = original {
         let delta = n as i64 - o.stitch_count() as i64;
         if delta != 0 {
-            s.push_str(&format!(
-                " · {}{} stitches",
-                if delta > 0 { "+" } else { "-" },
-                thousands(delta.unsigned_abs() as usize)
-            ));
+            let more = delta.unsigned_abs() as usize;
+            s.push_str(" · ");
+            s.push_str(&if delta > 0 {
+                trn!("+{count} stitch", "+{count} stitches", n = more, count = thousands(more))
+            } else {
+                trn!("-{count} stitch", "-{count} stitches", n = more, count = thousands(more))
+            });
         }
     }
     s
@@ -830,13 +837,20 @@ impl Studio {
                     .as_str()
                     .unwrap_or("a problem")
                     .trim_end_matches('.');
-                let more = match new.len() - 1 {
-                    0 => String::new(),
-                    n => format!(" (and {n} more)"),
+                // (Shown in the Agent panel, to the person.)
+                let said = match new.len() - 1 {
+                    0 => tr!(
+                        "The design has problems it didn't have before: {what}. The Issues list has them all, and Fix sends them to the agent.",
+                        what = what
+                    ),
+                    n => trn!(
+                        "The design has problems it didn't have before: {what} (and {n} more). The Issues list has them all, and Fix sends them to the agent.",
+                        "The design has problems it didn't have before: {what} (and {n} more). The Issues list has them all, and Fix sends them to the agent.",
+                        n = n,
+                        what = what
+                    ),
                 };
-                self.agent.log.push(crate::agent::Entry::Error(format!(
-                    "The design has problems it didn't have before: {what}{more}. The Issues list has them all, and Fix sends them to the agent."
-                )));
+                self.agent.log.push(crate::agent::Entry::Error(said));
             }
         }
     }
@@ -1164,7 +1178,11 @@ impl Studio {
             return;
         };
         let p = crate::theme::pal(painter.ctx());
-        let mut text = n.said();
+        let mut text = if n.text.trim().is_empty() {
+            tr("(a pin, no comment)").to_string()
+        } else {
+            n.said()
+        };
         if let Some(r) = &n.reply {
             text.push_str(&format!("\n{r}"));
         }
@@ -1221,35 +1239,35 @@ impl Studio {
                         ui.horizontal(|ui| {
                             let p = pal_ui(ui);
                             ui.spacing_mut().item_spacing.x = space::XS;
-                            moved = crate::taskbar::grip_for(ui, "Move Annotation Bar");
+                            moved = crate::taskbar::grip_for(ui, tr("Move Annotation Bar"));
                             ui.add_space(space::XS);
                             ui.label(
-                                egui::RichText::new(format!("Annotating · {pending}"))
+                                egui::RichText::new(tr!("Annotating · {n}", n = pending))
                                     .size(13.0)
                                     .color(p.text),
                             );
                             ui.add_space(space::S);
-                            if bar_button(ui, Icon::ZoomFit, "Frame Comments", live > 0).clicked() {
+                            if bar_button(ui, Icon::ZoomFit, tr("Frame Comments"), live > 0).clicked() {
                                 act = Some(Do::Frame);
                             }
                             let (icon, label) = if hidden {
-                                (Icon::Eye, "Show Comments")
+                                (Icon::Eye, tr("Show Comments"))
                             } else {
-                                (Icon::EyeOff, "Hide Comments")
+                                (Icon::EyeOff, tr("Hide Comments"))
                             };
                             if bar_button(ui, icon, label, live > 0 || hidden).clicked() {
                                 act = Some(Do::Hide);
                             }
-                            if bar_button(ui, Icon::Compare, "Side by Side", compare.is_some())
+                            if bar_button(ui, Icon::Compare, tr("Side by Side"), compare.is_some())
                                 .clicked()
                                 && let Some(id) = compare
                             {
                                 act = Some(Do::Compare(id));
                             }
                             let delete = if selected.is_some() {
-                                "Delete Comment"
+                                tr("Delete Comment")
                             } else {
-                                "Delete All Comments"
+                                tr("Delete All Comments")
                             };
                             if bar_button(
                                 ui,
@@ -1265,7 +1283,7 @@ impl Studio {
                             if send_button(ui, pending > 0, false).clicked() {
                                 act = Some(Do::Send);
                             }
-                            if bar_button(ui, Icon::Close, "Stop Annotating", true).clicked() {
+                            if bar_button(ui, Icon::Close, tr("Stop Annotating"), true).clicked() {
                                 act = Some(Do::Close);
                             }
                         });
@@ -1414,7 +1432,7 @@ impl Studio {
                                     .margin(egui::Margin::ZERO)
                                     .font(egui::FontId::proportional(FIELD_PT))
                                     .hint_text(
-                                        egui::RichText::new("Add a comment…")
+                                        egui::RichText::new(tr("Add a comment…"))
                                             .color(hint_color(pal)),
                                     )
                                     .desired_rows(1)
@@ -1429,7 +1447,7 @@ impl Studio {
                                     )),
                             );
                             r.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Comment")
+                                egui::WidgetInfo::labeled(egui::Role::TextInput, true, tr("Comment"))
                             });
                             if focus {
                                 r.request_focus();
@@ -1511,11 +1529,7 @@ impl Studio {
                 ui.spacing_mut().item_spacing.y = space::XS;
                 // The chip.
                 let n = live.len();
-                let label = if n == 1 {
-                    "1 comment".to_string()
-                } else {
-                    format!("{n} comments")
-                };
+                let label = trn!("{n} comment", "{n} comments", n = n);
                 let g = ui.painter().layout_no_wrap(
                     label.clone(),
                     egui::FontId::proportional(PANEL_PT),
@@ -1557,9 +1571,9 @@ impl Studio {
                 chip.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
                 if chip
                     .on_hover_text(if open {
-                        "Hide the comments"
+                        tr("Hide the comments")
                     } else {
-                        "Show the comments"
+                        tr("Show the comments")
                     })
                     .clicked()
                 {
@@ -1647,9 +1661,12 @@ impl Studio {
                 self.restore(doc);
                 self.review.showing = None;
                 self.status = if prompt.is_empty() {
-                    "Put back as it was. Undo brings the changes back.".into()
+                    tr("Put back as it was. Undo brings the changes back.").into()
                 } else {
-                    format!("Put back as it was before “{prompt}”. Undo brings the changes back.")
+                    tr!(
+                        "Put back as it was before “{prompt}”. Undo brings the changes back.",
+                        prompt = prompt
+                    )
                 };
             }
             TurnAction::Use { turn, pane } => {
@@ -1669,8 +1686,13 @@ impl Studio {
                         self.restore(doc);
                     }
                     self.status = match pane {
-                        Pane::Variant(k) => format!("Using version {} ({label}).", letter(k)),
-                        _ => format!("Using the {}.", label.to_lowercase()),
+                        Pane::Variant(k) => tr!(
+                            "Using version {letter} ({label}).",
+                            letter = letter(k),
+                            label = label
+                        ),
+                        _ if label == "Original" => tr("Using the original.").into(),
+                        _ => tr!("Using the {version}.", version = label.to_lowercase()),
                     };
                     self.review.chose = Some((
                         self.session.rec,
@@ -1952,14 +1974,14 @@ impl Studio {
         for (&pane, &cell) in panes.iter().zip(&cells) {
             let (name, d, generation, slot): (String, &Design, u64, usize) = match pane {
                 Pane::Before => (
-                    if variants { "Original" } else { "Before" }.into(),
+                    if variants { tr("Original") } else { tr("Before") }.into(),
                     &t.before.design,
                     t.before.generation,
                     2,
                 ),
                 Pane::After => {
                     let a = t.after.as_ref().unwrap_or(&t.before);
-                    ("After".into(), &a.design, a.generation, 3)
+                    (tr("After").into(), &a.design, a.generation, 3)
                 }
                 Pane::Variant(i) => {
                     let v = &t.variants[i];
@@ -1972,9 +1994,9 @@ impl Studio {
                 }
                 Pane::Live => (
                     if variants {
-                        format!("Making {}…", letter(t.variants.len()))
+                        tr!("Making {letter}…", letter = letter(t.variants.len()))
                     } else {
-                        "Being made…".into()
+                        tr("Being made…").into()
                     },
                     &self.design,
                     self.replans,
@@ -2010,10 +2032,12 @@ impl Studio {
                 egui::StrokeKind::Inside,
             );
             let button = match (pane, variants) {
-                (Pane::Before, true) => Some(("Keep Original", TurnAction::Use { turn: id, pane })),
-                (Pane::Before, false) => Some(("Revert to This", TurnAction::Revert(id))),
-                (Pane::After, _) => Some(("Keep This", TurnAction::Close)),
-                (Pane::Variant(_), _) => Some(("Use This", TurnAction::Use { turn: id, pane })),
+                (Pane::Before, true) => {
+                    Some((tr("Keep Original"), TurnAction::Use { turn: id, pane }))
+                }
+                (Pane::Before, false) => Some((tr("Revert to This"), TurnAction::Revert(id))),
+                (Pane::After, _) => Some((tr("Keep This"), TurnAction::Close)),
+                (Pane::Variant(_), _) => Some((tr("Use This"), TurnAction::Use { turn: id, pane })),
                 (Pane::Live, _) => None,
             };
             let facts = pane_facts(d, (pane != Pane::Before).then_some(original));
@@ -2060,7 +2084,7 @@ impl Studio {
             self.hud(
                 painter,
                 rect,
-                "The agent's versions show here as it makes them.",
+                tr("The agent's versions show here as it makes them."),
             );
         }
         act

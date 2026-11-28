@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 
 use crate::app::Studio;
+use zigzag::tr;
 
 /// What to do with the path once it's chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,8 +188,8 @@ impl Studio {
             }
             Then::Export(ext) => {
                 self.status = match self.export_to(ext, &path) {
-                    Ok(()) => format!("Exported {}", path.display()),
-                    Err(e) => format!("Couldn't export {}: {e}", path.display()),
+                    Ok(()) => tr!("Exported {file}", file = path.display()),
+                    Err(e) => tr!("Couldn't export {file}: {error}", file = path.display(), error = e),
                 };
             }
         }

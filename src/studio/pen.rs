@@ -28,6 +28,7 @@ use eframe::egui::{self, Color32, Key, Pos2, Rect, Stroke, Vec2};
 use zigzag::bezier::{self, Anchor, AnchorRef, SubPath};
 use zigzag::geom::P;
 use zigzag::params::Kind;
+use zigzag::{i18n::tr, tr, trn};
 
 /// What the pen's mouse press is doing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -496,7 +497,7 @@ impl Studio {
                             }
                             _ => bezier::auto_smooth(&mut path[s], k),
                         }
-                        self.commit_pen_edit(path, "Converted the point.");
+                        self.commit_pen_edit(path, tr("Converted the point."));
                     }
                 }
                 _ => {}
@@ -647,7 +648,7 @@ impl Studio {
         let Some(i) = self.sel_index() else { return };
         match self.structural(|d| d.set_path(i, &path)) {
             Ok(()) => self.status = what.into(),
-            Err(e) => self.status = format!("Couldn't edit the path: {e:#}"),
+            Err(e) => self.status = tr!("Couldn't edit the path: {error}", error = format!("{e:#}")),
         }
     }
 
@@ -715,12 +716,12 @@ impl Studio {
                         self.set_selection(&[i]);
                     }
                     self.status = if closed {
-                        "Closed the path.".into()
+                        tr("Closed the path.").into()
                     } else {
-                        format!("Extended the path ({n} points).")
+                        trn!("Extended the path ({n} point).", "Extended the path ({n} points).", n = n)
                     };
                 }
-                Err(e) => self.status = format!("Couldn't extend the path: {e:#}"),
+                Err(e) => self.status = tr!("Couldn't extend the path: {error}", error = format!("{e:#}")),
             }
             return;
         }
@@ -738,13 +739,13 @@ impl Studio {
         }) {
             Ok(()) => {
                 self.set_selection(&[idx]);
-                self.status = format!(
-                    "Drew a {} ({} points).",
-                    if closed { "shape" } else { "line" },
-                    n
-                );
+                self.status = if closed {
+                    trn!("Drew a shape ({n} point).", "Drew a shape ({n} points).", n = n)
+                } else {
+                    trn!("Drew a line ({n} point).", "Drew a line ({n} points).", n = n)
+                };
             }
-            Err(e) => self.status = format!("Couldn't add the drawing: {e:#}"),
+            Err(e) => self.status = tr!("Couldn't add the drawing: {error}", error = format!("{e:#}")),
         }
     }
 
@@ -806,9 +807,9 @@ impl Studio {
                 if let Some(i) = self.doc.shapes.iter().position(|x| x.uid == keep_uid) {
                     self.set_selection(&[i]);
                 }
-                self.status = format!("Joined the paths ({n} points).");
+                self.status = trn!("Joined the paths ({n} point).", "Joined the paths ({n} points).", n = n);
             }
-            Err(e) => self.status = format!("Couldn't join the paths: {e:#}"),
+            Err(e) => self.status = tr!("Couldn't join the paths: {error}", error = format!("{e:#}")),
         }
     }
 

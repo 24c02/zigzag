@@ -1,6 +1,6 @@
 [package]
 name = "zigzag"
-version = "0.1.12"
+version = "0.1.13"
 edition = "2024"
 rust-version = "1.95"
 description = "Fast SVG-to-embroidery pipeline (PES, DST, Brother PEN) with direct Brother Skitch (PP1) upload"
@@ -20,11 +20,11 @@ path = "src/main.rs"
 name = "zigzag-mcp"
 path = "src/mcp_bridge.rs"
 
-# Visual editor (egui on OpenGL via glow). `cargo run --release --features gui --bin zigzag-studio`
+# Visual editor (egui on wgpu or OpenGL). `cargo run --release --features gui --bin zigzag-studio`
 [[bin]]
 name = "zigzag-studio"
 path = "src/studio/main.rs"
-required-features = ["gui"]
+required-features = ["gui-gl"]
 
 [dependencies]
 anyhow = "1"
@@ -41,10 +41,16 @@ futures = { version = "0.3", optional = true }
 tokio = { version = "1", optional = true, features = ["rt-multi-thread", "macros", "time"] }
 uuid = { version = "1", optional = true, features = ["v4"] }
 
-# Editor UI. Only the glow (OpenGL) renderer is compiled in; no wgpu.
+# Editor UI. The glow (OpenGL) renderer is always compiled in; the `wgpu`
+# feature (part of `gui`) adds eframe's wgpu renderer next to it.
 eframe = { version = "0.37", optional = true, default-features = false, features = [
     "glow", "default_fonts", "accesskit", "clipboard", "x11", "wayland", "__screenshot",
+    # Characters the UI font hasn't got (Japanese, Chinese, Korean…), from
+    # the system's own fonts as they're needed.
+    "system_fonts",
 ] }
+# The system's preferred languages, for the language the studio starts in.
+sys-locale = { version = "0.3", optional = true }
 rfd = { version = "0.17", optional = true }
 i_overlay = { version = "9", default-features = false }
 roxmltree = { version = "0.21", default-features = false }
@@ -68,8 +74,13 @@ objc2-foundation = { version = "0.3", optional = true, default-features = false,
 
 [features]
 default = []
-gui = ["dep:eframe", "dep:rfd", "dep:tiny_http", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
+# The studio, with both renderers: wgpu (Metal, Direct3D, Vulkan) and
+# OpenGL, chosen in Settings › General › Performance (see `gpu`).
+gui = ["gui-gl", "wgpu"]
+# The studio on OpenGL alone (smaller; no Renderer choice).
+gui-gl = ["dep:eframe", "dep:sys-locale", "dep:rfd", "dep:tiny_http", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
 menu-check = ["gui", "dep:muda"]
+wgpu = ["gui-gl", "eframe/wgpu"]
 ble = ["dep:btleplug", "dep:futures", "dep:tokio", "dep:uuid", "dep:libdbus-sys"]
 
 # Tracing is slow unoptimized; keep it fast in debug builds and tests.
@@ -108,3 +119,6 @@ winresource = "0.1"
 
 [dev-dependencies]
 egui_kittest = "0.37"
+# (The system's fonts in tests, as eframe's `system_fonts` gives the app:
+# Japanese, Chinese and Korean text is measured as it's drawn.)
+egui_system_font_provider = "0.37"

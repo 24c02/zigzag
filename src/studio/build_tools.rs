@@ -27,6 +27,7 @@ use zigzag::bezier;
 use zigzag::boolean;
 use zigzag::document::Face;
 use zigzag::geom::P;
+use zigzag::{i18n::tr, tr, trn};
 
 const BLUE: Color32 = Color32::from_rgb(40, 140, 255);
 const RED: Color32 = Color32::from_rgb(255, 42, 42);
@@ -257,9 +258,9 @@ impl Studio {
             painter,
             rect,
             if self.sel_indices().is_empty() {
-                "Draw a cut right across a filled shape · Alt for a straight cut (Shift: 45° steps)"
+                tr("Draw a cut right across a filled shape · Alt for a straight cut (Shift: 45° steps)")
             } else {
-                "Draw a cut right across the selected shapes · Alt for a straight cut (Shift: 45° steps)"
+                tr("Draw a cut right across the selected shapes · Alt for a straight cut (Shift: 45° steps)")
             },
         );
     }
@@ -282,9 +283,9 @@ impl Studio {
         }) {
             Ok(()) => {
                 self.set_selection(&pieces);
-                self.status = format!("Cut into {} pieces.", pieces.len());
+                self.status = trn!("Cut into {n} piece.", "Cut into {n} pieces.", n = pieces.len());
             }
-            Err(e) => self.status = format!("Nothing cut: {e:#}."),
+            Err(e) => self.status = tr!("Nothing cut: {error}.", error = format!("{e:#}")),
         }
     }
 
@@ -334,7 +335,7 @@ impl Studio {
         self.hud(
             painter,
             rect,
-            "Paint a filled shape: it joins the fills in the same thread that it touches · [ and ] size the brush",
+            tr("Paint a filled shape: it joins the fills in the same thread that it touches · [ and ] size the brush"),
         );
         self.blob_options(ui.ctx(), ui.make_persistent_id("blob-options"), rect);
     }
@@ -379,12 +380,12 @@ impl Studio {
             Ok(()) => {
                 self.set_selection(&[idx]);
                 self.status = if joined {
-                    "Painted onto the fill it touched.".into()
+                    tr("Painted onto the fill it touched.").into()
                 } else {
-                    "Painted a new fill.".into()
+                    tr("Painted a new fill.").into()
                 };
             }
-            Err(e) => self.status = format!("Couldn't paint that: {e:#}"),
+            Err(e) => self.status = tr!("Couldn't paint that: {error}", error = format!("{e:#}")),
         }
     }
 
@@ -409,7 +410,7 @@ impl Studio {
                             };
                             let b = &mut self.view_tools.build;
                             crate::theme::keep_together(ui, "size", |ui| {
-                                label(ui, "Size");
+                                label(ui, tr("Size"));
                                 ui.add(
                                     egui::DragValue::new(&mut b.blob_mm)
                                         .range(BLOB_MM)
@@ -417,15 +418,15 @@ impl Studio {
                                         .fixed_decimals(1)
                                         .suffix(" mm"),
                                 )
-                                .on_hover_text("How wide the brush paints. [ and ] change it too.");
+                                .on_hover_text(tr("How wide the brush paints. [ and ] change it too."));
                             });
                             crate::theme::keep_together(ui, "smoothness", |ui| {
-                                label(ui, "Smoothness");
+                                label(ui, tr("Smoothness"));
                                 ui.add(
                                     egui::Slider::new(&mut b.blob_smooth, 0.0..=100.0)
                                         .show_value(false),
                                 )
-                                .on_hover_text("How much of the hand's wobble is taken out");
+                                .on_hover_text(tr("How much of the hand's wobble is taken out"));
                             });
                         });
                     });
@@ -474,7 +475,7 @@ impl Studio {
             self.hud(
                 painter,
                 rect,
-                "Select overlapping shapes first (V), then drag across their parts here",
+                tr("Select overlapping shapes first (V), then drag across their parts here"),
             );
             return;
         }
@@ -531,7 +532,7 @@ impl Studio {
         self.hud(
             painter,
             rect,
-            "Drag across parts to make one shape of them · click a part to make it a shape of its own · Alt takes parts away",
+            tr("Drag across parts to make one shape of them · click a part to make it a shape of its own · Alt takes parts away"),
         );
     }
 
@@ -556,9 +557,9 @@ impl Studio {
             out.extend(self.uid_indices(&others));
             self.set_selection(&out);
             self.status = if erase {
-                "Took those parts away.".into()
+                tr("Took those parts away.").into()
             } else {
-                "Made one shape of those parts.".into()
+                tr("Made one shape of those parts.").into()
             };
         }
     }

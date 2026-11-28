@@ -8,6 +8,7 @@ use crate::theme::{caption, pal_ui, section_break, space};
 use eframe::egui::{self, Pos2, Sense, Vec2};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
+use zigzag::{i18n::tr, tr, trn};
 
 /// How many recent calls the popover keeps.
 const KEEP: usize = 40;
@@ -102,10 +103,10 @@ impl McpUi {
 pub fn ago(t: Instant) -> String {
     let s = t.elapsed().as_secs();
     match s {
-        0..=1 => "just now".into(),
-        2..=59 => format!("{s} s ago"),
-        60..=3599 => format!("{} min ago", s / 60),
-        _ => format!("{} h ago", s / 3600),
+        0..=1 => tr("just now").into(),
+        2..=59 => tr!("{s} s ago", s = s),
+        60..=3599 => tr!("{min} min ago", min = s / 60),
+        _ => tr!("{h} h ago", h = s / 3600),
     }
 }
 
@@ -169,11 +170,11 @@ impl Studio {
         let p = pal_ui(ui);
         let state = self.mcp_state();
         let tip = match state {
-            State::Off => "MCP server off",
-            State::Failed => "The MCP server couldn't start",
-            State::Waiting => "MCP server running — no agents yet",
-            State::Connected => "An agent is connected over MCP",
-            State::Busy => "An agent is working over MCP",
+            State::Off => tr("MCP server off"),
+            State::Failed => tr("The MCP server couldn't start"),
+            State::Waiting => tr("MCP server running — no agents yet"),
+            State::Connected => tr("An agent is connected over MCP"),
+            State::Busy => tr("An agent is working over MCP"),
         };
         let connected = matches!(state, State::Connected | State::Busy);
         // Same grays as the machine chip; green, with a dot, once an agent is on.
@@ -185,7 +186,7 @@ impl Studio {
         };
         let w = 26.0 + if connected { 8.0 } else { 0.0 };
         let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 22.0), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "MCP status"));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("MCP status")));
         let popup_id = egui::Id::unique("mcp-popover");
         let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
         if resp.hovered() || open {
@@ -234,14 +235,14 @@ impl Studio {
     fn mcp_body(&mut self, ui: &mut egui::Ui, state: State) {
         let p = pal_ui(ui);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("MCP Server").strong().size(13.0));
+            ui.label(egui::RichText::new(tr("MCP Server")).strong().size(13.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (text, color) = match state {
-                    State::Off => ("Off", p.secondary),
-                    State::Failed => ("Not running", p.error),
-                    State::Waiting => ("Running", p.secondary),
-                    State::Connected => ("Connected", crate::sew::GOOD),
-                    State::Busy => ("Working", p.accent),
+                    State::Off => (tr("Off"), p.secondary),
+                    State::Failed => (tr("Not running"), p.error),
+                    State::Waiting => (tr("Running"), p.secondary),
+                    State::Connected => (tr("Connected"), crate::sew::GOOD),
+                    State::Busy => (tr("Working"), p.accent),
                 };
                 ui.label(egui::RichText::new(text).size(11.5).color(color));
             });
@@ -252,30 +253,30 @@ impl Studio {
                 Some(e) => {
                     let port = self.mcp_ui.port.unwrap_or(crate::mcp::DEFAULT_PORT);
                     ui.label(
-                        egui::RichText::new(format!("Couldn't start on port {port}: {e}"))
+                        egui::RichText::new(tr!("Couldn't start on port {port}: {error}", port = port, error = e))
                             .size(12.0)
                             .color(p.error),
                     );
                     caption(
                         ui,
-                        "Another copy of the studio may be using the port. Quit it, or start \
-                         this one with --mcp-port and another number.",
+                        tr("Another copy of the studio may be using the port. Quit it, or start \
+                         this one with --mcp-port and another number."),
                     );
                 }
                 None => {
-                    ui.label(egui::RichText::new("The MCP server is off.").size(12.0));
+                    ui.label(egui::RichText::new(tr("The MCP server is off.")).size(12.0));
                     caption(
                         ui,
-                        "The studio was started with --no-mcp. Start it without that to let \
-                         agents work on the canvas.",
+                        tr("The studio was started with --no-mcp. Start it without that to let \
+                         agents work on the canvas."),
                     );
                 }
             }
             ui.add_space(space::S);
             caption(
                 ui,
-                "Agents can still work headless, on a document no one sees: \
-                 zigzag-studio --mcp-stdio.",
+                tr("Agents can still work headless, on a document no one sees: \
+                 zigzag-studio --mcp-stdio."),
             );
             return;
         };
@@ -287,18 +288,19 @@ impl Studio {
             .map(|a| a.clone())
             .unwrap_or_default();
 
-        copy_row(ui, "Address", &url);
+        copy_row(ui, tr("Address"), &url);
         caption(
             ui,
-            "Streamable HTTP, on this Mac only. Agents edit the tab in front; every call \
-             is one undo step.",
+            tr("Streamable HTTP, on this Mac only. Agents edit the tab in front; every call \
+             is one undo step."),
         );
 
         section_break(ui);
-        ui.label(egui::RichText::new("Connect").strong().size(12.0));
+        ui.label(egui::RichText::new(tr("Connect")).strong().size(12.0));
         ui.add_space(space::XS);
         let claude = format!("claude mcp add --transport http zigzag {url}");
-        copy_block(ui, "Claude Code", &claude);
+        // (A product's name: not translated.)
+        copy_block(ui, crate::agent::AgentKind::Claude.name(), &claude);
         ui.add_space(space::S);
         let bridge = bridge_path()
             .map(|p| p.display().to_string())
@@ -311,20 +313,20 @@ impl Studio {
         let desktop = format!(
             "{{ \"mcpServers\": {{ \"zigzag\": {{ \"command\": \"{bridge}\"{args} }} }} }}"
         );
-        copy_block(ui, "Claude Desktop and other stdio clients", &desktop);
+        copy_block(ui, tr("Claude Desktop and other stdio clients"), &desktop);
 
         section_break(ui);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Clients").strong().size(12.0));
+            ui.label(egui::RichText::new(tr("Clients")).strong().size(12.0));
             if let Some(t) = activity.last_request {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    caption(ui, format!("last heard {}", ago(t)));
+                    caption(ui, tr!("last heard {ago}", ago = ago(t)));
                 });
             }
         });
         ui.add_space(space::XS);
         if activity.clients.is_empty() {
-            caption(ui, "No agent has connected since the studio opened.");
+            caption(ui, tr("No agent has connected since the studio opened."));
         }
         for c in activity.clients.iter().rev() {
             ui.horizontal(|ui| {
@@ -337,10 +339,10 @@ impl Studio {
                     );
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    caption(ui, ago(c.at)).on_hover_text(format!(
-                        "Connected (initialize) {}. Protocol {}.",
-                        ago(c.at),
-                        if c.protocol.is_empty() {
+                    caption(ui, ago(c.at)).on_hover_text(tr!(
+                        "Connected (initialize) {ago}. Protocol {protocol}.",
+                        ago = ago(c.at),
+                        protocol = if c.protocol.is_empty() {
                             "?"
                         } else {
                             &c.protocol
@@ -352,24 +354,23 @@ impl Studio {
 
         section_break(ui);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Activity").strong().size(12.0));
+            ui.label(egui::RichText::new(tr("Activity")).strong().size(12.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let calls = self.mcp_ui.total;
                 let mut s = format!(
-                    "{} {} · {} requests",
-                    calls,
-                    if calls == 1 { "call" } else { "calls" },
-                    activity.requests
+                    "{} · {}",
+                    trn!("{n} call", "{n} calls", n = calls),
+                    trn!("{n} request", "{n} requests", n = activity.requests)
                 );
                 if self.mcp_ui.errors > 0 {
-                    s = format!("{s} · {} failed", self.mcp_ui.errors);
+                    s = format!("{s} · {}", tr!("{n} failed", n = self.mcp_ui.errors));
                 }
                 caption(ui, s);
             });
         });
         ui.add_space(space::XS);
         if self.mcp_ui.calls.is_empty() {
-            caption(ui, "No tool calls yet.");
+            caption(ui, tr("No tool calls yet."));
         }
         for c in self.mcp_ui.calls.iter().rev().take(8) {
             ui.horizontal(|ui| {
@@ -387,7 +388,7 @@ impl Studio {
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     caption(ui, ago(c.at));
-                    caption(ui, format!("{:.0} ms", c.ms));
+                    caption(ui, tr!("{ms} ms", ms = format!("{:.0}", c.ms)));
                 });
             });
         }
@@ -397,12 +398,12 @@ impl Studio {
         ui.horizontal(|ui| {
             let file = self.agent_log.file().map(std::path::Path::to_path_buf);
             if ui
-                .add_enabled(file.is_some(), egui::Button::new("Show Log").small())
-                .on_hover_text("Every tool call agents have made: when, which tool, what it was asked and what it answered. Kept on this computer.")
+                .add_enabled(file.is_some(), egui::Button::new(tr("Show Log")).small())
+                .on_hover_text(tr("Every tool call agents have made: when, which tool, what it was asked and what it answered. Kept on this computer."))
                 .on_disabled_hover_text(if self.prefs.agent_log {
-                    "Nothing has been logged yet."
+                    tr("Nothing has been logged yet.")
                 } else {
-                    "The log is turned off, in Settings › Agent."
+                    tr("The log is turned off, in Settings › Agent.")
                 })
                 .clicked()
                 && let Some(file) = file
@@ -414,7 +415,7 @@ impl Studio {
         section_break(ui);
         let tools = self.mcp_ui.tools().to_vec();
         let open = self.prefs.fold_open("mcp-tools", false);
-        if crate::theme::fold_header(ui, &format!("Tools ({})", tools.len()), open).clicked() {
+        if crate::theme::fold_header(ui, &tr!("Tools ({n})", n = tools.len()), open).clicked() {
             self.prefs.set_fold("mcp-tools", !open);
         }
         if open {
@@ -436,7 +437,7 @@ fn copy_row(ui: &mut egui::Ui, label: &str, value: &str) {
         caption(ui, label);
         ui.label(egui::RichText::new(value).size(12.0).monospace());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Copy").clicked() {
+            if ui.small_button(tr("Copy")).clicked() {
                 ui.ctx().copy_text(value.to_string());
             }
         });
@@ -450,8 +451,8 @@ pub(crate) fn copy_block(ui: &mut egui::Ui, label: &str, text: &str) {
         caption(ui, label);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
-                .small_button("Copy")
-                .on_hover_text(format!("Copy: {text}"))
+                .small_button(tr("Copy"))
+                .on_hover_text(tr!("Copy: {text}", text = text))
                 .clicked()
             {
                 ui.ctx().copy_text(text.to_string());

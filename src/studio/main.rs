@@ -31,6 +31,9 @@ mod eyedropper;
 mod file_dialog;
 mod flyout;
 mod fonts;
+// (Read by its tests and, through docs/glossary.json, the website.)
+#[allow(dead_code)]
+mod glossary;
 mod gpu;
 mod history;
 mod icons;
@@ -39,6 +42,7 @@ mod kits;
 mod lasso;
 mod layout;
 mod lettering;
+mod library;
 mod lights;
 mod link;
 mod machine;
@@ -54,11 +58,14 @@ mod pen;
 mod perf_bench;
 mod plan_keep;
 mod planner;
+mod platform;
 mod profile;
 mod recent;
+mod render_bench;
 mod review;
 mod rotate;
 mod session;
+mod language;
 mod settings;
 mod sew;
 mod shapes;
@@ -75,12 +82,14 @@ mod taskbar;
 mod theme;
 mod threads;
 mod tools;
+mod touch;
 mod trace_ui;
 mod ui_scale;
 mod units;
 mod update;
 mod view_tools;
 mod widgets;
+mod wlan;
 
 /// Runs `cmd` without a console window of its own. ZigZag is a window app
 /// on Windows (above), so a console program it starts (curl, claude, codex)
@@ -124,6 +133,7 @@ const USAGE: &str = "usage: zigzag-studio [design.svg | zigzag://open?url=… ..
 With ZigZag running already, the files open as tabs in its window instead.";
 
 fn main() -> eframe::Result {
+    gpu::bench::start();
     attach_console();
     // A failure that stops ZigZag leaves a log to report (see `crash`).
     crash::install();
@@ -165,6 +175,10 @@ fn main() -> eframe::Result {
             Some(s) if link::is_link(s) => links.push(s.to_string()),
             _ => paths.push(std::path::PathBuf::from(a)),
         }
+    }
+    // (No agent server where no program could call it.)
+    if !platform::PROGRAMS {
+        mcp_port = None;
     }
     // Only one window: with ZigZag running already, it opens these files
     // and this launch is done (see `instance`). Not without a window, nor
@@ -231,11 +245,18 @@ fn main() -> eframe::Result {
     }
     #[cfg(target_os = "macos")]
     link::listen_for_apple_events();
-    let options = eframe::NativeOptions {
-        renderer: eframe::Renderer::Glow,
+    let prefs = settings::Prefs::load();
+    // The interface's language, before anything is said in it (the first
+    // status line, a restored session's): Settings', the installer's, or
+    // the system's. (Not headless, above: everything there is for agents.)
+    language::apply(prefs.language.as_deref());
+    // wgpu or OpenGL, as chosen in Settings (or by ZIGZAG_RENDERER).
+    let renderer = gpu::launch_renderer(prefs.renderer);
+    let mut options = eframe::NativeOptions {
+        renderer: renderer.eframe(),
         viewport: {
             // Room for the layout at the interface size in Settings.
-            let (first, min) = ui_scale::first_window(settings::Prefs::load().ui_size);
+            let (first, min) = ui_scale::first_window(prefs.ui_size);
             let v = eframe::egui::ViewportBuilder::default()
                 .with_title("ZigZag")
                 .with_app_id("zigzag-studio")
@@ -254,13 +275,111 @@ fn main() -> eframe::Result {
         },
         ..Default::default()
     };
-    eframe::run_native(
+    // The render bench measures frames as fast as they come, not the
+    // display's refresh rate.
+    if render_bench::unpaced() {
+        options.glow_options.vsync = false;
+        #[cfg(feature = "wgpu")]
+        {
+            options.wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
+        }
+    }
+    // Frames wgpu may queue ahead (eframe's default is 1, low latency).
+    #[cfg(feature = "wgpu")]
+    if let Some(n) = std::env::var("ZIGZAG_WGPU_LATENCY")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        options.wgpu_options.surface.desired_maximum_frame_latency = Some(n);
+    }
+    let started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let up = started.clone();
+    let result = eframe::run_native(
         "ZigZag",
         options,
         Box::new(move |cc| {
+            up.store(true, std::sync::atomic::Ordering::SeqCst);
             Ok(Box::new(app::Studio::new(
                 cc, paths, select, mcp_port, inbox,
             )))
         }),
-    )
+    );
+    // The renderer couldn't make its device or context, so the window
+    // never opened: ZigZag starts again with the other one (a process can
+    // make only one event loop), saying why in the status bar. Once only.
+    if let Err(e) = &result
+        && !started.load(std::sync::atomic::Ordering::SeqCst)
+        && std::env::var_os(gpu::FALLBACK_ENV).is_none()
+        && gpu::HAS_WGPU
+        && let Ok(exe) = std::env::current_exe()
+    {
+        let other = renderer.other();
+        eprintln!(
+            "{} couldn't start ({e}); trying {}.",
+            gpu::label(renderer),
+            gpu::label(other)
+        );
+        let status = std::process::Command::new(exe)
+            .args(std::env::args_os().skip(1))
+            // (Files the Finder asked to open came as an event to this
+            // process, not as arguments: handed on as arguments.)
+            .args(open_documents::take())
+            .env("ZIGZAG_RENDERER", other.id())
+            .env(
+                gpu::FALLBACK_ENV,
+                format!(
+                    "Drawn with {}: {} couldn't start ({e}).",
+                    gpu::label(other),
+                    gpu::label(renderer)
+                ),
+            )
+            .status();
+        if let Ok(s) = status {
+            std::process::exit(s.code().unwrap_or(1));
+        }
+    }
+    result
+}
+
+/// The renderer Settings' Automatic comes to on each system (`os` as
+/// `std::env::consts::OS`), from comparing the two on the same machine
+/// (`render_bench`).
+pub fn automatic_renderer(os: &str) -> gpu::Renderer {
+    match os {
+        // No OpenGL there.
+        "ios" => gpu::Renderer::Wgpu,
+        // On Apple Silicon (2026-11-27) the stitches take the same GPU
+        // time either way, but wgpu's frames take 2-3 ms more CPU and it
+        // starts about 0.25 s later: OpenGL stays.
+        "macos" => gpu::Renderer::OpenGl,
+        // Not measured: OpenGL, as before.
+        _ => gpu::Renderer::OpenGl,
+    }
+}
+
+#[cfg(test)]
+mod renderer_tests {
+    use super::*;
+    use settings::RendererChoice;
+
+    #[test]
+    fn automatic_picks_a_renderer_for_each_system() {
+        assert_eq!(automatic_renderer("macos"), gpu::Renderer::OpenGl);
+        assert_eq!(automatic_renderer("ios"), gpu::Renderer::Wgpu);
+        assert_eq!(automatic_renderer("windows"), gpu::Renderer::OpenGl);
+        assert_eq!(automatic_renderer("linux"), gpu::Renderer::OpenGl);
+        assert_eq!(automatic_renderer("freebsd"), gpu::Renderer::OpenGl);
+        // A choice made in Settings stands; Automatic is this system's.
+        let here = automatic_renderer(std::env::consts::OS);
+        let has = |r| {
+            if gpu::HAS_WGPU {
+                r
+            } else {
+                gpu::Renderer::OpenGl
+            }
+        };
+        assert_eq!(gpu::resolve(RendererChoice::Automatic), has(here));
+        assert_eq!(gpu::resolve(RendererChoice::OpenGl), gpu::Renderer::OpenGl);
+        assert_eq!(gpu::resolve(RendererChoice::Wgpu), has(gpu::Renderer::Wgpu));
+    }
 }

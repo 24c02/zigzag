@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.1.13 — 2026-11-28
+
+- Send to Machine: Brother and Baby Lock machines with Wireless LAN
+  (SE700, SE2000, PE900, Innov-is and others) take a design over your
+  network, and ones plugged in by their USB cable take it as a drive.
+  The window finds the machine, checks the design fits its field and
+  memory, sends it in the machine's format and says where it is on the
+  machine. Machines connected to before are remembered, and one can be
+  added by its address in Settings › Machines. Not yet tried with a
+  real machine.
+- 59 more machines (Brother, Baby Lock, BERNINA, bernette, Janome, Elna,
+  Husqvarna Viking, PFAFF, Singer, Melco, Tajima, Ricoma), chosen by
+  brand. Settings › Machines lists your machines: add one with +, rename
+  it by clicking its name, and tick one as the default ZigZag starts on.
+- The machine is the app's, not each file's: choosing one sets every
+  open design up for it, and a file is set up for it as it opens.
+- Cloud designs: File › Save to Cloud keeps a design in your zigzag.diy
+  account and File › Open from Cloud… opens it on any computer signed
+  in. A design changed in both places asks which to keep, and the other
+  is kept beside it.
+- ZigZag in eleven more languages: German, French, Spanish, Italian,
+  Brazilian Portuguese, Dutch, Polish, Turkish, Japanese, Simplified
+  Chinese and Korean, in Settings › General › Language and the Windows
+  installer. Lengths can be typed with a decimal comma.
+- A Compact layout (Settings › General › Layout) with slimmer bars and
+  narrower panels, and two-finger pan and pinch on touch screens.
+- Stitch panel: the stitch types sit in one row with the rest behind
+  "…", can be dragged into your own order, and the one in use, clicked
+  again, turns stitching off.
+- Thread charts: Madeira Polyneon joins Brother and Janome (425
+  threads). Charts run as a rainbow or by number, each maker's whole
+  chart is a palette, and a thread keeps the name of the chart it's
+  from whichever chart is showing.
+- Lettering in a font another computer hasn't got is set there in one
+  like it (serif, sans, script or monospace), and Share says which
+  fonts only this computer has.
+- A saved design's canvas is the size of its hoop, so it opens whole in
+  other apps.
+- macOS: files opened from the Finder (double-click, Open With, the
+  Dock) open as tabs.
+- An EXP is exported with BERNINA's `.inf` thread colors beside it.
+- Settings › General › Renderer chooses what draws the window (Metal,
+  DirectX or Vulkan, or OpenGL); if one can't start, ZigZag starts
+  again with the other.
+- Help › Getting Started and Tools Glossary open the guides on
+  zigzag.diy.
+- File › Send to Skitch… is now Send to Machine…; agents have
+  `send_to_machine` (with `host` or `drive`), and the command line has
+  `zigzag wlan find | info | send` and `zigzag usb list | send`.
+
+[Full release notes](packaging/releases/0.1.13.md)
+· [Downloads](https://github.com/simpsoka/zigzag/releases/tag/v0.1.13)
+
 ## 0.1.12 — 2026-11-25
 
 - A machine file placed with File › Place comes in as one group named

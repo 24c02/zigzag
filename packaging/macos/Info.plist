@@ -10,6 +10,25 @@
 	<string>dev.zigzag.studio</string>
 	<key>CFBundleExecutable</key>
 	<string>zigzag-studio</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<!-- The languages ZigZag is translated into (zigzag::i18n::LANGUAGES):
+	     the system's own dialogs and menu items follow it into them. -->
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>de</string>
+		<string>fr</string>
+		<string>es</string>
+		<string>it</string>
+		<string>pt-BR</string>
+		<string>nl</string>
+		<string>pl</string>
+		<string>tr</string>
+		<string>ja</string>
+		<string>zh-Hans</string>
+		<string>ko</string>
+	</array>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundlePackageType</key>
@@ -30,6 +49,8 @@
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>ZigZag uses Bluetooth to send designs to your Brother Skitch embroidery machine.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>ZigZag finds embroidery machines with Wi-Fi on your network to send designs to them.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

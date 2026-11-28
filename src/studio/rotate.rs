@@ -37,6 +37,7 @@ use crate::layout::{DragMode, DragMods};
 use eframe::egui::{self, Color32, Key, Pos2, Rect, Shape, Stroke, Vec2};
 use zigzag::document::Document;
 use zigzag::geom::{P, rotate_about};
+use zigzag::i18n::tr;
 
 /// The reference point's target (cyan, as VectorCraft's and the Measure
 /// tool's line), and its half-width on screen (points).
@@ -280,7 +281,7 @@ impl Studio {
             None => None,
         };
         let Some(c) = turning.or_else(|| self.rotate_reference()) else {
-            self.hud(painter, rect, "Click an object to rotate it");
+            self.hud(painter, rect, tr("Click an object to rotate it"));
             return;
         };
         if self.playing {
@@ -307,7 +308,7 @@ impl Studio {
         self.hud(
             painter,
             rect,
-            "Click to set the reference point · drag to rotate · Shift: 45° steps · Option: a copy · Option-click for an exact angle",
+            tr("Click to set the reference point · drag to rotate · Shift: 45° steps · Option: a copy · Option-click for an exact angle"),
         );
     }
 
@@ -338,12 +339,12 @@ impl Studio {
         use crate::dialog;
         let id = egui::Id::unique("rotate-dialog");
         dialog::show(ctx, id, dialog::Place::Top, |ui| {
-            dialog::heading(ui, "Rotate");
+            dialog::heading(ui, tr("Rotate"));
             // (Its label at the dialog's left edge, over the checkboxes,
             // as VectorCraft's field grid has it.)
             ui.horizontal(|ui| {
                 let secondary = crate::theme::pal_ui(ui).secondary;
-                let l = ui.label(egui::RichText::new("Angle").color(secondary));
+                let l = ui.label(egui::RichText::new(tr("Angle")).color(secondary));
                 let r = ui
                     .add_sized(
                         [FIELD_W, 22.0],
@@ -354,7 +355,7 @@ impl Studio {
                             .suffix("°"),
                     )
                     .labelled_by(l.id)
-                    .on_hover_text("A positive angle turns clockwise, as in the Transform panel");
+                    .on_hover_text(tr("A positive angle turns clockwise, as in the Transform panel"));
                 // Its first field has the keyboard as it opens, as
                 // VectorCraft's does: type the angle, Return.
                 if d.fresh {
@@ -363,13 +364,13 @@ impl Studio {
                 }
             });
             ui.add_space(6.0);
-            ui.checkbox(&mut d.copy, "Copy (make a transformed copy)");
+            ui.checkbox(&mut d.copy, tr("Copy (make a transformed copy)"));
             ui.add_space(8.0 - ui.spacing().item_spacing.y);
-            ui.checkbox(&mut d.preview, "Preview");
+            ui.checkbox(&mut d.preview, tr("Preview"));
             dialog::buttons(ui, |ui| {
-                ok = dialog::primary(ui, "OK", true).clicked()
+                ok = dialog::primary(ui, tr("OK"), true).clicked()
                     || ui.input(|i| i.key_pressed(Key::Enter));
-                cancel = dialog::secondary(ui, "Cancel").clicked()
+                cancel = dialog::secondary(ui, tr("Cancel")).clicked()
                     || ui.input(|i| i.key_pressed(Key::Escape));
             });
         });

@@ -22,6 +22,8 @@ use std::path::Path;
 use zigzag::checks::Issue;
 use zigzag::design::{Design, PlanCache};
 use zigzag::document::Document;
+use zigzag::i18n::tr;
+use zigzag::{tr, trn};
 
 /// The height of the tab strip: a panel header's, so the strip and the
 /// docks' first headers line up.
@@ -168,11 +170,23 @@ pub struct TabInfo {
     pub path: Option<std::path::PathBuf>,
 }
 
+/// A document with no name: what agents see it called.
+const UNTITLED: &str = "Untitled";
+
 fn display_name(doc: &Document) -> String {
     if doc.name.is_empty() {
-        "Untitled".into()
+        UNTITLED.into()
     } else {
         doc.name.clone()
+    }
+}
+
+/// A tab's name as it's shown: "Untitled" in the language in use.
+fn shown_name(name: String) -> String {
+    if name == UNTITLED {
+        tr("Untitled").into()
+    } else {
+        name
     }
 }
 
@@ -469,10 +483,10 @@ impl Studio {
             self.forget_review(rec);
             self.agent.forget_document();
             self.session.forget_recovery(rec);
-            self.status = "Closed.".into();
+            self.status = tr("Closed.").into();
             return;
         }
-        let name = self.tab_infos()[i].name.clone();
+        let name = shown_name(self.tab_infos()[i].name.clone());
         if i == self.tabs.active {
             // The next tab to the right comes forward (the left one at the end).
             let next = if i + 1 < self.tab_count() {
@@ -494,7 +508,7 @@ impl Studio {
             self.tabs.active -= 1;
         }
         self.session.forget_recovery(rec);
-        self.status = format!("Closed {name}.");
+        self.status = tr!("Closed {name}.", name = name);
     }
 
     /// Move tab `from` to `to` (both in the order as it is now).
@@ -553,15 +567,16 @@ impl Studio {
                 }
                 let left = self.tab_count() - 1;
                 if left > 0 {
-                    self.status = format!(
-                        "Kept {left} {} with unsaved changes open.",
-                        if left == 1 { "tab" } else { "tabs" }
+                    self.status = trn!(
+                        "Kept {n} tab with unsaved changes open.",
+                        "Kept {n} tabs with unsaved changes open.",
+                        n = left
                     );
                 }
             }
             TabOp::New => {
                 self.new_tab();
-                self.status = "New document.".into();
+                self.status = tr("New document.").into();
             }
             TabOp::Move { from, to } => self.move_tab(from, to),
         }
@@ -578,7 +593,14 @@ impl Studio {
         let strip = ui.max_rect();
         let painter = ui.painter().clone();
         painter.rect_filled(strip, 0.0, p.dock);
-        let infos = self.tab_infos();
+        let infos: Vec<TabInfo> = self
+            .tab_infos()
+            .into_iter()
+            .map(|t| TabInfo {
+                name: shown_name(t.name),
+                ..t
+            })
+            .collect();
         let active = self.tabs.active;
         // The tab whose agent is working shows it (wherever it is).
         let working = self.agent_tab();
@@ -626,7 +648,12 @@ impl Studio {
             let resp = ui.interact(r, id, Sense::click_and_drag());
             let name = &infos[i].name;
             resp.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::Tab, true, is_active, format!("{name} tab"))
+                egui::WidgetInfo::selected(
+                    egui::Role::Tab,
+                    true,
+                    is_active,
+                    tr!("{name} tab", name = name),
+                )
             });
             // The tab being dragged is drawn under the pointer.
             let draw = match (dragging, pointer) {
@@ -660,9 +687,13 @@ impl Studio {
             let xr =
                 Rect::from_center_size(Pos2::new(x_center, draw.center().y), Vec2::splat(16.0));
             let xresp = ui.interact(xr, ui.scope_id().with(("doc-tab-x", i)), Sense::click());
-            let xresp = xresp.on_hover_text("Close Tab");
+            let xresp = xresp.on_hover_text(tr("Close Tab"));
             xresp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Close {name}"))
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    true,
+                    tr!("Close {name}", name = name),
+                )
             });
             // The × shows on the tab in front and under the pointer; an
             // unsaved tab shows a dot there otherwise (as macOS does).
@@ -724,12 +755,12 @@ impl Studio {
                 self.tabs.drag = Some((i, pt.x - r.left()));
             }
             resp.context_menu(|ui| {
-                if ui.button("Close Tab").clicked() {
+                if ui.button(tr("Close Tab")).clicked() {
                     op = Some(TabOp::Close(i));
                     ui.close();
                 }
                 if ui
-                    .add_enabled(infos.len() > 1, egui::Button::new("Close Other Tabs"))
+                    .add_enabled(infos.len() > 1, egui::Button::new(tr("Close Other Tabs")))
                     .clicked()
                 {
                     op = Some(TabOp::CloseOthers(i));
@@ -737,7 +768,7 @@ impl Studio {
                 }
                 if let Some(path) = &infos[i].path {
                     ui.separator();
-                    if ui.button("Copy Path").clicked() {
+                    if ui.button(tr("Copy Path")).clicked() {
                         ui.ctx().copy_text(path.display().to_string());
                         ui.close();
                     }
@@ -776,8 +807,8 @@ impl Studio {
             .shrink2(Vec2::new(3.0, 4.0));
         let presp = ui
             .interact(plus, ui.scope_id().with("doc-tab-new"), Sense::click())
-            .on_hover_text("New Document (⌘N)");
-        presp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "New Tab"));
+            .on_hover_text(tr("New Document (⌘N)"));
+        presp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("New Tab")));
         if presp.hovered() {
             painter.rect_filled(plus, 5.0, p.hover);
         }
@@ -799,9 +830,9 @@ impl Studio {
             .shrink2(Vec2::new(3.0, 4.0));
             let mresp = ui
                 .interact(more, ui.scope_id().with("doc-tabs-more"), Sense::click())
-                .on_hover_text("Show All Open Documents");
+                .on_hover_text(tr("Show All Open Documents"));
             mresp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, "All open documents")
+                egui::WidgetInfo::labeled(egui::Role::Button, true, tr("All open documents"))
             });
             if mresp.hovered() {
                 painter.rect_filled(more, 5.0, p.hover);
@@ -916,22 +947,23 @@ impl Studio {
         }
         let heading = match unsaved.as_slice() {
             [i] => {
-                let name = if *i == self.tabs.active {
+                let name = shown_name(if *i == self.tabs.active {
                     display_name(&self.doc)
                 } else {
                     display_name(&self.tabs.list[*i].doc)
-                };
-                format!("Do you want to save the changes you made to “{name}”?")
+                });
+                tr!("Do you want to save the changes you made to “{name}”?", name = name)
             }
-            many => format!(
-                "{} documents have changes that aren't saved. Save them before quitting?",
-                many.len()
+            many => trn!(
+                "{n} document has changes that aren't saved. Save it before quitting?",
+                "{n} documents have changes that aren't saved. Save them before quitting?",
+                n = many.len()
             ),
         };
         let save = if unsaved.len() == 1 {
-            "Save"
+            tr("Save")
         } else {
-            "Save All"
+            tr("Save All")
         };
         let mut choice = None;
         use crate::dialog;
@@ -943,17 +975,17 @@ impl Studio {
                 dialog::heading(ui, &heading);
                 dialog::body(
                     ui,
-                    "If you don't, nothing is lost: they come back as they are the next time you open ZigZag. Their files stay as they were until you save.",
+                    tr("If you don't, nothing is lost: they come back as they are the next time you open ZigZag. Their files stay as they were until you save."),
                 );
                 dialog::buttons(ui, |ui| {
                     if dialog::primary(ui, save, true).clicked() {
                         choice = Some(Close::Save);
                     }
-                    if dialog::secondary(ui, "Cancel").clicked() {
+                    if dialog::secondary(ui, tr("Cancel")).clicked() {
                         choice = Some(Close::Cancel);
                     }
                     dialog::apart(ui, |ui| {
-                        if dialog::secondary(ui, "Don't Save").clicked() {
+                        if dialog::secondary(ui, tr("Don't Save")).clicked() {
                             choice = Some(Close::Discard);
                         }
                     });
@@ -985,7 +1017,7 @@ impl Studio {
         if !self.tabs.asking {
             return;
         }
-        let name = display_name(&self.doc);
+        let name = shown_name(display_name(&self.doc));
         let mut choice = None;
         use crate::dialog;
         let modal = dialog::show(
@@ -995,18 +1027,18 @@ impl Studio {
             |ui| {
                 dialog::heading(
                     ui,
-                    &format!("Do you want to save the changes you made to “{name}”?"),
+                    &tr!("Do you want to save the changes you made to “{name}”?", name = name),
                 );
-                dialog::body(ui, "Your changes will be lost if you don't save them.");
+                dialog::body(ui, tr("Your changes will be lost if you don't save them."));
                 dialog::buttons(ui, |ui| {
-                    if dialog::primary(ui, "Save", true).clicked() {
+                    if dialog::primary(ui, tr("Save"), true).clicked() {
                         choice = Some(Close::Save);
                     }
-                    if dialog::secondary(ui, "Cancel").clicked() {
+                    if dialog::secondary(ui, tr("Cancel")).clicked() {
                         choice = Some(Close::Cancel);
                     }
                     dialog::apart(ui, |ui| {
-                        if dialog::secondary(ui, "Don't Save").clicked() {
+                        if dialog::secondary(ui, tr("Don't Save")).clicked() {
                             choice = Some(Close::Discard);
                         }
                     });

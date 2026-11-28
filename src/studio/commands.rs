@@ -7,7 +7,9 @@ use crate::shapes::ShapeKind;
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 use zigzag::document::Pathfinder;
 use zigzag::geom::{rotate_about, scale_about, translation};
+use zigzag::i18n::tr;
 use zigzag::params::Kind;
+use zigzag::tr;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
@@ -36,7 +38,11 @@ pub enum Action {
     PrintWorksheet,
     /// File › Share…: a page for the design at zigzag.diy.
     Share,
-    SendToSkitch,
+    /// File › Open from Cloud…: your designs kept online, in your zigzag.diy account.
+    OpenFromCloud,
+    /// File › Save to Cloud: the design in front, into it.
+    SaveToCloud,
+    SendToMachine,
     Undo,
     Redo,
     Copy,
@@ -145,6 +151,10 @@ pub enum Action {
     /// Help › Contact Support…: a message to ZigZag's people, by way of
     /// zigzag.diy (see `support.rs`).
     ContactSupport,
+    /// Help › Getting Started: the beginner's guide on zigzag.diy.
+    GettingStarted,
+    /// Help › Tools Glossary: every tool and stitch type, on zigzag.diy.
+    ToolsGlossary,
     /// Help › ZigZag on GitHub: its page there, in the browser.
     GitHub,
     /// Help › Show Crash Logs: the folder they're kept in.
@@ -256,7 +266,7 @@ pub fn menus() -> Vec<(&'static str, Vec<Entry>)> {
         Sep,
         Item(Action::Kind(Kind::Skip), "Don't Stitch", plain(Key::X)),
     ];
-    vec![
+    let mut all = vec![
         (
             "File",
             vec![
@@ -269,10 +279,12 @@ pub fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Item(Action::Save, "Save", cmd(Key::S)),
                 Item(Action::SaveAs, "Save As…", cmd_shift(Key::S)),
                 Sep,
+                Item(Action::OpenFromCloud, "Open from Cloud…", None),
+                Item(Action::SaveToCloud, "Save to Cloud", None),
                 Item(Action::Share, "Share…", None),
                 Sub("Export", export),
                 Item(Action::PrintWorksheet, "Print Worksheet…", cmd(Key::P)),
-                Item(Action::SendToSkitch, "Send to Skitch…", None),
+                Item(Action::SendToMachine, "Send to Machine…", None),
             ]
             .into_iter()
             // (On a Mac, Quit is in the ZigZag menu: see `native_menu`.)
@@ -517,6 +529,9 @@ pub fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                     vec![UPDATES_ITEM, Sep]
                 };
                 help.extend([
+                    Item(Action::GettingStarted, "Getting Started", None),
+                    Item(Action::ToolsGlossary, "Tools Glossary", None),
+                    Sep,
                     Item(Action::GitHub, "ZigZag on GitHub", None),
                     Item(Action::ReportIssue, "Report an Issue…", None),
                     Item(Action::ContactSupport, "Contact Support…", None),
@@ -529,7 +544,37 @@ pub fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 help
             },
         ),
-    ]
+    ];
+    // Only what this kind of device has.
+    for (_, entries) in &mut all {
+        keep_only(entries, offered);
+    }
+    all
+}
+
+/// Take out of a menu the commands `keep` says no to, and any rule left
+/// with nothing on one side of it.
+fn keep_only(entries: &mut Vec<Entry>, keep: impl Fn(Action) -> bool) {
+    entries.retain(|e| !matches!(e, Item(a, ..) if !keep(*a)));
+    entries.dedup_by(|b, a| matches!((a, b), (Sep, Sep)));
+    while matches!(entries.first(), Some(Sep)) {
+        entries.remove(0);
+    }
+    while matches!(entries.last(), Some(Sep)) {
+        entries.pop();
+    }
+}
+
+/// Whether a command is one this kind of device has (see `platform`):
+/// the agent where agents can run, Check for Updates where ZigZag updates
+/// itself, Quit and the crash logs where an app is quit.
+pub fn offered(a: Action) -> bool {
+    match a {
+        Action::AskAgent | Action::Panel(PanelId::Agent) => crate::platform::PROGRAMS,
+        Action::CheckForUpdates => crate::platform::UPDATES,
+        Action::Quit | Action::CrashLogs => crate::platform::QUITS,
+        _ => true,
+    }
 }
 
 /// Where Help › Report an Issue… goes: a new issue on GitHub, started with
@@ -559,7 +604,9 @@ pub fn issue_url() -> String {
     url
 }
 
-/// Tools, with their single-key shortcuts (handled with the rest).
+/// Tools, with their single-key shortcuts (handled with the rest). The
+/// names are translated where they're shown, as `trc("tool", name)` (the
+/// tool "Type" isn't the menu "Type").
 pub const TOOLS: [(Tool, &str, Key); 12] = [
     (Tool::Select, "Select", Key::V),
     (Tool::Direct, "Direct Selection", Key::A),
@@ -699,9 +746,9 @@ impl Studio {
             | Action::CleanUp
             | Action::SimplifyDesign => !self.doc.shapes.is_empty(),
             Action::Export(_) | Action::PrintWorksheet | Action::PlayPause => has_design,
-            Action::Share => !self.doc.shapes.is_empty(),
+            Action::Share | Action::SaveToCloud => !self.doc.shapes.is_empty(),
             // (Only for a machine ZigZag sends to.)
-            Action::SendToSkitch => has_design && self.sends_direct(),
+            Action::SendToMachine => has_design && self.sends_direct(),
             Action::FlipH
             | Action::FlipV
             | Action::RotateLeft
@@ -784,7 +831,7 @@ impl Studio {
         match a {
             Action::New => {
                 self.new_tab();
-                self.status = "New document.".into();
+                self.status = tr("New document.").into();
             }
             Action::CloseTab => {
                 // The last, empty tab: ⌘W closes the window, as on macOS.
@@ -810,10 +857,10 @@ impl Studio {
                 exts.extend(zigzag::formats::READABLE_FORMATS);
                 exts.extend(zigzag::trace::IMAGE_FORMATS);
                 let req = crate::file_dialog::Request::open()
-                    .filter("Designs", &exts)
-                    .filter("SVG artwork", &["svg"])
-                    .filter("Images to trace", &zigzag::trace::IMAGE_FORMATS)
-                    .filter("Machine files", &zigzag::formats::READABLE_FORMATS);
+                    .filter(tr("Designs"), &exts)
+                    .filter(tr("SVG artwork"), &["svg"])
+                    .filter(tr("Images to trace"), &zigzag::trace::IMAGE_FORMATS)
+                    .filter(tr("Machine files"), &zigzag::formats::READABLE_FORMATS);
                 self.file_dialog(req, crate::file_dialog::Then::Open);
             }
             Action::OpenRecent(i) => {
@@ -825,7 +872,7 @@ impl Studio {
                 } else {
                     // Moved or deleted since: not offered again.
                     self.recent.forget(&path);
-                    self.status = format!("{} isn't there any more.", path.display());
+                    self.status = tr!("{file} isn't there any more.", file = path.display());
                 }
             }
             Action::ClearRecent => self.recent.clear(),
@@ -835,9 +882,9 @@ impl Studio {
                 let mut all = exts.clone();
                 all.extend(zigzag::formats::READABLE_FORMATS);
                 let req = crate::file_dialog::Request::open()
-                    .filter("Artwork and machine files", &all)
-                    .filter("Artwork", &exts)
-                    .filter("Machine files", &zigzag::formats::READABLE_FORMATS);
+                    .filter(tr("Artwork and machine files"), &all)
+                    .filter(tr("Artwork"), &exts)
+                    .filter(tr("Machine files"), &zigzag::formats::READABLE_FORMATS);
                 self.file_dialog(req, crate::file_dialog::Then::Place);
             }
             Action::Save => {
@@ -851,7 +898,9 @@ impl Studio {
             Action::Export(ext) => self.export_dialog(ext),
             Action::PrintWorksheet => self.print_worksheet(),
             Action::Share => self.open_share(),
-            Action::SendToSkitch => self.send_action(),
+            Action::OpenFromCloud => self.open_library(),
+            Action::SaveToCloud => self.save_to_library(),
+            Action::SendToMachine => self.send_action(),
             Action::Undo => self.pending_history = Some(History::Undo),
             Action::Redo => self.pending_history = Some(History::Redo),
             Action::Copy => self.copy_selected(),
@@ -936,9 +985,10 @@ impl Studio {
             Action::CopySettings => {
                 if let Some(i) = self.sel_index() {
                     self.layout.settings_clip = Some(self.doc.shapes[i].params.clone());
-                    self.status =
-                        "Stitch settings copied. Select other objects and Paste Stitch Settings."
-                            .into();
+                    self.status = tr(
+                        "Stitch settings copied. Select other objects and Paste Stitch Settings.",
+                    )
+                    .into();
                 }
             }
             Action::PasteSettings => self.paste_settings(),
@@ -967,6 +1017,8 @@ impl Studio {
             Action::Settings => self.open_settings(self.settings_ui.section),
             Action::ReportIssue => crate::sew::open_url(&issue_url()),
             Action::ContactSupport => self.open_support(),
+            Action::GettingStarted => crate::sew::open_url(crate::about::GETTING_STARTED_URL),
+            Action::ToolsGlossary => crate::sew::open_url(crate::about::TOOLS_GLOSSARY_URL),
             Action::GitHub => crate::sew::open_url(crate::about::GITHUB_URL),
             Action::CrashLogs => self.show_crash_logs(),
             Action::About => self.about = true,
@@ -995,14 +1047,15 @@ impl Studio {
                 self.view_tools.density = !self.view_tools.density;
                 if self.view_tools.density {
                     let m = self.density_map();
+                    let peak = format!("{:.1}", m.peak());
                     self.status = if m.heavy_cells() == 0 {
-                        format!("No heavy spots: at most {:.1} stitches per mm².", m.peak())
+                        tr!("No heavy spots: at most {peak} stitches per mm².", peak = peak)
                     } else {
-                        format!(
-                            "Yellow to red: {} to {} stitches per mm² and up (peak {:.1}). Two fills on top of each other, or dense satin over fill, get there.",
-                            crate::density::HEAVY,
-                            crate::density::TOO_HEAVY,
-                            m.peak()
+                        tr!(
+                            "Yellow to red: {heavy} to {too_heavy} stitches per mm² and up (peak {peak}). Two fills on top of each other, or dense satin over fill, get there.",
+                            heavy = crate::density::HEAVY,
+                            too_heavy = crate::density::TOO_HEAVY,
+                            peak = peak
                         )
                     };
                 }
@@ -1179,7 +1232,7 @@ impl Studio {
             ui.visuals_mut().button_frame = false;
             ui.spacing_mut().item_spacing.x = 12.0;
             for (title, entries) in menus() {
-                ui.menu_button(title, |ui| self.menu_entries(ui, &ctx, &entries));
+                ui.menu_button(tr(title), |ui| self.menu_entries(ui, &ctx, &entries));
             }
         });
     }
@@ -1219,12 +1272,12 @@ impl Studio {
                     ui.separator();
                 }
                 Sub(title, v) => {
-                    ui.menu_button(row(false, title), |ui| {
+                    ui.menu_button(row(false, tr(*title)), |ui| {
                         self.menu_entries(ui, ctx, v)
                     });
                 }
                 RecentMenu => {
-                    ui.menu_button(row(false, RECENT_TITLE), |ui| {
+                    ui.menu_button(row(false, tr(RECENT_TITLE)), |ui| {
                         ui.set_min_width(220.0);
                         for (i, label) in self.recent.labels().into_iter().enumerate() {
                             let full = self.recent.files()[i].display().to_string();
@@ -1236,7 +1289,7 @@ impl Studio {
                         if !self.recent.files().is_empty() {
                             ui.separator();
                         }
-                        let clear = egui::Button::new(CLEAR_RECENT);
+                        let clear = egui::Button::new(tr(CLEAR_RECENT));
                         if ui
                             .add_enabled(self.action_enabled(Action::ClearRecent), clear)
                             .clicked()
@@ -1250,7 +1303,7 @@ impl Studio {
                     // The check is drawn, not typed: the fallback UI fonts
                     // (Arial on Windows) have no ✓ and show a box instead.
                     let checked = self.action_checked(*a).unwrap_or(false);
-                    let mut b = egui::Button::new(row(checked, label));
+                    let mut b = egui::Button::new(row(checked, tr(*label)));
                     if let Some(sc) = sc {
                         b = b.shortcut_text(ctx.format_shortcut(&sc.egui()));
                     }
@@ -1282,6 +1335,47 @@ const MENU_CHECK: f32 = 12.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_menu_without_some_commands_has_no_stray_rules() {
+        // As on a device with no agents, no Quit and its own updates.
+        let gone = |a: Action| {
+            matches!(
+                a,
+                Action::AskAgent
+                    | Action::Panel(PanelId::Agent)
+                    | Action::CheckForUpdates
+                    | Action::Quit
+                    | Action::CrashLogs
+                    | Action::About
+            )
+        };
+        let mut left = 0;
+        for (title, mut entries) in menus() {
+            // (Whatever the menus are on the computer the test runs on:
+            // the Mac's keep Quit and About elsewhere.)
+            entries.extend([Sep, QUIT_ITEM, Sep, Sep, UPDATES_ITEM]);
+            entries.insert(0, ABOUT_ITEM);
+            keep_only(&mut entries, |a| !gone(a));
+            assert!(!entries.is_empty(), "{title}");
+            assert!(
+                !entries.iter().any(|e| matches!(e, Item(a, ..) if gone(*a))),
+                "{title}"
+            );
+            assert!(!matches!(entries.first(), Some(Sep)), "{title}");
+            assert!(!matches!(entries.last(), Some(Sep)), "{title}");
+            assert!(
+                !entries.windows(2).any(|w| matches!(w, [Sep, Sep])),
+                "{title}"
+            );
+            left += entries.len();
+        }
+        assert!(left > 60, "the rest is all still there: {left}");
+        // And everything is offered where the tests run.
+        for a in [Action::AskAgent, Action::Quit, Action::CheckForUpdates] {
+            assert!(offered(a));
+        }
+    }
 
     /// Where `text` is drawn in the last frame, from its painted shapes.
     fn text_left(h: &egui_kittest::Harness<'_, crate::app::Studio>, text: &str) -> Option<f32> {
@@ -1367,7 +1461,8 @@ mod tests {
         assert_eq!(help.0, "Help");
         let has = |a: Action| help.1.iter().any(|e| matches!(e, Item(x, _, _) if *x == a));
         assert!(has(Action::ReportIssue) && has(Action::GitHub) && has(Action::CrashLogs));
-        assert!(has(Action::ContactSupport));
+        assert!(has(Action::ContactSupport) && has(Action::GettingStarted));
+        assert!(has(Action::ToolsGlossary));
         // About is in Help where there's no app menu for it: once, anywhere.
         assert_eq!(has(Action::About), !cfg!(target_os = "macos"));
         assert_eq!(

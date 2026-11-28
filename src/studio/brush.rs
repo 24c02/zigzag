@@ -10,6 +10,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 use zigzag::bezier;
 use zigzag::geom::P;
 use zigzag::params::Kind;
+use zigzag::{i18n::tr, tr};
 
 pub struct BrushState {
     /// Satin or Run.
@@ -22,6 +23,14 @@ pub struct BrushState {
     pub smooth_tool: f64,
     /// The stroke being painted (design units).
     samples: Vec<P>,
+}
+
+impl BrushState {
+    /// Drop the stroke being painted (or smoothed, or erased), nothing
+    /// drawn.
+    pub(crate) fn call_off(&mut self) {
+        self.samples.clear();
+    }
 }
 
 impl Default for BrushState {
@@ -110,7 +119,7 @@ impl Studio {
         self.hud(
             painter,
             rect,
-            "Paint a line: it's smoothed and sewn as satin (or a run) · end where you began to close it · Smoothness and width in the bar above",
+            tr("Paint a line: it's smoothed and sewn as satin (or a run) · end where you began to close it · Smoothness and width in the bar above"),
         );
         self.brush_options(ui.ctx(), ui.make_persistent_id("brush-options"), rect);
     }
@@ -144,18 +153,23 @@ impl Studio {
         }) {
             Ok(()) => {
                 self.set_selection(&[idx]);
-                self.status = match kind {
-                    Kind::Satin => format!(
-                        "Painted a {}satin line {width:.1} mm wide ({n} points).",
-                        if closed { "closed " } else { "" }
+                let width = format!("{width:.1}");
+                self.status = match (kind, closed) {
+                    (Kind::Satin, false) => tr!(
+                        "Painted a satin line {width} mm wide ({n} points).",
+                        width = width,
+                        n = n
                     ),
-                    _ => format!(
-                        "Painted a {}running-stitch line ({n} points).",
-                        if closed { "closed " } else { "" }
+                    (Kind::Satin, true) => tr!(
+                        "Painted a closed satin line {width} mm wide ({n} points).",
+                        width = width,
+                        n = n
                     ),
+                    (_, false) => tr!("Painted a running-stitch line ({n} points).", n = n),
+                    (_, true) => tr!("Painted a closed running-stitch line ({n} points).", n = n),
                 };
             }
-            Err(e) => self.status = format!("Couldn't add the line: {e:#}"),
+            Err(e) => self.status = tr!("Couldn't add the line: {error}", error = format!("{e:#}")),
         }
     }
 
@@ -183,11 +197,11 @@ impl Studio {
                                 ui,
                                 "brush-kind",
                                 &mut self.brush.kind,
-                                &[(Kind::Satin, "Satin"), (Kind::Run, "Run")],
+                                &[(Kind::Satin, tr("Satin")), (Kind::Run, tr("Run"))],
                             );
                             if self.brush.kind == Kind::Satin {
                                 crate::theme::keep_together(ui, "width", |ui| {
-                                    label(ui, "Width");
+                                    label(ui, tr("Width"));
                                     ui.add(
                                         egui::DragValue::new(&mut self.brush.width_mm)
                                             .range(0.5..=8.0)
@@ -195,16 +209,16 @@ impl Studio {
                                             .fixed_decimals(1)
                                             .suffix(" mm"),
                                     )
-                                    .on_hover_text("Satin column width. Keep it under 7 mm.");
+                                    .on_hover_text(tr("Satin column width. Keep it under 7 mm."));
                                 });
                             }
                             crate::theme::keep_together(ui, "smoothness", |ui| {
-                                label(ui, "Smoothness");
+                                label(ui, tr("Smoothness"));
                                 ui.add(
                                     egui::Slider::new(&mut self.brush.smoothness, 0.0..=100.0)
                                         .show_value(false),
                                 )
-                                .on_hover_text("How much of the hand's wobble is taken out");
+                                .on_hover_text(tr("How much of the hand's wobble is taken out"));
                             });
                         });
                     });

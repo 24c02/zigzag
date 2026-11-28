@@ -37,9 +37,10 @@ use crate::app::Studio;
 use crate::share::{Api, Cred};
 
 /// The keys that follow you.
-pub const KEYS: [&str; 6] = [
+pub const KEYS: [&str; 7] = [
     "machines",
     "machines.current",
+    "machines.default",
     "palettes",
     "threads.chart",
     "share.defaults",
@@ -193,11 +194,9 @@ impl Studio {
         match key {
             "machines" => self.machines.mine_json(),
             "machines.current" => json!(self.machines.current),
+            "machines.default" => json!(self.machines.default),
             "palettes" => self.palettes.to_json(),
-            "threads.chart" => json!(match self.prefs.thread_chart {
-                crate::threads::Brand::Brother => "brother",
-                crate::threads::Brand::Janome => "janome",
-            }),
+            "threads.chart" => json!(self.prefs.thread_chart.id()),
             "share.defaults" => self.prefs.share_defaults.clone().unwrap_or(Value::Null),
             "lettering.font" => json!(self.prefs.last_font),
             _ => Value::Null,
@@ -217,16 +216,22 @@ impl Studio {
                     self.machines.save();
                 }
             }
+            "machines.default" => {
+                let id = v.as_str().filter(|id| self.machines.find(id).is_some());
+                if v.is_null() || id.is_some() {
+                    self.machines.default = id.map(str::to_string);
+                    self.machines.save();
+                }
+            }
             "palettes" => {
                 self.palettes.set_from_json(v);
                 self.palettes.save();
             }
             "threads.chart" => {
-                let b = if v.as_str() == Some("janome") {
-                    crate::threads::Brand::Janome
-                } else {
-                    crate::threads::Brand::Brother
-                };
+                let b = v
+                    .as_str()
+                    .and_then(crate::threads::Brand::from_id)
+                    .unwrap_or_default();
                 self.set_thread_chart(b);
             }
             "share.defaults" => {

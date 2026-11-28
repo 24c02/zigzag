@@ -12,6 +12,10 @@ use zigzag::formats::pen::PenData;
 use zigzag::machine::protocol::{self, MachineInfo, PatternInfo, Progress, Status};
 use zigzag::machine::session::{NotFound, NotPaired, Session, Transport};
 use zigzag::machine::sim::Sim;
+use zigzag::{
+    i18n::{tr, trc},
+    tr,
+};
 
 /// Where the connection is.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -46,7 +50,7 @@ pub struct Snapshot {
     pub uuid: Option<[u8; 16]>,
     /// Sending a design: how far.
     pub upload: Option<f32>,
-    /// A command in flight ("Sending", "Starting"…).
+    /// A command in flight ("Sending", "Starting"…), in the language in use.
     pub doing: Option<&'static str>,
     /// The last command that didn't work.
     pub problem: Option<String>,
@@ -314,7 +318,10 @@ fn ble_link() -> anyhow::Result<Box<dyn Transport>> {
 
 #[cfg(not(feature = "ble"))]
 fn ble_link() -> anyhow::Result<Box<dyn Transport>> {
-    anyhow::bail!("This build has no Bluetooth. Rebuild with --features gui,ble.")
+    anyhow::bail!(
+        "{}",
+        tr("This build has no Bluetooth. Rebuild with --features gui,ble.")
+    )
 }
 
 fn worker(rx: Receiver<Cmd>, shared: Arc<Mutex<Snapshot>>, ctx: eframe::egui::Context) {
@@ -380,7 +387,7 @@ fn worker(rx: Receiver<Cmd>, shared: Arc<Mutex<Snapshot>>, ctx: eframe::egui::Co
             Some(cmd) => {
                 let Some(s) = session.as_mut() else {
                     update(&mut |snap| {
-                        snap.problem = Some("Not connected to the machine.".into());
+                        snap.problem = Some(tr("Not connected to the machine.").into());
                         snap.upload = None;
                     });
                     continue;
@@ -388,7 +395,7 @@ fn worker(rx: Receiver<Cmd>, shared: Arc<Mutex<Snapshot>>, ctx: eframe::egui::Co
                 let (doing, r) = match cmd {
                     Cmd::Upload(pen, layout, uuid, trace) => {
                         update(&mut |snap| {
-                            snap.doing = Some("Sending");
+                            snap.doing = Some(trc("task", "Sending"));
                             snap.upload = Some(0.0);
                             snap.problem = None;
                         });
@@ -410,16 +417,16 @@ fn worker(rx: Receiver<Cmd>, shared: Arc<Mutex<Snapshot>>, ctx: eframe::egui::Co
                             });
                         }
                         match r {
-                            Ok(()) if trace => ("Starting the trial run", s.mask_trace()),
-                            r => ("Sending", r),
+                            Ok(()) if trace => (trc("task", "Starting the trial run"), s.mask_trace()),
+                            r => (trc("task", "Sending"), r),
                         }
                     }
-                    Cmd::Trace => ("Starting the trial run", s.mask_trace()),
+                    Cmd::Trace => (trc("task", "Starting the trial run"), s.mask_trace()),
                     Cmd::Sew => {
                         rolled_for = None;
-                        ("Starting", s.start_sewing())
+                        (trc("task", "Starting"), s.start_sewing())
                     }
-                    Cmd::SetStitch(k) => ("Moving the needle", s.set_stitch(k)),
+                    Cmd::SetStitch(k) => (trc("task", "Moving the needle"), s.set_stitch(k)),
                     Cmd::ReadSettings(label) => {
                         let r = s.settings();
                         if let Ok(bytes) = &r {
@@ -427,7 +434,7 @@ fn worker(rx: Receiver<Cmd>, shared: Arc<Mutex<Snapshot>>, ctx: eframe::egui::Co
                             let entry = (label, bytes.clone());
                             update(&mut |snap| snap.settings.push(entry.clone()));
                         }
-                        ("Reading the settings", r.map(|_| ()))
+                        (trc("task", "Reading the settings"), r.map(|_| ()))
                     }
                     Cmd::Delete => {
                         let r = s.delete_pattern();
@@ -439,7 +446,7 @@ fn worker(rx: Receiver<Cmd>, shared: Arc<Mutex<Snapshot>>, ctx: eframe::egui::Co
                                 snap.rolled_back = None;
                             });
                         }
-                        ("Ending the job", r)
+                        (trc("task", "Ending the job"), r)
                     }
                     Cmd::Connect(_) | Cmd::Disconnect => unreachable!(),
                 };
@@ -449,7 +456,9 @@ fn worker(rx: Receiver<Cmd>, shared: Arc<Mutex<Snapshot>>, ctx: eframe::egui::Co
                     snap.problem = r
                         .as_ref()
                         .err()
-                        .map(|e| format!("{doing} didn't work: {e:#}"));
+                        .map(|e| {
+                            tr!("{doing} didn't work: {error}", doing = doing, error = format!("{e:#}"))
+                        });
                 });
             }
             None => {}
