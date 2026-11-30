@@ -289,103 +289,6 @@ impl Document {
         boolean::normalize(&rings, rule)
     }
 
-    /// A new filled shape (design units) in the SVG just before object
-    /// `beside`'s element, inside whatever groups that's in: it's sewn
-    /// where that one is, and belongs where that one does (a layer, a
-    /// group that's been entered). Returns its id; `import` comes after.
-    /// It stays inside only the first `keep` of the groups `beside` is in
-    /// (`None`: all of them): it goes just before whatever holds `beside`
-    /// at that depth. With `line` (a stroke width, mm), it's an unfilled
-    /// line stroked that wide, not a shape.
-    pub(super) fn insert_in(
-        &mut self,
-        path: &BezPath,
-        beside: usize,
-        name: &str,
-        keep: Option<usize>,
-        line: Option<f64>,
-    ) -> Result<String> {
-        let m = self.mm_to_user()?;
-        let paint = match line {
-            Some(w) => format!(
-                "fill=\"none\" stroke=\"#000\" stroke-width=\"{w:.2}\" stroke-linejoin=\"round\" stroke-linecap=\"round\""
-            ),
-            None => "fill=\"#000\" fill-rule=\"evenodd\"".to_string(),
-        };
-        let d = bezier::to_svg_d(&bezier::transform(path, [0.1, 0.0, 0.0, 0.1, 0.0, 0.0]));
-        let (id, at, inside) = {
-            let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
-            let used: HashSet<&str> = doc
-                .descendants()
-                .filter_map(|n| n.attribute("id"))
-                .collect();
-            let mut k = 2;
-            let mut id = format!("{name}_#{k}");
-            while used.contains(id.as_str()) {
-                k += 1;
-                id = format!("{name}_#{k}");
-            }
-            let s = self
-                .shapes
-                .get(beside)
-                .ok_or_else(|| anyhow!("no object {beside}"))?;
-            let n = doc
-                .descendants()
-                .find(|n| n.is_element() && n.attribute("id") == Some(s.id.as_str()))
-                .ok_or_else(|| anyhow!("element {} not found", s.id))?;
-            // What holds it at the depth it's to go in: the element itself,
-            // or the ancestor just inside the last group kept.
-            let n = match keep {
-                None => n,
-                Some(k) => {
-                    let within = k.checked_sub(1).and_then(|k| s.groups.get(k));
-                    n.ancestors()
-                        .filter(|a| a.is_element())
-                        .find(|a| match a.parent_element() {
-                            Some(p) => match within {
-                                Some(g) => p.attribute("id") == Some(g.as_str()),
-                                None => p == doc.root_element(),
-                            },
-                            None => true,
-                        })
-                        .unwrap_or(n)
-                }
-            };
-            // The groups it's in, outermost first, and what they do to
-            // what's inside them.
-            let groups: Vec<_> = n
-                .ancestors()
-                .skip(1)
-                .filter(|a| a.is_element() && *a != doc.root_element())
-                .collect();
-            if groups.iter().any(|g| g.tag_name().name() != "g") {
-                // (Inside something that isn't a plain group: beside the
-                // whole of that, as Pathfinder's results go.)
-                return self.insert_shape_painted(path, Some(beside), name, &paint);
-            }
-            let inside = groups
-                .iter()
-                .rev()
-                .filter_map(|g| g.attribute("transform"))
-                .fold(IDENTITY, |all, t| {
-                    affine_mul(all, super::edit::parse_transform(t))
-                });
-            (id, n.range().start, inside)
-        };
-        let Some(out) = affine_inv(inside) else {
-            return self.insert_shape_painted(path, Some(beside), name, &paint);
-        };
-        self.next_group += 1;
-        let el = format!(
-            "<g id=\"tl-drawing-{}\" transform=\"{}\"><path id=\"{}\" d=\"{d}\" {paint}/></g>\n",
-            self.next_group,
-            super::edit::fmt_matrix(affine_mul(out, m)),
-            super::xml_escape(&id)
-        );
-        self.xml.insert_str(at, &el);
-        Ok(id)
-    }
-
     /// New filled shapes, each beside an object and with a look, read back
     /// in together. Returns their indices.
     fn insert_shapes(
@@ -409,29 +312,126 @@ impl Document {
     }
 
     /// [`Document::insert_shapes`], each new object placed as its [`Made`]
-    /// says.
+    /// says, batched into one XML parse and one linear-time edit pass.
     pub(super) fn insert_made(&mut self, made: Vec<Made>, gone: &[usize]) -> Result<Vec<usize>> {
         // Where each is to be sewn: just before the object it's beside,
         // or, that one being about to go, before the next that stays.
+        let gone_set: HashSet<usize> = gone.iter().copied().collect();
         let before = |i: usize| -> Option<usize> {
             (i..self.shapes.len())
-                .find(|j| !gone.contains(j))
+                .find(|j| !gone_set.contains(j))
                 .map(|j| self.shapes[j].uid)
         };
         let slots: Vec<Option<usize>> = made.iter().map(|m| before(m.beside)).collect();
         let mut looks: Vec<(String, [u8; 3], Params)> = Vec::with_capacity(made.len());
-        for m in made {
-            let id = self.insert_in(&m.path, m.beside, &m.name, m.keep, m.line)?;
-            looks.push((id, m.color, m.params));
+        if !made.is_empty() {
+            let base_m = self.mm_to_user()?;
+            let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::with_capacity(made.len());
+            {
+                let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+                let by_id = super::elements_by_id(&doc);
+                let mut used: HashSet<String> = by_id.keys().map(|s| (*s).to_string()).collect();
+                let mut next_suffix: HashMap<String, usize> = HashMap::new();
+                for m in made {
+                    let paint = match m.line {
+                        Some(w) => format!(
+                            "fill=\"none\" stroke=\"#000\" stroke-width=\"{w:.2}\" stroke-linejoin=\"round\" stroke-linecap=\"round\""
+                        ),
+                        None => "fill=\"#000\" fill-rule=\"evenodd\"".to_string(),
+                    };
+                    let d = bezier::to_svg_d(&bezier::transform(
+                        &m.path,
+                        [0.1, 0.0, 0.0, 0.1, 0.0, 0.0],
+                    ));
+                    let k = next_suffix.entry(m.name.clone()).or_insert(2);
+                    let mut id = format!("{}_#{}", m.name, *k);
+                    while used.contains(&id) {
+                        *k += 1;
+                        id = format!("{}_#{}", m.name, *k);
+                    }
+                    *k += 1;
+                    used.insert(id.clone());
+                    let s = self
+                        .shapes
+                        .get(m.beside)
+                        .ok_or_else(|| anyhow!("no object {}", m.beside))?;
+                    let orig = *by_id
+                        .get(s.id.as_str())
+                        .ok_or_else(|| anyhow!("element {} not found", s.id))?;
+                    // What holds it at the depth it's to go in: the element itself,
+                    // or the ancestor just inside the last group kept.
+                    let n = match m.keep {
+                        None => orig,
+                        Some(k) => {
+                            let within = k.checked_sub(1).and_then(|k| s.groups.get(k));
+                            orig.ancestors()
+                                .filter(|a| a.is_element())
+                                .find(|a| match a.parent_element() {
+                                    Some(p) => match within {
+                                        Some(g) => p.attribute("id") == Some(g.as_str()),
+                                        None => p == doc.root_element(),
+                                    },
+                                    None => true,
+                                })
+                                .unwrap_or(orig)
+                        }
+                    };
+                    // The groups it's in, outermost first, and what they do to
+                    // what's inside them.
+                    let groups: Vec<_> = n
+                        .ancestors()
+                        .skip(1)
+                        .filter(|a| a.is_element() && *a != doc.root_element())
+                        .collect();
+                    let placed = if groups.iter().all(|g| g.tag_name().name() == "g") {
+                        let inside = groups
+                            .iter()
+                            .rev()
+                            .filter_map(|g| g.attribute("transform"))
+                            .fold(IDENTITY, |all, t| {
+                                affine_mul(all, super::edit::parse_transform(t))
+                            });
+                        affine_inv(inside).map(|out| (n.range().start, affine_mul(out, base_m)))
+                    } else {
+                        None
+                    };
+                    let (at, mat) = placed.unwrap_or_else(|| {
+                        let top = orig
+                            .ancestors()
+                            .filter(|a| a.is_element())
+                            .find(|a| a.parent_element().is_some_and(|p| p == doc.root_element()))
+                            .unwrap_or(orig);
+                        (top.range().start, base_m)
+                    });
+                    self.next_group += 1;
+                    let el = format!(
+                        "<g id=\"tl-drawing-{}\" transform=\"{}\"><path id=\"{}\" d=\"{d}\" {paint}/></g>\n",
+                        self.next_group,
+                        super::edit::fmt_matrix(mat),
+                        super::xml_escape(&id)
+                    );
+                    edits.push((at..at, el));
+                    looks.push((id, m.color, m.params));
+                }
+            }
+            self.xml = super::apply_edits(&self.xml, edits);
         }
         if !gone.is_empty() {
             self.delete_many(gone)?;
         }
         let map = self.uid_map(&HashMap::new());
         self.import(&map)?;
-        let mut uids = Vec::with_capacity(looks.len());
+        let mut id_to_idx: HashMap<&str, usize> = HashMap::with_capacity(self.shapes.len());
+        for (i, s) in self.shapes.iter().enumerate() {
+            id_to_idx.entry(s.id.as_str()).or_insert(i);
+        }
+        let mut assigns = Vec::with_capacity(looks.len());
         for (id, color, params) in looks {
-            match self.shapes.iter().position(|s| s.id == id) {
+            assigns.push((id_to_idx.get(id.as_str()).copied(), color, params));
+        }
+        let mut uids = Vec::with_capacity(assigns.len());
+        for (idx, color, params) in assigns {
+            match idx {
                 Some(i) => {
                     self.shapes[i].color = color;
                     self.shapes[i].params = params;
@@ -463,9 +463,15 @@ impl Document {
         }
         self.sync()?;
         let uids: Vec<usize> = uids.into_iter().flatten().collect();
+        let uid_to_idx: HashMap<usize, usize> = self
+            .shapes
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.uid, i))
+            .collect();
         Ok(uids
             .iter()
-            .filter_map(|u| self.shapes.iter().position(|s| s.uid == *u))
+            .filter_map(|u| uid_to_idx.get(u).copied())
             .collect())
     }
 
@@ -478,8 +484,10 @@ impl Document {
             start: None,
             end: None,
             trim: None,
+            join: None,
             trim_before: None,
             stop: None,
+            keep: None,
             ..self.fill_params(i)
         }
     }
@@ -563,7 +571,7 @@ impl Document {
                 let own = &self.shapes[i].params;
                 made[before].3.trim_before = own.trim_before;
                 if let Some(last) = made.last_mut() {
-                    (last.3.trim, last.3.stop) = (own.trim, own.stop);
+                    (last.3.trim, last.3.stop, last.3.join) = (own.trim, own.stop, own.join);
                 }
                 gone.push(i);
             } else {
@@ -585,17 +593,31 @@ impl Document {
     /// nothing between them but more fills in that thread (joining them
     /// then changes nothing about what's sewn over what).
     fn blob_joins(&self, region: &[Polyline], color: [u8; 3], among: &[usize]) -> Vec<usize> {
+        let stroke_ids: HashSet<&str> = self
+            .shapes
+            .iter()
+            .filter(|s| s.part == Part::Stroke && !s.id.is_empty())
+            .map(|s| s.id.as_str())
+            .collect();
         let alike = |i: usize| {
             self.builds(i)
                 && self.shapes[i].color == color
                 && matches!(self.shapes[i].params.kind, None | Some(Kind::Fill))
-                && self.with_outlines(&[i]).len() == 1
+                && (self.shapes[i].id.is_empty()
+                    || !stroke_ids.contains(self.shapes[i].id.as_str()))
         };
+        let region_box = extent(region);
         let touched: Vec<usize> = among
             .iter()
             .copied()
             .filter(|&i| alike(i))
             .filter(|&i| {
+                let Geometry::Fill { rings, .. } = &self.shapes[i].geometry else {
+                    return false;
+                };
+                if !meet(extent(rings), region_box) {
+                    return false;
+                }
                 let both = op(&self.clean_area(i), region, PathOp::Intersect);
                 !parts_kept(&both).is_empty()
             })

@@ -163,7 +163,7 @@ msgstr "Dolgu"
 msgid "Satin"
 msgstr "Saten"
 
-#: src/studio/brush.rs src/studio/commands.rs src/studio/lettering.rs src/studio/widgets.rs
+#: src/studio/brush.rs src/studio/commands.rs src/studio/dock.rs src/studio/lettering.rs src/studio/widgets.rs
 msgid "Run"
 msgstr "Düz Dikiş"
 
@@ -291,7 +291,7 @@ msgstr "Konturu Anahatla"
 msgid "Release Compound Path"
 msgstr "Bileşik Yolu Serbest Bırak"
 
-#: src/studio/commands.rs src/studio/threads.rs
+#: src/studio/commands.rs
 msgid "Simplify…"
 msgstr "Basitleştir…"
 
@@ -331,7 +331,7 @@ msgstr "Dışla"
 msgid "Divide"
 msgstr "Böl"
 
-#: src/document/pathfinder.rs src/studio/commands.rs
+#: src/document/pathfinder.rs src/studio/commands.rs src/studio/dock.rs
 msgid "Trim"
 msgstr "Buda"
 
@@ -363,7 +363,7 @@ msgstr "Grupla"
 msgid "Ungroup"
 msgstr "Grubu Çöz"
 
-#: src/studio/commands.rs src/studio/threads.rs
+#: src/studio/commands.rs
 msgid "Sewing Order"
 msgstr "Dikiş Sırası"
 
@@ -383,7 +383,7 @@ msgstr "Daha Önce Dik"
 msgid "Sew First"
 msgstr "İlk Dik"
 
-#: src/studio/commands.rs src/studio/threads.rs
+#: src/studio/commands.rs src/studio/dock.rs
 msgid "Group Colors"
 msgstr "Renkleri Grupla"
 
@@ -539,6 +539,14 @@ msgstr "Yoğunluk Haritası"
 msgid "Play Stitch-Out"
 msgstr "Dikişi Oynat"
 
+#: src/studio/chrome.rs src/studio/commands.rs
+msgid "Previous Stop"
+msgstr "Önceki duruş"
+
+#: src/studio/chrome.rs src/studio/commands.rs
+msgid "Next Stop"
+msgstr "Sonraki duruş"
+
 #: src/studio/commands.rs
 msgid "Window"
 msgstr "Pencere"
@@ -575,6 +583,10 @@ msgstr "Önceki Belge"
 msgid "Layers"
 msgstr "Katmanlar"
 
+#: src/studio/commands.rs src/studio/dock.rs
+msgid "Sequence"
+msgstr "Sıralama"
+
 #: src/studio/chrome.rs src/studio/commands.rs
 msgid "Issues"
 msgstr "Sorunlar"
@@ -606,6 +618,10 @@ msgstr "Ajan"
 #: src/studio/agent.rs src/studio/commands.rs
 msgid "Help"
 msgstr "Yardım"
+
+#: src/studio/commands.rs
+msgid "What's New in ZigZag"
+msgstr "ZigZag’deki Yenilikler"
 
 #: src/studio/commands.rs
 msgid "Getting Started"
@@ -643,7 +659,7 @@ msgstr "Güncellemeleri Denetle…"
 msgid "Settings…"
 msgstr "Ayarlar…"
 
-#: src/studio/commands.rs
+#: src/studio/commands.rs src/studio/update.rs
 msgid "Quit ZigZag"
 msgstr "ZigZag’dan Çık"
 
@@ -2415,7 +2431,7 @@ msgstr[1] "{n} katman gruplarından çıkarıldı."
 msgid "Couldn't ungroup: {error}"
 msgstr "Grup çözülemedi: {error}"
 
-#: src/studio/app.rs
+#: src/studio/app.rs src/studio/dock.rs
 msgid "Moved {what} in the sewing order."
 msgstr "{what} dikiş sırasında taşındı."
 
@@ -2603,7 +2619,7 @@ msgstr "Yeni bir dolgu boyandı."
 msgid "Couldn't paint that: {error}"
 msgstr "Bu boyanamadı: {error}"
 
-#: src/studio/build_tools.rs src/studio/dock.rs src/studio/layout.rs
+#: src/studio/build_tools.rs src/studio/dock.rs src/studio/layout.rs src/studio/library.rs
 msgid "Size"
 msgstr "Boyut"
 
@@ -2716,7 +2732,7 @@ msgstr "İplik rengini ayarlamak için katman seçin"
 msgid "{agent} (Cmd+K) · working"
 msgstr "{agent} (Cmd+K) · çalışıyor"
 
-#: src/studio/chrome.rs src/studio/sew.rs
+#: src/studio/chrome.rs src/studio/sew.rs src/studio/stitch_bar.rs
 msgid "Pause"
 msgstr "Duraklat"
 
@@ -2729,12 +2745,12 @@ msgid "Play the stitch-out (Space)"
 msgstr "Dikişi oynat (Boşluk)"
 
 #: src/studio/chrome.rs
-msgid "Scrub through the sewing order"
-msgstr "Dikiş sırasında ileri geri gidin"
+msgid "Back to where this stop began (,)"
+msgstr "Bu duruşun başına dön (,)"
 
 #: src/studio/chrome.rs
-msgid "Stitch position"
-msgstr "Dikiş konumu"
+msgid "On to where this stop ends, where the machine stops (.)"
+msgstr "Bu duruşun sonuna, makinenin durduğu yere git (.)"
 
 #: src/studio/chrome.rs
 msgid "Playback speed"
@@ -2750,7 +2766,7 @@ msgid_plural "{n} colors"
 msgstr[0] "{n} renk"
 msgstr[1] "{n} renk"
 
-#: src/studio/chrome.rs src/studio/threads.rs
+#: src/studio/chrome.rs src/studio/dock.rs
 msgid "{n} trim"
 msgid_plural "{n} trims"
 msgstr[0] "{n} kesme"
@@ -2957,6 +2973,30 @@ msgid "List the layers as they sew, the first at the top. Off: what's on top is 
 msgstr "Katmanları dikiliş sırasıyla, ilki en üstte olacak şekilde listeler. Kapalı: Illustrator’daki gibi en üstteki en üstte."
 
 #: src/studio/dock.rs
+msgid "Fewer thread changes, without breaking layering"
+msgstr "Katman düzenini bozmadan daha az iplik değişimi"
+
+#: src/studio/dock.rs
+msgid "Collapse All"
+msgstr "Tümünü Daralt"
+
+#: src/studio/dock.rs
+msgid "The color blocks alone"
+msgstr "Yalnızca renk blokları"
+
+#: src/studio/dock.rs
+msgid "Expand All"
+msgstr "Tümünü Genişlet"
+
+#: src/studio/dock.rs
+msgid "Reset Sequence Order"
+msgstr "Sıralamayı Sıfırla"
+
+#: src/studio/dock.rs
+msgid "Sew layers of one thread the shortest way round again, where you've put them in an order of your own."
+msgstr "Kendi sıranıza koyduğunuz aynı iplikteki katmanları yeniden en kısa yoldan dik."
+
+#: src/studio/dock.rs
 msgid "Auto-Adjust"
 msgstr "Otomatik Ayarla"
 
@@ -3005,6 +3045,14 @@ msgid "Hide Panel"
 msgstr "Paneli Gizle"
 
 #: src/studio/dock.rs
+msgid "Always Show Trims"
+msgstr "Kesmeleri Hep Göster"
+
+#: src/studio/dock.rs
+msgid "Show on every row, all the time, what the thread does after its object: cut, sewn on, jumped, stopped. Off: the ones you set, and the rest for the row you point at or select."
+msgstr "Her satırda, her zaman, ipliğin nesneden sonra ne yaptığını gösterir: kesme, dikerek devam, atlama, durma. Kapalı: senin ayarladıkların, geri kalanı da üzerine geldiğin veya seçtiğin satırda."
+
+#: src/studio/dock.rs
 msgid "{panel} panel height"
 msgstr "{panel} paneli yüksekliği"
 
@@ -3025,8 +3073,62 @@ msgid "Agent panel divider"
 msgstr "Ajan paneli ayırıcısı"
 
 #: src/studio/dock.rs
+msgid "Not sewn"
+msgstr "Dikilmiyor"
+
+#: src/studio/dock.rs
+msgid "{thread} · stop"
+msgstr "{thread} · dur"
+
+#: src/studio/dock.rs
+msgid "Already sewn in the order selected."
+msgstr "Zaten seçilen sırayla dikiliyor."
+
+#: src/studio/dock.rs
+msgid "Back 1 Color"
+msgstr "1 Renk Geri"
+
+#: src/studio/dock.rs
+msgid "Sew the selection one color block earlier"
+msgstr "Seçimi bir renk bloğu önce dik"
+
+#: src/studio/dock.rs
+msgid "Forward 1 Color"
+msgstr "1 Renk İleri"
+
+#: src/studio/dock.rs
+msgid "Sew the selection one color block later"
+msgstr "Seçimi bir renk bloğu sonra dik"
+
+#: src/studio/dock.rs
+msgid "Sequence by Selection"
+msgstr "Seçime Göre Sırala"
+
+#: src/studio/dock.rs
+msgid "Sew the selected layers one after another, in the order you selected them"
+msgstr "Seçili katmanları, seçtiğiniz sırayla art arda dik"
+
+#: src/studio/dock.rs
+msgid "Layers of one thread are sewn the shortest way round again."
+msgstr "Aynı iplikteki katmanlar yeniden en kısa yoldan dikiliyor."
+
+#: src/studio/dock.rs
 msgid "No layers yet. Open or drop an SVG, add text, or draw with the pen."
 msgstr "Henüz katman yok. Bir SVG açın ya da bırakın, metin ekleyin veya kalemle çizin."
+
+#: src/studio/dock.rs
+msgid "Change this block's thread"
+msgstr "Bu bloğun ipliğini değiştir"
+
+#: src/studio/dock.rs
+msgid "Thread of block {n}"
+msgstr "{n}. bloğun ipliği"
+
+#: src/studio/dock.rs
+msgid "{label}: {n} layer, {stitches} stitches. Click to select what this thread sews here."
+msgid_plural "{label}: {n} layers, {stitches} stitches. Click to select what this thread sews here."
+msgstr[0] "{label}: {n} katman, {stitches} dikiş. Bu ipliğin burada diktiklerini seçmek için tıklayın."
+msgstr[1] "{label}: {n} katman, {stitches} dikiş. Bu ipliğin burada diktiklerini seçmek için tıklayın."
 
 #: src/studio/dock.rs
 msgid "{label}: {n} layer, {stitches} stitches. Click to select them. (In the file they're grouped with {more} more, listed apart: other layers are sewn between.)"
@@ -3041,12 +3143,104 @@ msgstr[0] "{label}: {n} katman, {stitches} dikiş. Grubu seçmek için tıklayı
 msgstr[1] "{label}: {n} katman, {stitches} dikiş. Grubu seçmek için tıklayın."
 
 #: src/studio/dock.rs
+msgid "The thread is cut after this letter"
+msgstr "İplik bu harften sonra kesilir"
+
+#: src/studio/dock.rs
+msgid "The thread jumps to the next letter, uncut"
+msgstr "İplik kesilmeden sonraki harfe atlar"
+
+#: src/studio/dock.rs
+msgid "The thread is sewn on to the next letter, uncut"
+msgstr "İplik kesilmeden sonraki harfe kadar dikilir"
+
+#: src/studio/dock.rs
+msgid "ZigZag cuts the thread after this letter"
+msgstr "ZigZag ipliği bu harften sonra keser"
+
+#: src/studio/dock.rs
+msgid "ZigZag sews the thread on to the next letter"
+msgstr "ZigZag ipliği sonraki harfe kadar diker"
+
+#: src/studio/dock.rs
+msgid "After this letter"
+msgstr "Bu harften sonra"
+
+#: src/studio/dock.rs
+msgid "Trim After"
+msgstr "Sonra Kes"
+
+#: src/studio/dock.rs
+msgid "Jump to Next"
+msgstr "Sonrakine Atla"
+
+#: src/studio/dock.rs
+msgid "Run to Next"
+msgstr "Sonrakine Dik"
+
+#: src/studio/dock.rs
+msgid "List its letters, to set the thread between them"
+msgstr "Harflerini listele, aralarındaki ipliği ayarlamak için"
+
+#: src/studio/dock.rs
+msgid "Letters"
+msgstr "Harfler"
+
+#: src/studio/dock.rs
 msgid "hidden"
 msgstr "gizli"
 
 #: src/studio/dock.rs
 msgid "off"
 msgstr "kapalı"
+
+#: src/studio/dock.rs
+msgid "The machine stops after this object"
+msgstr "Makine bu nesneden sonra durur"
+
+#: src/studio/dock.rs
+msgid "The thread jumps to the next object, uncut"
+msgstr "İplik kesilmeden sonraki nesneye atlar"
+
+#: src/studio/dock.rs
+msgid "The thread is sewn on to the next object, uncut"
+msgstr "İplik kesilmeden sonraki nesneye kadar dikilir"
+
+#: src/studio/dock.rs
+msgid "The thread is cut after this object"
+msgstr "İplik bu nesneden sonra kesilir"
+
+#: src/studio/dock.rs
+msgid "ZigZag cuts the thread after this object"
+msgstr "ZigZag ipliği bu nesneden sonra keser"
+
+#: src/studio/dock.rs
+msgid "ZigZag sews the thread on to the next object"
+msgstr "ZigZag ipliği sonraki nesneye kadar diker"
+
+#: src/studio/dock.rs
+msgid "The thread changes after this object"
+msgstr "Bu nesneden sonra iplik değişir"
+
+#: src/studio/dock.rs
+msgid "The last object sewn"
+msgstr "Dikilen son nesne"
+
+#: src/studio/dock.rs
+msgid "After this object: left to ZigZag"
+msgstr "Bu nesneden sonra: ZigZag karar verir"
+
+#: src/studio/dock.rs
+msgid "After this object"
+msgstr "Bu nesneden sonra"
+
+#: src/studio/dock.rs
+msgid "The last object in this thread: there's nothing after it to connect to"
+msgstr "Bu iplikteki son nesne: ardından bağlanacak bir şey yok"
+
+#: src/studio/dock.rs src/studio/review.rs src/studio/sew.rs
+msgid "Stop"
+msgstr "Dur"
 
 #: src/studio/dock.rs
 msgid "Layer name"
@@ -3067,6 +3261,34 @@ msgstr "Daha önce dik"
 #: src/studio/dock.rs
 msgid "Sew later"
 msgstr "Daha sonra dik"
+
+#: src/studio/dock.rs
+msgid "Cap order"
+msgstr "Şapka sırası"
+
+#: src/studio/dock.rs
+msgid "Cap order decides the sequence (Document panel): nothing to drag to."
+msgstr "Sıralamayı şapka sırası belirler (Belge paneli): sürüklenemez."
+
+#: src/studio/dock.rs
+msgid "{n} color block"
+msgid_plural "{n} color blocks"
+msgstr[0] "{n} renk bloğu"
+msgstr[1] "{n} renk bloğu"
+
+#: src/studio/dock.rs
+msgid "{n} change"
+msgid_plural "{n} changes"
+msgstr[0] "{n} değişim"
+msgstr[1] "{n} değişim"
+
+#: src/studio/dock.rs
+msgid "Showing every row's trims and stops. Click to show them only for the row you point at."
+msgstr "Her satırın kesme ve durmaları gösteriliyor. Yalnızca üzerine geldiğin satırda göstermek için tıkla."
+
+#: src/studio/dock.rs
+msgid "Click to show every row's trims and stops all the time"
+msgstr "Her satırın kesme ve durmalarını hep göstermek için tıkla"
 
 #: src/studio/dock.rs
 msgid "Renamed to {name}."
@@ -3141,6 +3363,22 @@ msgstr "Aralık"
 #: src/studio/dock.rs
 msgid "Row spacing: smaller is denser"
 msgstr "Sıra aralığı: küçüldükçe daha yoğun"
+
+#: src/studio/dock.rs
+msgid "Fade"
+msgstr "Solma"
+
+#: src/studio/dock.rs
+msgid "Opens the rows up across the shape, down to bare cloth at 100%"
+msgstr "Sıraları şekil boyunca seyreltir, %100'de çıplak kumaşa kadar"
+
+#: src/studio/dock.rs src/studio/layout.rs src/studio/lettering.rs
+msgid "Flip"
+msgstr "Çevir"
+
+#: src/studio/dock.rs
+msgid "Fade from the other side"
+msgstr "Diğer taraftan soldur"
 
 #: src/studio/dock.rs src/studio/shapes.rs
 msgid "Length"
@@ -3451,29 +3689,49 @@ msgstr "Temizle"
 msgid "Let the planner choose where to start and end"
 msgstr "Başlangıç ve bitiş yerini planlayıcı seçsin"
 
-#: src/studio/dock.rs
-msgid "Trim Before"
-msgstr "Önce Kes"
+#: src/studio/dock.rs src/studio/review.rs
+msgid "Before"
+msgstr "Önce"
 
 #: src/studio/dock.rs
 msgid "Cut before this object if a thread is running; turn off to let the planner decide"
 msgstr "İplik geçiyorsa bu nesneden önce kes; planlayıcıya bırakmak için kapatın"
 
-#: src/studio/dock.rs
-msgid "Trim After"
-msgstr "Sonra Kes"
+#: src/studio/dock.rs src/studio/review.rs
+msgid "After"
+msgstr "Sonra"
 
 #: src/studio/dock.rs
 msgid "Cut the thread after this object, even if the next one is close"
 msgstr "Sonraki nesne yakın olsa bile bu nesneden sonra ipliği kes"
 
-#: src/studio/dock.rs src/studio/review.rs src/studio/sew.rs
-msgid "Stop"
-msgstr "Dur"
-
 #: src/studio/dock.rs
 msgid "Pause the machine after this object (to lay foam, or trim appliqué fabric)"
 msgstr "Bu nesneden sonra makineyi duraklat (köpük sermek ya da aplike kumaşı kırpmak için)"
+
+#: src/studio/dock.rs src/studio/mcp_chip.rs src/studio/sew.rs src/studio/simplify.rs src/studio/wlan.rs
+msgid "Connect"
+msgstr "Bağla"
+
+#: src/studio/dock.rs
+msgid "As Planned"
+msgstr "Planlandığı Gibi"
+
+#: src/studio/dock.rs
+msgid "Jump"
+msgstr "Atlama"
+
+#: src/studio/dock.rs
+msgid "ZigZag decides: sewn across a short gap or one that's hidden, cut otherwise"
+msgstr "ZigZag karar verir: kısa veya gizli bir boşluk boyunca dikilir, aksi halde kesilir"
+
+#: src/studio/dock.rs
+msgid "Never cut after this object: the needle is carried to the next one, leaving a loose thread (tied at both ends) to snip by hand"
+msgstr "Bu nesneden sonra asla kesme: iğne sonrakine taşınır ve elle kesilecek (iki ucu sağlamlaştırılmış) boşta bir iplik bırakır"
+
+#: src/studio/dock.rs
+msgid "Never cut after this object: the thread is sewn straight to the next one. It shows unless something sewn later covers it"
+msgstr "Bu nesneden sonra asla kesme: iplik sonrakine kadar düz dikilir. Sonradan dikilen bir şey örtmedikçe görünür"
 
 #: src/studio/dock.rs
 msgid "Click on the object's outline where it should start sewing. Esc cancels."
@@ -3482,22 +3740,6 @@ msgstr "Nesnenin dikişe başlaması gereken yerde anahattını tıklayın. Esc 
 #: src/studio/dock.rs
 msgid "Click on the object's outline where it should finish. Esc cancels."
 msgstr "Nesnenin bitmesi gereken yerde anahattını tıklayın. Esc iptal eder."
-
-#: src/studio/dock.rs
-msgid "Nothing to sew yet."
-msgstr "Henüz dikilecek bir şey yok."
-
-#: src/studio/dock.rs
-msgid "{thread} · stop"
-msgstr "{thread} · dur"
-
-#: src/studio/dock.rs
-msgid "Change this block's thread"
-msgstr "Bu bloğun ipliğini değiştir"
-
-#: src/studio/dock.rs
-msgid "Sews: {objects}"
-msgstr "Diker: {objects}"
 
 #: src/studio/dock.rs
 msgid "Fabric"
@@ -3541,10 +3783,6 @@ msgid "Order"
 msgstr "Sıra"
 
 #: src/studio/dock.rs
-msgid "Cap order"
-msgstr "Şapka sırası"
-
-#: src/studio/dock.rs
 msgid "Sew from the center out and the bottom up, grouping colors, so puckering is pushed away"
 msgstr "Ortadan dışa ve alttan yukarı, renkleri gruplayarak dik; böylece büzülme dışa itilir"
 
@@ -3559,40 +3797,6 @@ msgstr "Dolgunun üzerinden dik"
 #: src/studio/dock.rs
 msgid "Where the thread can't get from one part of an object to the next out of sight (under stitches still to come, or under what's sewn on top): off, it's cut; on, it's sewn over the fill already there. On saves cuts, and the running stitch shows on top of the fill."
 msgstr "İpliğin bir nesnenin bir parçasından diğerine görünmeden (sonra gelecek dikişlerin ya da üste dikilenin altından) geçemediği yerlerde: kapalıyken kesilir; açıkken mevcut dolgunun üzerinden dikilir. Açık olması kesmeleri azaltır, düz dikiş dolgunun üstünde görünür."
-
-#: src/studio/dock.rs src/studio/mcp_chip.rs src/studio/sew.rs src/studio/wlan.rs
-msgid "Connect"
-msgstr "Bağla"
-
-#: src/studio/dock.rs
-msgid "Sew across gaps up to this long with running stitches instead of cutting the thread, between objects or the parts of one. These stitches show: they light up on the canvas as you drag. (Travel that's out of sight, under a fill or what's sewn on top, is made anyway.)"
-msgstr "Bu uzunluğa kadar boşlukları, nesneler arasında ya da bir nesnenin parçaları arasında, ipliği kesmek yerine düz dikişlerle geç. Bu dikişler görünür: sürüklerken tuvalde parlarlar. (Bir dolgunun ya da üste dikilenin altında kalan, görünmeyen geçişler her durumda yapılır.)"
-
-#: src/studio/dock.rs
-msgid "Connect gaps"
-msgstr "Boşlukları bağla"
-
-#: src/studio/dock.rs
-msgid "Blend"
-msgstr "Kaynaştır"
-
-#: src/studio/dock.rs
-msgid "Sew across gaps up to this long where the thread is close in color to what it crosses: the same thread, a lighter or darker one, or cloth of its own color. The plainer it would show, the less far it goes (light red on red a bit over half this; white on black not at all). Judged against Preview on for bare cloth, so set that to the cloth's color."
-msgstr "İpliğin, üzerinden geçtiği şeye renkçe yakın olduğu yerlerde bu uzunluğa kadar boşlukları geç: aynı iplik, daha açık ya da koyu bir iplik veya kendi renginde kumaş. Ne kadar az belli olacaksa o kadar uzağa gider (kırmızı üzerinde açık kırmızı bunun yarısından biraz fazla; siyah üzerinde beyaz hiç). Çıplak kumaş için Önizleme rengine göre değerlendirilir, bu yüzden onu kumaşın rengine ayarlayın."
-
-#: src/studio/dock.rs
-msgid "Blend gaps"
-msgstr "Kaynaşan boşluklar"
-
-#: src/studio/dock.rs
-msgid "No gaps where the thread blends in"
-msgstr "İpliğin kaynaştığı boşluk yok"
-
-#: src/studio/dock.rs
-msgid "{n} more cut saved where the thread blends in"
-msgid_plural "{n} more cuts saved where the thread blends in"
-msgstr[0] "İpliğin kaynaştığı yerlerde {n} kesme daha kazanıldı"
-msgstr[1] "İpliğin kaynaştığı yerlerde {n} kesme daha kazanıldı"
 
 #: src/studio/dock.rs
 msgid "Preview on"
@@ -3824,23 +4028,23 @@ msgstr "Bu yazı {font} ile dizilmiş ve ZigZag bu yazı tipini indiremedi ({why
 msgid "Try Again"
 msgstr "Yeniden Dene"
 
-#: src/studio/history.rs src/studio/mcp_chip.rs
+#: src/studio/history.rs src/studio/library.rs src/studio/mcp_chip.rs
 msgid "just now"
 msgstr "az önce"
 
-#: src/studio/history.rs src/studio/mcp_chip.rs
+#: src/studio/history.rs src/studio/library.rs src/studio/mcp_chip.rs
 msgid "{min} min ago"
 msgstr "{min} dk önce"
 
-#: src/studio/history.rs src/studio/mcp_chip.rs
+#: src/studio/history.rs src/studio/library.rs src/studio/mcp_chip.rs
 msgid "{h} h ago"
 msgstr "{h} sa önce"
 
-#: src/studio/history.rs
+#: src/studio/history.rs src/studio/library.rs
 msgid "yesterday"
 msgstr "dün"
 
-#: src/studio/history.rs
+#: src/studio/history.rs src/studio/library.rs
 msgid "{n} day ago"
 msgid_plural "{n} days ago"
 msgstr[0] "{n} gün önce"
@@ -4109,10 +4313,6 @@ msgstr "Döndürme açısı"
 #: src/studio/layout.rs
 msgid "Apply"
 msgstr "Uygula"
-
-#: src/studio/layout.rs src/studio/lettering.rs
-msgid "Flip"
-msgstr "Çevir"
 
 #: src/studio/layout.rs
 msgid "Shape Modes"
@@ -4421,8 +4621,28 @@ msgid "Couldn't update lettering: {error}"
 msgstr "Yazı güncellenemedi: {error}"
 
 #: src/studio/library.rs
+msgid "Recent"
+msgstr "Son"
+
+#: src/studio/library.rs src/studio/settings.rs src/studio/share.rs
+msgid "Name"
+msgstr "Ad"
+
+#: src/studio/library.rs
 msgid "“{name}” isn't in the cloud any more."
 msgstr "“{name}” artık bulutta değil."
+
+#: src/studio/library.rs
+msgid "Sort by {column}"
+msgstr "{column} ölçütüne göre sırala"
+
+#: src/studio/library.rs
+msgid "As List"
+msgstr "Liste olarak"
+
+#: src/studio/library.rs
+msgid "As Pictures"
+msgstr "Resim olarak"
 
 #: src/studio/library.rs
 msgid "Sign in to keep designs in the cloud."
@@ -4457,6 +4677,14 @@ msgid "Saved to the cloud."
 msgstr "Buluta kaydedildi."
 
 #: src/studio/library.rs
+msgid "{name} is open already."
+msgstr "{name} zaten açık."
+
+#: src/studio/library.rs
+msgid "Opening {name}…"
+msgstr "{name} açılıyor…"
+
+#: src/studio/library.rs
 msgid "Opened theirs. Yours is kept beside it as {file}."
 msgstr "Onunki açıldı. Sizinki yanında {file} olarak saklandı."
 
@@ -4473,6 +4701,10 @@ msgid "Refresh"
 msgstr "Yenile"
 
 #: src/studio/library.rs
+msgid "What the designs are sorted by"
+msgstr "Tasarımların sıralama ölçütü"
+
+#: src/studio/library.rs
 msgid "Sign in to keep designs in your zigzag.diy account and open them on any computer or iPad signed in to it."
 msgstr "Tasarımları zigzag.diy hesabınızda tutmak ve bu hesapla oturum açılmış herhangi bir bilgisayarda ya da iPad’de açmak için oturum açın."
 
@@ -4487,6 +4719,10 @@ msgstr "Tasarımlarınız getiriliyor…"
 #: src/studio/library.rs
 msgid "Nothing here yet. Save to Cloud puts the design in front here, to open anywhere you're signed in."
 msgstr "Burada henüz bir şey yok. Buluta Kaydet, tasarımı buraya, en öne koyar; oturum açtığınız her yerden açabilirsiniz."
+
+#: src/studio/library.rs
+msgid "Modified"
+msgstr "Değiştirilme"
 
 #: src/studio/library.rs src/studio/trace_ui.rs
 msgid "Open"
@@ -4517,16 +4753,12 @@ msgid "It's taken off zigzag.diy, with its earlier versions and any page it's sh
 msgstr "Önceki sürümleriyle ve paylaşıldığı tüm sayfalarla birlikte zigzag.diy’den kaldırılır. Burada açık olan kopya bu bilgisayarda kalır."
 
 #: src/studio/library.rs
-msgid "Opening {name}…"
-msgstr "{name} açılıyor…"
+msgid "{name}: shared from File › Share…"
+msgstr "{name}: Dosya › Paylaş… ile paylaşıldı"
 
 #: src/studio/library.rs
 msgid "Delete “{name}” from the cloud…"
 msgstr "“{name}” buluttan silinsin…"
-
-#: src/studio/library.rs
-msgid "{name}: shared from File › Share…"
-msgstr "{name}: Dosya › Paylaş… ile paylaşıldı"
 
 #: src/studio/library.rs
 msgid "This design was changed on another computer"
@@ -4714,7 +4946,7 @@ msgstr "{count} × {length} mm sabitleme"
 msgid "triangle locks"
 msgstr "üçgen sabitleme"
 
-#: src/studio/machines.rs src/studio/settings.rs
+#: src/studio/machines.rs src/studio/settings.rs src/studio/wlan.rs
 msgid "Machine"
 msgstr "Makine"
 
@@ -4742,21 +4974,21 @@ msgstr "Tasarım yaptığınız makine: kasnakları, okuduğu dosya ve dikişler
 msgid "Any machine"
 msgstr "Herhangi bir makine"
 
-#: src/studio/machines.rs
-msgid "My Machines"
-msgstr "Makinelerim"
-
-#: src/studio/machines.rs
+#: src/studio/machines.rs src/studio/wlan.rs
 msgid "Machine Settings…"
 msgstr "Makine Ayarları…"
 
-#: src/studio/machines.rs
+#: src/studio/machines.rs src/studio/wlan.rs
 msgid "Your machines: add one, change one, or take one off"
 msgstr "Makineleriniz: ekleyin, değiştirin ya da kaldırın"
 
 #: src/studio/machines.rs
 msgid "From the machine. To change it, change the machine in Settings."
 msgstr "Makineden. Değiştirmek için Ayarlar’da makineyi değiştirin."
+
+#: src/studio/machines.rs
+msgid "My Machines"
+msgstr "Makinelerim"
 
 #: src/studio/machines.rs
 msgid "Narrow satin"
@@ -5335,14 +5567,6 @@ msgstr[0] "{n} Sürümü Karşılaştır"
 msgstr[1] "{n} Sürümü Karşılaştır"
 
 #: src/studio/review.rs
-msgid "Before"
-msgstr "Önce"
-
-#: src/studio/review.rs
-msgid "After"
-msgstr "Sonra"
-
-#: src/studio/review.rs
 msgid "Side by Side"
 msgstr "Yan Yana"
 
@@ -5654,10 +5878,6 @@ msgstr "Yeni Makine"
 msgid "Not set"
 msgstr "Ayarlanmadı"
 
-#: src/studio/settings.rs src/studio/share.rs
-msgid "Name"
-msgstr "Ad"
-
 #: src/studio/settings.rs
 msgid "File format"
 msgstr "Dosya biçimi"
@@ -5877,6 +6097,14 @@ msgstr "ZigZag açılınca güncellemeleri denetle"
 #: src/studio/settings.rs
 msgid "Asks GitHub for ZigZag's latest release, when it opens and once a day. Nothing about you or your designs is sent."
 msgstr "Açılışta ve günde bir kez GitHub’a ZigZag’ın en son sürümünü sorar. Siz ya da tasarımlarınız hakkında hiçbir şey gönderilmez."
+
+#: src/studio/settings.rs
+msgid "Download updates so they're ready"
+msgstr "Güncellemeleri hazır olsun diye indir"
+
+#: src/studio/settings.rs
+msgid "Downloads an update that's found and checks it, without asking. Nothing changes until you choose Relaunch to Update. Off: the toolbar offers the update, and downloads it when you ask."
+msgstr "Bulunan güncellemeyi sormadan indirir ve denetler. Güncellemek için Yeniden Başlat’ı seçene kadar hiçbir şey değişmez. Kapalı: araç çubuğu güncellemeyi sunar ve istediğinizde indirir."
 
 #: src/studio/settings.rs
 msgid "This version"
@@ -6676,7 +6904,7 @@ msgstr "Özel: sayfası ve bağlantıları kapalı"
 msgid "Saving…"
 msgstr "Kaydediliyor…"
 
-#: src/studio/share.rs src/studio/update.rs
+#: src/studio/share.rs
 msgid "Update"
 msgstr "Güncelle"
 
@@ -6813,16 +7041,34 @@ msgid "Smallest detail to keep"
 msgstr "Tutulacak en küçük ayrıntı"
 
 #: src/studio/simplify.rs
-msgid "Trims"
-msgstr "Kesmeler"
+msgid "Sew across gaps up to this long with running stitches instead of cutting the thread, between objects or the parts of one. These stitches show: they light up on the canvas as you drag. (Travel that's out of sight, under a fill or what's sewn on top, is made anyway.)"
+msgstr "Bu uzunluğa kadar boşlukları, nesneler arasında ya da bir nesnenin parçaları arasında, ipliği kesmek yerine düz dikişlerle geç. Bu dikişler görünür: sürüklerken tuvalde parlarlar. (Bir dolgunun ya da üste dikilenin altında kalan, görünmeyen geçişler her durumda yapılır.)"
 
 #: src/studio/simplify.rs
-msgid "Sew across gaps up to this long instead of cutting the thread (the Document panel's Connect). These stitches show on the fabric."
-msgstr "Bu uzunluğa kadar boşlukları ipliği kesmek yerine dikerek geç (Belge panelindeki Bağla). Bu dikişler kumaşta görünür."
+msgid "Connect gaps"
+msgstr "Boşlukları bağla"
 
 #: src/studio/simplify.rs
-msgid "Longest gap to sew across"
-msgstr "Geçilecek en uzun boşluk"
+msgid "Blend"
+msgstr "Kaynaştır"
+
+#: src/studio/simplify.rs
+msgid "Sew across gaps up to this long where the thread is close in color to what it crosses: the same thread, a lighter or darker one, or cloth of its own color. The plainer it would show, the less far it goes (light red on red a bit over half this; white on black not at all). Judged against Preview on for bare cloth, so set that to the cloth's color."
+msgstr "İpliğin, üzerinden geçtiği şeye renkçe yakın olduğu yerlerde bu uzunluğa kadar boşlukları geç: aynı iplik, daha açık ya da koyu bir iplik veya kendi renginde kumaş. Ne kadar az belli olacaksa o kadar uzağa gider (kırmızı üzerinde açık kırmızı bunun yarısından biraz fazla; siyah üzerinde beyaz hiç). Çıplak kumaş için Önizleme rengine göre değerlendirilir, bu yüzden onu kumaşın rengine ayarlayın."
+
+#: src/studio/simplify.rs
+msgid "Blend gaps"
+msgstr "Kaynaşan boşluklar"
+
+#: src/studio/simplify.rs
+msgid "No gaps where the thread blends in"
+msgstr "İpliğin kaynaştığı boşluk yok"
+
+#: src/studio/simplify.rs
+msgid "{n} more cut saved where the thread blends in"
+msgid_plural "{n} more cuts saved where the thread blends in"
+msgstr[0] "İpliğin kaynaştığı yerlerde {n} kesme daha kazanıldı"
+msgstr[1] "İpliğin kaynaştığı yerlerde {n} kesme daha kazanıldı"
 
 #: src/studio/simplify.rs
 msgid "Sew each thread together"
@@ -6911,6 +7157,10 @@ msgstr "Basitleştirilmiş"
 #: src/studio/simplify.rs
 msgid "Thread changes"
 msgstr "İplik değişimleri"
+
+#: src/studio/simplify.rs
+msgid "Trims"
+msgstr "Kesmeler"
 
 #: src/studio/simplify.rs
 msgid "Sewing time"
@@ -7005,6 +7255,18 @@ msgstr "Ajan meşgul: önce /stop ile durdurun ya da bekleyin."
 #: src/studio/slash.rs
 msgid "The design has no problems to fix."
 msgstr "Tasarımda düzeltilecek sorun yok."
+
+#: src/studio/stitch_bar.rs
+msgid "Stitch position"
+msgstr "Dikiş konumu"
+
+#: src/studio/stitch_bar.rs
+msgid "Place the fabric"
+msgstr "Kumaşı yerleştir"
+
+#: src/studio/stitch_bar.rs
+msgid "Trim the fabric"
+msgstr "Kumaşı kırp"
 
 #: src/studio/support.rs
 msgid "Your message is on its way to ZigZag's support."
@@ -7398,24 +7660,6 @@ msgstr[0] "Bu iplikle dikilen {n} nesneyi seç"
 msgstr[1] "Bu iplikle dikilen {n} nesneyi seç"
 
 #: src/studio/threads.rs
-msgid "By Color"
-msgstr "Renge Göre"
-
-#: src/studio/threads.rs
-msgid "Fewer thread changes, without breaking layering"
-msgstr "Katman düzenini bozmadan daha az iplik değişimi"
-
-#: src/studio/threads.rs
-msgid "Fewer threads, small details and trims (Object › Simplify Design…)"
-msgstr "Daha az iplik, küçük ayrıntı ve kesme (Nesne › Tasarımı Basitleştir…)"
-
-#: src/studio/threads.rs
-msgid "{n} change"
-msgid_plural "{n} changes"
-msgstr[0] "{n} değişim"
-msgstr[1] "{n} değişim"
-
-#: src/studio/threads.rs
 msgid "Select objects first, then click a thread to use it."
 msgstr "Önce nesneleri seçin, sonra kullanmak için bir ipliği tıklayın."
 
@@ -7512,6 +7756,10 @@ msgid "Tracing…"
 msgstr "İzi çıkarılıyor…"
 
 #: src/studio/trace_ui.rs
+msgid "+{n}"
+msgstr "+{n}"
+
+#: src/studio/trace_ui.rs
 msgid "Colors"
 msgstr "Renkler"
 
@@ -7596,16 +7844,52 @@ msgid "The latest release on GitHub isn't one ZigZag can update to."
 msgstr "GitHub’daki en son sürüm, ZigZag’ın güncellenebileceği bir sürüm değil."
 
 #: src/studio/update.rs
+msgid "The update didn't pass its own check on this Mac, so it wasn't installed ({error}). Nothing was changed."
+msgstr "Güncelleme bu Mac’te kendi denetimini geçemedi, bu yüzden yüklenmedi ({error}). Hiçbir şey değiştirilmedi."
+
+#: src/studio/update.rs
+msgid "This release needs macOS {need} or later, and this Mac has {have}, so it wasn't installed. Nothing was changed."
+msgstr "Bu sürüm macOS {need} veya sonrasını gerektiriyor, bu Mac’te ise {have} var, bu yüzden yüklenmedi. Hiçbir şey değiştirilmedi."
+
+#: src/studio/update.rs
+msgid "The update's signature isn't valid, so it wasn't installed ({error})."
+msgstr "Güncellemenin imzası geçerli değil, bu yüzden yüklenmedi ({error})."
+
+#: src/studio/update.rs
+msgid "The update isn't signed by ZigZag's developer, so it wasn't installed."
+msgstr "Güncelleme ZigZag’ın geliştiricisi tarafından imzalanmamış, bu yüzden yüklenmedi."
+
+#: src/studio/update.rs
+msgid "ZigZag couldn't tell where it's installed."
+msgstr "ZigZag nereye yüklendiğini belirleyemedi."
+
+#: src/studio/update.rs
+msgid "The version before this one isn't kept on this Mac any more."
+msgstr "Bundan önceki sürüm artık bu Mac’te saklanmıyor."
+
+#: src/studio/update.rs
+msgid "The version kept on this Mac couldn't be checked, so it wasn't put back."
+msgstr "Bu Mac’te saklanan sürüm denetlenemedi, bu yüzden geri konmadı."
+
+#: src/studio/update.rs
+msgid "ZigZag couldn't move itself aside ({error}), so it can't replace itself."
+msgstr "ZigZag kendini kenara taşıyamadı ({error}), bu yüzden kendini değiştiremez."
+
+#: src/studio/update.rs
+msgid "Couldn't put the earlier version in place ({error}). Nothing was changed."
+msgstr "Önceki sürüm yerine konamadı ({error}). Hiçbir şey değiştirilmedi."
+
+#: src/studio/update.rs
+msgid "Couldn't put the earlier version in place ({error}), and this ZigZag is now at {old}. Move it back to {app}."
+msgstr "Önceki sürüm yerine konamadı ({error}) ve bu ZigZag şimdi şurada: {old}. Onu geri taşıyın: {app}."
+
+#: src/studio/update.rs
 msgid "This release doesn't have a download ZigZag can install by itself."
 msgstr "Bu sürümde ZigZag’ın kendi başına yükleyebileceği bir indirme yok."
 
 #: src/studio/update.rs
 msgid "ZigZag is running from where it was downloaded, not from Applications, so it can't replace itself. Move it to Applications first, or download it from GitHub instead."
 msgstr "ZigZag, Uygulamalar klasöründen değil indirildiği yerden çalışıyor, bu yüzden kendini değiştiremez. Önce Uygulamalar’a taşıyın ya da bunun yerine GitHub’dan indirin."
-
-#: src/studio/update.rs
-msgid "ZigZag couldn't tell where it's installed."
-msgstr "ZigZag nereye yüklendiğini belirleyemedi."
 
 #: src/studio/update.rs
 msgid "This copy of ZigZag wasn't signed by its developer (it was built from source), so it can't check that an update is the real thing."
@@ -7648,14 +7932,6 @@ msgid "Couldn't open the download ({error})."
 msgstr "İndirme açılamadı ({error})."
 
 #: src/studio/update.rs
-msgid "The update's signature isn't valid, so it wasn't installed ({error})."
-msgstr "Güncellemenin imzası geçerli değil, bu yüzden yüklenmedi ({error})."
-
-#: src/studio/update.rs
-msgid "The update isn't signed by ZigZag's developer, so it wasn't installed."
-msgstr "Güncelleme ZigZag’ın geliştiricisi tarafından imzalanmamış, bu yüzden yüklenmedi."
-
-#: src/studio/update.rs
 msgid "The download isn't ZigZag {version}, so it wasn't installed."
 msgstr "İndirilen dosya ZigZag {version} değil, bu yüzden yüklenmedi."
 
@@ -7664,8 +7940,8 @@ msgid "Couldn't copy the update into place ({error})."
 msgstr "Güncelleme yerine kopyalanamadı ({error})."
 
 #: src/studio/update.rs
-msgid "ZigZag couldn't move itself aside ({error}), so it can't replace itself."
-msgstr "ZigZag kendini kenara taşıyamadı ({error}), bu yüzden kendini değiştiremez."
+msgid "The update that was ready isn't there any more."
+msgstr "Hazır olan güncelleme artık yerinde değil."
 
 #: src/studio/update.rs
 msgid "Couldn't put the update in place ({error}). Nothing was changed."
@@ -7688,16 +7964,116 @@ msgid "{got} of {total} MB"
 msgstr "{got} / {total} MB"
 
 #: src/studio/update.rs
-msgid "Updating…"
-msgstr "Güncelleniyor…"
+msgid "Update to {version}"
+msgstr "{version} Sürümüne Güncelle"
 
 #: src/studio/update.rs
-msgid "ZigZag {version} is available (you have {current})"
-msgstr "ZigZag {version} kullanılabilir (sizdeki: {current})"
+msgid "Downloads it and checks it's ZigZag's. Nothing changes until you relaunch."
+msgstr "İndirir ve ZigZag’e ait olduğunu denetler. Yeniden başlatana kadar hiçbir şey değişmez."
 
 #: src/studio/update.rs
-msgid "Update ZigZag"
-msgstr "ZigZag’ı Güncelle"
+msgid "Opens the release on GitHub in your browser"
+msgstr "Sürümü tarayıcınızda GitHub’da açar"
+
+#: src/studio/update.rs
+msgid "Downloading {percent}%"
+msgstr "İndiriliyor %{percent}"
+
+#: src/studio/update.rs
+msgid "Downloading the update. ZigZag stays as it is until you relaunch."
+msgstr "Güncelleme indiriliyor. Yeniden başlatana kadar ZigZag olduğu gibi kalır."
+
+#: src/studio/update.rs
+msgid "Checking…"
+msgstr "Denetleniyor…"
+
+#: src/studio/update.rs
+msgid "Checking the update is ZigZag's and runs on this Mac"
+msgstr "Güncellemenin ZigZag’e ait olduğunu ve bu Mac’te çalıştığını denetliyor"
+
+#: src/studio/update.rs
+msgid "Relaunch to Update"
+msgstr "Güncellemek için Yeniden Başlat"
+
+#: src/studio/update.rs
+msgid "Puts the update in place and reopens ZigZag. Your open documents come back."
+msgstr "Güncellemeyi yerine koyar ve ZigZag’i yeniden açar. Açık belgeleriniz geri gelir."
+
+#: src/studio/update.rs
+msgid "Quit to Finish Updating"
+msgstr "Güncellemeyi Bitirmek İçin Çık"
+
+#: src/studio/update.rs
+msgid "The update is in place: quit ZigZag and open it again"
+msgstr "Güncelleme yerinde: ZigZag’den çıkıp yeniden açın"
+
+#: src/studio/update.rs
+msgid "Update Failed"
+msgstr "Güncelleme Başarısız"
+
+#: src/studio/update.rs
+msgid "Says what went wrong, and tries again"
+msgstr "Neyin ters gittiğini söyler ve yeniden dener"
+
+#: src/studio/update.rs
+msgid "Update menu"
+msgstr "Güncelleme menüsü"
+
+#: src/studio/update.rs
+msgid "ZigZag {version} (you have {current}): what's new, and more"
+msgstr "ZigZag {version} (sizde {current} var): yenilikler ve daha fazlası"
+
+#: src/studio/update.rs
+msgid "What's New in {version}…"
+msgstr "{version} Sürümündeki Yenilikler…"
+
+#: src/studio/update.rs
+msgid "Manual Download"
+msgstr "Elle İndir"
+
+#: src/studio/update.rs
+msgid "Cancel Download"
+msgstr "İndirmeyi İptal Et"
+
+#: src/studio/update.rs
+msgid "Go Back to {version}"
+msgstr "{version} Sürümüne Dön"
+
+#: src/studio/update.rs
+msgid "Skip This Version"
+msgstr "Bu Sürümü Atla"
+
+#: src/studio/update.rs
+msgid "Updated to {version}"
+msgstr "{version} Sürümüne Güncellendi"
+
+#: src/studio/update.rs
+msgid "Dismiss"
+msgstr "Kapat"
+
+#: src/studio/update.rs
+msgid "See what's new in this version"
+msgstr "Bu sürümdeki yenilikleri gör"
+
+#: src/studio/update.rs
+msgid "What's new in ZigZag {version}"
+msgstr "ZigZag {version} sürümündeki yenilikler"
+
+#: src/studio/update.rs
+msgid "This version's changes are in the release notes."
+msgstr "Bu sürümdeki değişiklikler sürüm notlarında."
+
+#: src/studio/update.rs
+msgid "All Release Notes"
+msgstr "Tüm Sürüm Notları"
+
+#: src/studio/update.rs
+msgid "Opens ZigZag's releases on GitHub in your browser"
+msgstr "ZigZag’in GitHub’daki sürümlerini tarayıcınızda açar"
+
+#: src/studio/update.rs
+msgid "Puts the version you had before back in place of this one and opens it. Your open documents come back."
+msgstr "Daha önce kullandığınız sürümü bunun yerine geri koyar ve açar. Açık belgeleriniz geri gelir."
 
 #: src/studio/update.rs
 msgid "Looking for updates…"
@@ -7714,6 +8090,22 @@ msgstr "ZigZag güncel"
 #: src/studio/update.rs
 msgid "{version} is the newest version."
 msgstr "En yeni sürüm: {version}."
+
+#: src/studio/update.rs
+msgid "Going back to ZigZag {version}…"
+msgstr "ZigZag {version} sürümüne dönülüyor…"
+
+#: src/studio/update.rs
+msgid "Checking it and putting it in place. ZigZag will reopen."
+msgstr "Denetleniyor ve yerine konuyor. ZigZag yeniden açılacak."
+
+#: src/studio/update.rs
+msgid "ZigZag {version} didn't open"
+msgstr "ZigZag {version} açılmadı"
+
+#: src/studio/update.rs
+msgid "So ZigZag {version} was put back, and nothing of yours was changed. The update won't be offered again by itself; ZigZag › Check for Updates still has it."
+msgstr "Bu yüzden ZigZag {version} geri kondu ve size ait hiçbir şey değiştirilmedi. Güncelleme kendiliğinden yeniden önerilmeyecek; ZigZag › Güncellemeleri Denetle altında hâlâ duruyor."
 
 #: src/studio/update.rs
 msgid "ZigZag {version} is available"
@@ -7736,12 +8128,16 @@ msgid "Download"
 msgstr "İndir"
 
 #: src/studio/update.rs
-msgid "Opens the release on GitHub in your browser"
-msgstr "Sürümü tarayıcınızda GitHub’da açar"
-
-#: src/studio/update.rs
 msgid "Later"
 msgstr "Sonra"
+
+#: src/studio/update.rs
+msgid "ZigZag {version} is ready"
+msgstr "ZigZag {version} hazır"
+
+#: src/studio/update.rs
+msgid "You have {version}. The update is downloaded and checked."
+msgstr "Sizdeki sürüm: {version}. Güncelleme indirildi ve denetlendi."
 
 #: src/studio/update.rs
 msgid "Downloading ZigZag {version}…"
@@ -7752,12 +8148,16 @@ msgid "Installing ZigZag {version}…"
 msgstr "ZigZag {version} yükleniyor…"
 
 #: src/studio/update.rs
-msgid "Checking it and putting it in place. ZigZag will reopen."
-msgstr "Denetleniyor ve yerine konuyor. ZigZag yeniden açılacak."
-
-#: src/studio/update.rs
 msgid "Reopening ZigZag…"
 msgstr "ZigZag yeniden açılıyor…"
+
+#: src/studio/update.rs
+msgid "ZigZag {version} is in place"
+msgstr "ZigZag {version} yerinde"
+
+#: src/studio/update.rs
+msgid "ZigZag couldn't reopen itself. Quit it and open it again to finish: your open documents come back."
+msgstr "ZigZag kendini yeniden açamadı. Bitirmek için çıkıp yeniden açın: açık belgeleriniz geri gelir."
 
 #: src/studio/update.rs
 msgid "ZigZag {version} wasn't installed"
@@ -8076,8 +8476,20 @@ msgid "Looking on this network"
 msgstr "Bu ağda aranıyor"
 
 #: src/studio/wlan.rs
-msgid "No machine found"
-msgstr "Makine bulunamadı"
+msgid "The machine to send to. Click to choose another"
+msgstr "Gönderilecek makine. Başka birini seçmek için tıklayın"
+
+#: src/studio/wlan.rs
+msgid "0 of {n} found"
+msgstr "{n} adresten 0 bulundu"
+
+#: src/studio/wlan.rs
+msgid "Not found"
+msgstr "Bulunamadı"
+
+#: src/studio/wlan.rs
+msgid "Every address on this computer's network was asked whether it's a machine that takes designs. A network searched a moment ago answers at once."
+msgstr "Bu bilgisayarın ağındaki her adrese, tasarım alan bir makine olup olmadığı soruldu. Az önce aranan bir ağ hemen yanıt verir."
 
 #: src/studio/wlan.rs
 msgid "e.g. 192.168.1.50"

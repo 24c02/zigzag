@@ -427,6 +427,11 @@ pub(crate) fn hoop_name((w, h): (f64, f64)) -> String {
     }
 }
 
+/// A link the Send to Machine window sends by (Wi-Fi, a USB cable).
+pub(crate) fn window_link(link: Option<&str>) -> bool {
+    matches!(link, Some("brother-wlan" | "brother-usb"))
+}
+
 impl Studio {
     /// The document's machine, if this computer knows it.
     pub fn machine(&self) -> Option<&Profile> {
@@ -463,7 +468,7 @@ impl Studio {
     /// Send opens the Send to Machine window (Wi-Fi, a USB cable) rather
     /// than the Skitch's.
     pub(crate) fn sends_by_window(&self) -> bool {
-        matches!(self.direct_link(), Some("brother-wlan" | "brother-usb"))
+        window_link(self.direct_link())
     }
 
     /// How the design goes straight to the document's machine (one of
@@ -636,27 +641,7 @@ impl Studio {
                 .show_ui(ui, |ui| {
                     // (One width: a brand opened doesn't widen it.)
                     ui.set_width(MENU_W);
-                    // Your machines, under My Machines (none: no heading),
-                    // then ZigZag's by brand, each opening its models under
-                    // it, in the one list. (Choosing one makes it yours.)
-                    let yours: Vec<(String, String)> = self
-                        .machines
-                        .yours()
-                        .iter()
-                        .map(|p| (p.id.clone(), p.name.clone()))
-                        .collect();
-                    if !yours.is_empty() {
-                        crate::theme::caption(ui, tr("My Machines"));
-                        for (id, name) in &yours {
-                            let on = here.as_deref() == Some(id.as_str());
-                            if ui.selectable_label(on, name).clicked() {
-                                choose = Some(Some(id.clone()));
-                                ui.close();
-                            }
-                        }
-                        ui.separator();
-                    }
-                    if let Some(id) = self.brand_menus(ui, "menu", here.as_deref()) {
+                    if let Some(id) = self.machine_list(ui, "menu", here.as_deref(), false) {
                         choose = Some(Some(id));
                     }
                     ui.separator();
@@ -692,16 +677,54 @@ impl Studio {
         }
     }
 
+    /// The machines to choose from, as the Machine menu lists them: yours,
+    /// under My Machines (none: no heading), then ZigZag's by brand, each
+    /// opening its models under it, in the one list. (Choosing one makes
+    /// it yours.) The one picked, if one; `on` is marked. With `sends`,
+    /// only those ZigZag connects to and sends a design straight to
+    /// (Bluetooth, Wi-Fi, a USB cable): the Send to Machine window's list,
+    /// where one that only takes a file would be nothing to send to.
+    pub(crate) fn machine_list(
+        &self,
+        ui: &mut egui::Ui,
+        key: &str,
+        on: Option<&str>,
+        sends: bool,
+    ) -> Option<String> {
+        let mut picked = None;
+        let yours: Vec<(String, String)> = self
+            .machines
+            .yours()
+            .iter()
+            .filter(|p| !sends || p.link.is_some())
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
+        if !yours.is_empty() {
+            crate::theme::caption(ui, tr("My Machines"));
+            for (id, name) in &yours {
+                if ui.selectable_label(on == Some(id.as_str()), name).clicked() {
+                    picked = Some(id.clone());
+                    ui.close();
+                }
+            }
+            ui.separator();
+        }
+        self.brand_menus(ui, key, on, sends).or(picked)
+    }
+
     /// ZigZag's machines by brand, in one list: each brand a row with an
     /// arrow that opens its models under it (the brand of `on` starts
     /// open), in the Machine menu and Settings' + (`key` keeps which are
-    /// open). The model picked, if one; `on` is marked.
+    /// open). The model picked, if one; `on` is marked. With `sends`, only
+    /// the models ZigZag sends straight to, and their brands.
     pub(crate) fn brand_menus(
         &self,
         ui: &mut egui::Ui,
         key: &str,
         on: Option<&str>,
+        sends: bool,
     ) -> Option<String> {
+        let listed = |p: &&Profile| !sends || p.link.is_some();
         let mut picked = None;
         let on_brand = on
             .and_then(|id| self.machines.find(id))
@@ -713,7 +736,7 @@ impl Studio {
                 .clone()
         });
         let mut brands: Vec<String> = Vec::new();
-        for p in profile::builtin() {
+        for p in profile::builtin().iter().filter(listed) {
             let b = self.machines.brand_of(p);
             if !brands.contains(&b) {
                 brands.push(b);
@@ -731,7 +754,7 @@ impl Studio {
             if !is_open {
                 continue;
             }
-            for p in profile::builtin() {
+            for p in profile::builtin().iter().filter(listed) {
                 if self.machines.brand_of(p) != b {
                     continue;
                 }

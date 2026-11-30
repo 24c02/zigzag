@@ -49,11 +49,11 @@ fn linear(c: vec3<f32>) -> vec3<f32> {
 }
 
 fn out_color(c: vec3<f32>, a: f32) -> vec4<f32> {
-    var rgb = c * a;
+    var rgb = c;
     if LINEAR {
-        rgb = linear(rgb);
+        rgb = linear(c);
     }
-    return vec4<f32>(rgb, a);
+    return vec4<f32>(rgb * a, a);
 }
 
 struct SegOut {
@@ -105,8 +105,9 @@ fn seg_fs(i: SegOut) -> @location(0) vec4<f32> {
     c = mix(c, c * 0.5, edge * u.shade);
     let hw = max(0.22, 0.4 / u.hw);
     var hi = 1.0 - smoothstep(hw - u.aa, hw + u.aa, abs(i.t - i.hi));
-    let along = i.s / max(i.len, 1e-3);
-    hi *= smoothstep(0.15 - u.px / i.len, 0.15, along) * (1.0 - smoothstep(0.85, 0.85 + u.px / i.len, along));
+    let safe_len = max(i.len, 1e-3);
+    let along = i.s / safe_len;
+    hi *= smoothstep(0.15 - u.px / safe_len, 0.15, along) * (1.0 - smoothstep(0.85, 0.85 + u.px / safe_len, along));
     c = mix(c, mix(u.color.rgb, vec3<f32>(1.0), 0.45), hi * u.shade * (1.0 - edge));
     return out_color(c, a);
 }
@@ -147,6 +148,8 @@ pub(super) struct WgpuState {
     uniforms: Vec<Uniforms>,
     /// The next of `uniforms` a callback takes this frame.
     next: usize,
+    /// Scratch buffer for uniform uploads, reused across frames.
+    scratch: Vec<f32>,
     pub(super) store: Store<WgBufs>,
     timer: Option<Timer>,
 }
@@ -276,6 +279,7 @@ impl WgpuState {
             stride: SLOT.div_ceil(align) * align,
             uniforms: Vec::new(),
             next: 0,
+            scratch: Vec::new(),
             store: Store::new(),
             timer: super::bench::timing().then_some(Timer {
                 target: None,
@@ -499,7 +503,10 @@ impl egui_wgpu::CallbackTrait for Paint {
             let i = s.take_uniforms(device, slots);
             let (px, aa) = d.px_aa();
             let floats = (s.stride / 4) as usize;
-            let mut data = vec![0f32; slots as usize * floats];
+            let len = slots as usize * floats;
+            s.scratch.clear();
+            s.scratch.resize(len, 0.0);
+            let data = &mut s.scratch;
             let mut put = |k: usize, c: &super::Cmd, hw: f32, aa: f32| {
                 let o = k * floats;
                 data[o..o + 4].copy_from_slice(&c.lin);
@@ -517,7 +524,7 @@ impl egui_wgpu::CallbackTrait for Paint {
                     put(n as usize + k, c, r, (px / r).clamp(0.05, 1.0));
                 }
             }
-            queue.write_buffer(&s.uniforms[i].buf, 0, bytes(&data));
+            queue.write_buffer(&s.uniforms[i].buf, 0, bytes(&s.scratch));
             if let Ok(mut u) = self.uniforms.lock() {
                 *u = Some(i);
             }
@@ -560,5 +567,18 @@ impl egui_wgpu::CallbackTrait for Paint {
         let drawn = s.draw_into(pass, i, &self.draw);
         let prep = self.cpu.lock().map(|c| *c).unwrap_or_default();
         super::bench::painted(drawn, prep + at.elapsed());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shader_guards_zero_length_and_premultiplies_in_linear_space() {
+        assert!(!SHADER.contains("/ i.len"));
+        assert!(SHADER.contains("let safe_len = max(i.len, 1e-3);"));
+        assert!(SHADER.contains("rgb = linear(c);"));
+        assert!(SHADER.contains("return vec4<f32>(rgb * a, a);"));
     }
 }

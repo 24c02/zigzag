@@ -66,8 +66,12 @@ const STROKES_ASTRAY: usize = 1;
 /// How far round a column (units) its stitches cover the cloth.
 const BARE_REACH: f64 = 3.5;
 
+/// The most cells (0.1 mm squares) [`bare_inside`] counts: 600 mm square.
+const BARE_MOST: usize = 36_000_000;
+
 /// How many unit squares well inside the shape (a stitch's width and
 /// more from its edge) aren't within a stitch's width of any column.
+/// (`usize::MAX` for a shape past [`BARE_MOST`]: not counted.)
 fn bare_inside(rings: &[Polyline], columns: &[Rails]) -> usize {
     let all = rings
         .iter()
@@ -85,13 +89,21 @@ fn bare_inside(rings: &[Polyline], columns: &[Rails]) -> usize {
             )
         },
     );
-    if !lo.x.is_finite() {
+    if !lo.x.is_finite() || !lo.y.is_finite() || !hi.x.is_finite() || !hi.y.is_finite() {
         return 0;
     }
-    let (w, h) = (
-        (hi.x - lo.x).ceil() as usize + 1,
-        (hi.y - lo.y).ceil() as usize + 1,
-    );
+    // A shape too big to count cell by cell (past 600 mm square: no hoop
+    // is) isn't found to be covered: it's said to be all bare, so its
+    // strokes aren't taken on trust.
+    let wf = (hi.x - lo.x).ceil().max(0.0);
+    let hf = (hi.y - lo.y).ceil().max(0.0);
+    if wf > BARE_MOST as f64 || hf > BARE_MOST as f64 {
+        return usize::MAX;
+    }
+    let (w, h) = (wf as usize + 1, hf as usize + 1);
+    if w.checked_mul(h).is_none_or(|n| n > BARE_MOST) {
+        return usize::MAX;
+    }
     let shape = raster(rings, lo, w, h);
     let mut sewn = vec![false; w * h];
     for r in columns {
@@ -122,8 +134,11 @@ fn bare_inside(rings: &[Polyline], columns: &[Rails]) -> usize {
             let deep = [(0, 0), (3, 0), (-3, 0), (0, 3), (0, -3)]
                 .iter()
                 .all(|&(dx, dy)| at(&shape, x + dx, y + dy));
+            if !deep {
+                continue;
+            }
             let near = reach.iter().any(|&(dx, dy)| at(&sewn, x + dx, y + dy));
-            bare += usize::from(deep && !near);
+            bare += usize::from(!near);
         }
     }
     bare
@@ -768,10 +783,7 @@ fn stroke_rails(outline: &Outline, cuts: &[Cut], stroke: &Stroke) -> Option<Rail
                 },
             )
         } else if clean[k] {
-            (
-                wa.min(side_of(outline, p, nrm)),
-                wb.min(side_of(outline, p, -nrm)),
-            )
+            (wa.min(sides[k].0), wb.min(sides[k].1))
         } else {
             // Through a join or on to an end: as wide as the stroke; cut
             // off by the outline at an end of the shape's own. (Not wider
@@ -779,10 +791,7 @@ fn stroke_rails(outline: &Outline, cuts: &[Cut], stroke: &Stroke) -> Option<Rail
             // and over every installed font that left fewer letters clean,
             // with more trims.)
             let width = |w: f64, d: f64| if free[k] { d.min(w) } else { w };
-            (
-                width(wa, side_of(outline, p, nrm)),
-                width(wb, side_of(outline, p, -nrm)),
-            )
+            (width(wa, sides[k].0), width(wb, sides[k].1))
         };
         // (Cut short by the shape's own end, at a slant: not a rung. The
         // rails run on along the outline to the end, and the stitches
@@ -824,4 +833,28 @@ fn stroke_rails(outline: &Outline, cuts: &[Cut], stroke: &Stroke) -> Option<Rail
         b.push(b[0]);
     }
     Some(Rails { a, b, closed, sync })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shape_too_big_to_count_is_all_bare_not_covered() {
+        let square = |side: f64| {
+            vec![vec![
+                P::new(0.0, 0.0),
+                P::new(side, 0.0),
+                P::new(side, side),
+                P::new(0.0, side),
+            ]]
+        };
+        // Far past any hoop: not counted (it would be a grid of 10^12
+        // cells), and not passed as covered either.
+        assert_eq!(bare_inside(&square(1e6), &[]), usize::MAX);
+        // 300 mm square, bigger than most hoops: still counted, and with
+        // no columns nearly all of it is bare.
+        let bare = bare_inside(&square(3000.0), &[]);
+        assert!(bare > 8_000_000 && bare < usize::MAX, "{bare}");
+    }
 }

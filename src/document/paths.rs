@@ -271,7 +271,11 @@ impl Document {
     /// [`Document::set_path`] for several objects at once: the SVG is read
     /// once, every outline written, and the result read back in once.
     pub fn set_paths(&mut self, edits: &[(usize, BezPath)]) -> Result<()> {
-        self.write_paths(edits, None)
+        let batch: Vec<(usize, BezPath, Option<&LiveCorners>)> = edits
+            .iter()
+            .map(|(i, p)| (*i, p.clone(), None))
+            .collect();
+        self.write_paths(&batch)
     }
 
     /// Shape `index`'s corners as they can be rounded (design units): the
@@ -298,9 +302,19 @@ impl Document {
         if !self.xml.contains(CORNERS) {
             return None;
         }
-        let id = &self.shapes.get(index)?.id;
         let doc = roxmltree::Document::parse(&self.xml).ok()?;
-        let n = *super::elements_by_id(&doc).get(id.as_str())?;
+        let by_id = super::elements_by_id(&doc);
+        self.kept_corners_in(&by_id, index, m)
+    }
+
+    fn kept_corners_in(
+        &self,
+        by_id: &HashMap<&str, roxmltree::Node>,
+        index: usize,
+        m: Affine,
+    ) -> Option<LiveCorners> {
+        let id = &self.shapes.get(index)?.id;
+        let n = *by_id.get(id.as_str())?;
         let kept = Kept::read(n.attribute(CORNERS)?)?;
         if n.tag_name().name() != "path" || n.attribute("d")? != bezier::to_svg_d(&kept.path()?) {
             return None;
@@ -334,6 +348,10 @@ impl Document {
         let Ok(tree) = self.parsed() else {
             return Vec::new();
         };
+        let Ok(doc) = roxmltree::Document::parse(&self.xml) else {
+            return Vec::new();
+        };
+        let by_id = super::elements_by_id(&doc);
         let by = (m[0] * m[3] - m[1] * m[2]).abs().sqrt();
         let mut out: Vec<(usize, LiveCorners)> = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -347,7 +365,7 @@ impl Document {
             let Ok((_, own)) = self.usvg_path(&tree, i) else {
                 continue;
             };
-            if let Some(live) = self.kept_corners(i, own) {
+            if let Some(live) = self.kept_corners_in(&by_id, i, own) {
                 let moved = LiveCorners {
                     base: bezier::transform(&live.base, m),
                     radii: live
@@ -369,50 +387,45 @@ impl Document {
         if live.is_plain() {
             return self.set_path(index, &live.base);
         }
-        self.write_paths(&[(index, live.path())], Some(live))
+        self.write_paths(&[(index, live.path(), Some(live))])
     }
 
-    /// Write outlines into their elements. `live`: the corners to keep
-    /// with the (one) element written.
-    fn write_paths(
-        &mut self,
-        edits: &[(usize, BezPath)],
-        live: Option<&LiveCorners>,
-    ) -> Result<()> {
+    /// Write outlines into their elements, each optionally keeping live corners.
+    fn write_paths(&mut self, edits: &[(usize, BezPath, Option<&LiveCorners>)]) -> Result<()> {
         if edits.is_empty() {
             return Ok(());
         }
         // Text edited point by point becomes plain paths first.
-        let idx: Vec<usize> = edits.iter().map(|(i, _)| *i).collect();
+        let idx: Vec<usize> = edits.iter().map(|(i, ..)| *i).collect();
         let idx = self.outlines_first(&idx)?;
-        let edits: Vec<(usize, BezPath)> = idx
-            .into_iter()
-            .zip(edits.iter().map(|(_, p)| p.clone()))
-            .collect();
-        let edits = &edits[..];
-        let mut wanted = Vec::new();
-        for (index, path) in edits {
+        let mut wanted: Vec<(usize, &BezPath, Option<&LiveCorners>)> =
+            Vec::with_capacity(edits.len());
+        for (index, (_, path, live)) in idx.into_iter().zip(edits) {
             if path.is_empty() {
                 bail!("a path needs at least two points");
             }
             let uid = self
                 .shapes
-                .get(*index)
+                .get(index)
                 .ok_or_else(|| anyhow!("no object {index}"))?
                 .uid;
-            wanted.push((uid, path));
+            wanted.push((uid, path, *live));
         }
         self.sync()?;
         let tree = self.parsed()?;
         let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
         let by_id = super::elements_by_id(&doc);
+        let uid_to_idx: HashMap<usize, usize> = self
+            .shapes
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.uid, i))
+            .collect();
         let mut writes: Vec<(std::ops::Range<usize>, String)> = Vec::new();
         let mut done = std::collections::HashSet::new();
-        for (uid, path) in wanted {
-            let index = self
-                .shapes
-                .iter()
-                .position(|s| s.uid == uid)
+        for (uid, path, live) in wanted {
+            let index = *uid_to_idx
+                .get(&uid)
                 .ok_or_else(|| anyhow!("the object went away"))?;
             let id = self.shapes[index].id.clone();
             // An element's fill and outline are one path: written once.
@@ -474,17 +487,14 @@ impl Document {
                 (n.range(), el)
             });
         }
+        drop(by_id);
         drop(doc);
         let uids: HashMap<_, _> = self
             .shapes
             .iter()
             .map(|s| ((s.id.clone(), s.part), s.uid))
             .collect();
-        // From the end back, so the earlier ranges still point right.
-        writes.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
-        for (range, text) in writes {
-            self.xml.replace_range(range, &text);
-        }
+        self.xml = super::apply_edits(&self.xml, writes);
         self.import(&uids)
     }
 
@@ -641,6 +651,35 @@ impl Document {
     /// goes. An outline on its own stays one object.
     pub fn with_outlines(&self, indices: &[usize]) -> Vec<usize> {
         let mut out: Vec<usize> = indices.to_vec();
+        if indices.len() <= 4 {
+            for &i in indices {
+                let Some(s) = self.shapes.get(i) else {
+                    continue;
+                };
+                if s.part != Part::Fill || s.id.is_empty() {
+                    continue;
+                }
+                if let Some(o) = self
+                    .shapes
+                    .iter()
+                    .position(|o| o.id == s.id && o.part == Part::Stroke)
+                    && !out.contains(&o)
+                {
+                    out.push(o);
+                }
+            }
+            return out;
+        }
+        let mut strokes: HashMap<&str, usize> = HashMap::new();
+        for (idx, s) in self.shapes.iter().enumerate() {
+            if s.part == Part::Stroke && !s.id.is_empty() {
+                strokes.entry(s.id.as_str()).or_insert(idx);
+            }
+        }
+        if strokes.is_empty() {
+            return out;
+        }
+        let mut present: std::collections::HashSet<usize> = indices.iter().copied().collect();
         for &i in indices {
             let Some(s) = self.shapes.get(i) else {
                 continue;
@@ -648,11 +687,8 @@ impl Document {
             if s.part != Part::Fill || s.id.is_empty() {
                 continue;
             }
-            if let Some(o) = self
-                .shapes
-                .iter()
-                .position(|o| o.id == s.id && o.part == Part::Stroke)
-                && !out.contains(&o)
+            if let Some(&o) = strokes.get(s.id.as_str())
+                && present.insert(o)
             {
                 out.push(o);
             }
@@ -661,15 +697,22 @@ impl Document {
     }
 
     pub(super) fn uid_indices(&self, uids: &[usize]) -> Vec<usize> {
-        let mut v: Vec<usize> = self
-            .shapes
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| uids.contains(&s.uid))
-            .map(|(i, _)| i)
-            .collect();
-        v.sort_unstable();
-        v
+        if uids.len() <= 8 {
+            self.shapes
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| uids.contains(&s.uid))
+                .map(|(i, _)| i)
+                .collect()
+        } else {
+            let set: std::collections::HashSet<usize> = uids.iter().copied().collect();
+            self.shapes
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| set.contains(&s.uid))
+                .map(|(i, _)| i)
+                .collect()
+        }
     }
 
     /// Add a filled shape (design units) just behind the top-level element
@@ -695,18 +738,42 @@ impl Document {
     ) -> Result<String> {
         let m = self.mm_to_user()?;
         let d = bezier::to_svg_d(&bezier::transform(path, [0.1, 0.0, 0.0, 0.1, 0.0, 0.0]));
-        let used: std::collections::HashSet<String> = {
+        let (id, at) = {
             let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
-            doc.descendants()
-                .filter_map(|n| n.attribute("id").map(str::to_string))
-                .collect()
+            let behind_id = behind.and_then(|i| self.shapes.get(i)).map(|s| s.id.as_str());
+            let mut used: std::collections::HashSet<&str> = std::collections::HashSet::new();
+            let mut behind_node = None;
+            for n in doc.descendants().filter(|n| n.is_element()) {
+                if let Some(nid) = n.attribute("id") {
+                    used.insert(nid);
+                    if behind_node.is_none() && behind_id == Some(nid) {
+                        behind_node = Some(n);
+                    }
+                }
+            }
+            let mut k = 2;
+            let mut id = format!("{name}_#{k}");
+            while used.contains(id.as_str()) {
+                k += 1;
+                id = format!("{name}_#{k}");
+            }
+            let at = match behind_id {
+                Some(sid) => {
+                    let n = behind_node.ok_or_else(|| anyhow!("element {sid} not found"))?;
+                    let top = n
+                        .ancestors()
+                        .filter(|a| a.is_element())
+                        .find(|a| a.parent_element().is_some_and(|p| p == doc.root_element()))
+                        .unwrap_or(n);
+                    top.range().start
+                }
+                None => self
+                    .xml
+                    .rfind("</svg>")
+                    .ok_or_else(|| anyhow!("document has no closing </svg>"))?,
+            };
+            (id, at)
         };
-        let mut k = 2;
-        let mut id = format!("{name}_#{k}");
-        while used.contains(&id) {
-            k += 1;
-            id = format!("{name}_#{k}");
-        }
         self.next_group += 1;
         let el = format!(
             "<g id=\"tl-drawing-{}\" transform=\"{}\"><path id=\"{}\" d=\"{d}\" {paint}/></g>\n",
@@ -714,25 +781,6 @@ impl Document {
             super::edit::fmt_matrix(m),
             xml_escape(&id)
         );
-        let at = match behind.and_then(|i| self.shapes.get(i)) {
-            Some(s) => {
-                let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
-                let n = doc
-                    .descendants()
-                    .find(|n| n.is_element() && n.attribute("id") == Some(s.id.as_str()))
-                    .ok_or_else(|| anyhow!("element {} not found", s.id))?;
-                let top = n
-                    .ancestors()
-                    .filter(|a| a.is_element())
-                    .find(|a| a.parent_element().is_some_and(|p| p == doc.root_element()))
-                    .unwrap_or(n);
-                top.range().start
-            }
-            None => self
-                .xml
-                .rfind("</svg>")
-                .ok_or_else(|| anyhow!("document has no closing </svg>"))?,
-        };
         self.xml.insert_str(at, &el);
         Ok(id)
     }
@@ -983,10 +1031,7 @@ impl Document {
         self.removed_parts
             .retain(|(id, part)| !(*part == Part::Stroke && wanted.iter().any(|w| w.0 == *id)));
         let old = self.uid_map(&HashMap::new());
-        writes.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
-        for (range, text) in writes {
-            self.xml.replace_range(range, &text);
-        }
+        self.xml = super::apply_edits(&self.xml, writes);
         self.import(&old)?;
         let mut made = Vec::new();
         for (id, fill_uid, color) in wanted {
@@ -1030,40 +1075,46 @@ impl Document {
     pub fn release_compound(&mut self, indices: &[usize]) -> Result<(Vec<usize>, Vec<String>)> {
         self.sync()?;
         let mut ids: Vec<String> = Vec::new();
+        let mut seen_ids = std::collections::HashSet::new();
         for &i in indices {
             let Some(s) = self.shapes.get(i) else {
                 continue;
             };
-            if self.lettering(i).is_some() || ids.contains(&s.id) {
+            if self.lettering(i).is_some() || !seen_ids.insert(s.id.as_str()) {
                 continue;
             }
             ids.push(s.id.clone());
         }
+        let mut shapes_by_id: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, s) in self.shapes.iter().enumerate() {
+            shapes_by_id.entry(s.id.as_str()).or_default().push(i);
+        }
         let tree = self.parsed()?;
         let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
         let by_id = super::elements_by_id(&doc);
-        let mut used: std::collections::HashSet<String> = doc
-            .descendants()
-            .filter_map(|n| n.attribute("id").map(str::to_string))
-            .collect();
+        let mut used: std::collections::HashSet<String> =
+            by_id.keys().map(|s| (*s).to_string()).collect();
+        let mut next_suffix: HashMap<String, usize> = HashMap::new();
         let mut unique = |base: &str| {
-            let mut k = 1;
-            let mut id = format!("{base}_#{k}");
+            let k = next_suffix.entry(base.to_string()).or_insert(1);
+            let mut id = format!("{base}_#{}", *k);
             while used.contains(&id) {
-                k += 1;
-                id = format!("{base}_#{k}");
+                *k += 1;
+                id = format!("{base}_#{}", *k);
             }
+            *k += 1;
             used.insert(id.clone());
             id
         };
         let mut writes: Vec<(std::ops::Range<usize>, String)> = Vec::new();
-        // New element id -> the look it inherits, per part.
-        let mut looks: Vec<(String, Part, [u8; 3], crate::params::Params)> = Vec::new();
+        // New (element id, part) -> the look it inherits.
+        let mut looks: HashMap<(String, Part), ([u8; 3], crate::params::Params)> = HashMap::new();
         let mut groups = Vec::new();
         for id in &ids {
-            let Some(i) = self.shapes.iter().position(|s| &s.id == id) else {
+            let Some(id_shapes) = shapes_by_id.get(id.as_str()) else {
                 continue;
             };
+            let i = id_shapes[0];
             let Ok((path, m)) = self.usvg_path(&tree, i) else {
                 continue;
             };
@@ -1099,31 +1150,28 @@ impl Document {
                     xml_escape(&pid),
                     xml_escape(&d)
                 ));
-                for s in self.shapes.iter().filter(|s| &s.id == id) {
-                    looks.push((pid.clone(), s.part, s.color, s.params.clone()));
+                for &si in id_shapes {
+                    let s = &self.shapes[si];
+                    looks
+                        .entry((pid.clone(), s.part))
+                        .or_insert_with(|| (s.color, s.params.clone()));
                 }
             }
             el.push_str("</g>");
             writes.push((n.range(), el));
             groups.push(gid);
         }
+        drop(by_id);
         drop(doc);
         if writes.is_empty() {
             bail!("select a path made of separate shapes (a compound path)");
         }
         let map = self.uid_map(&HashMap::new());
-        writes.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
-        for (range, text) in writes {
-            self.xml.replace_range(range, &text);
-        }
+        self.xml = super::apply_edits(&self.xml, writes);
         self.import(&map)?;
-        let mut made = Vec::new();
-        for (pid, part, color, params) in looks {
-            if let Some(s) = self
-                .shapes
-                .iter_mut()
-                .find(|s| s.id == pid && s.part == part)
-            {
+        let mut made = Vec::with_capacity(looks.len());
+        for s in &mut self.shapes {
+            if let Some((color, params)) = looks.remove(&(s.id.clone(), s.part)) {
                 s.color = color;
                 s.params = params;
                 made.push(s.uid);
@@ -1256,17 +1304,29 @@ impl Document {
                 bezier::cut_corners(&sharp, |r| if at.contains(&r) { radius } else { 0.0 }, kind);
             cut.push((uid, out));
         }
-        let at = |d: &Document, uid: usize| d.shapes.iter().position(|s| s.uid == uid);
-        let edits: Vec<(usize, BezPath)> = cut
-            .into_iter()
-            .filter_map(|(uid, p)| Some((at(self, uid)?, p)))
+        let uid_at: HashMap<usize, usize> = self
+            .shapes
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.uid, i))
             .collect();
-        self.set_paths(&edits)?;
-        for (uid, live) in live_ones {
-            if let Some(i) = at(self, uid) {
-                self.set_live_corners(i, &live)?;
+        let mut batch: Vec<(usize, BezPath, Option<&LiveCorners>)> =
+            Vec::with_capacity(cut.len() + live_ones.len());
+        for (uid, p) in cut {
+            if let Some(&i) = uid_at.get(&uid) {
+                batch.push((i, p, None));
             }
         }
+        for (uid, live) in &live_ones {
+            if let Some(&i) = uid_at.get(uid) {
+                if live.is_plain() {
+                    batch.push((i, live.base.clone(), None));
+                } else {
+                    batch.push((i, live.path(), Some(live)));
+                }
+            }
+        }
+        self.write_paths(&batch)?;
         Ok(count)
     }
 
@@ -1293,7 +1353,7 @@ impl Document {
     /// filled shape of its own (not lettering, not half of an element with
     /// an outline too), sewn, not locked, and sewn as stitches that one
     /// bigger shape could be (not an appliqué or a pattern of threads).
-    fn unitable(&self, i: usize) -> bool {
+    fn unitable(&self, i: usize, id_counts: &HashMap<&str, usize>) -> bool {
         let s = &self.shapes[i];
         matches!(s.geometry, Geometry::Fill { .. })
             && !matches!(
@@ -1303,7 +1363,7 @@ impl Document {
             && !s.params.hidden()
             && !s.params.locked()
             && self.lettering(i).is_none()
-            && self.shapes.iter().filter(|o| o.id == s.id).count() == 1
+            && id_counts.get(s.id.as_str()).copied() == Some(1)
     }
 
     /// The next layers to unite: filled shapes in one thread that sew one
@@ -1313,6 +1373,10 @@ impl Document {
     fn touching_run(&self, alike: bool) -> Option<Vec<usize>> {
         let sewn = |s: &svg::Shape| s.params.kind != Some(Kind::Skip) && !s.params.hidden();
         let n = self.shapes.len();
+        let mut id_counts: HashMap<&str, usize> = HashMap::with_capacity(n);
+        for s in &self.shapes {
+            *id_counts.entry(s.id.as_str()).or_insert(0) += 1;
+        }
         let mut start = 0;
         while start < n {
             // A run: up to the next sewn layer in another thread.
@@ -1322,7 +1386,7 @@ impl Document {
                 end += 1;
             }
             let run: Vec<usize> = (start..end)
-                .filter(|&i| sewn(&self.shapes[i]) && self.unitable(i))
+                .filter(|&i| sewn(&self.shapes[i]) && self.unitable(i, &id_counts))
                 .collect();
             if run.len() >= 2 {
                 let areas: Vec<(Vec<Polyline>, FillRule)> =
@@ -1337,7 +1401,8 @@ impl Document {
                     .collect();
                 // Touching: within a tenth of a millimetre of overlapping.
                 let kind = |k: usize| self.shapes[run[k]].params.kind.unwrap_or(Kind::Fill);
-                let near = |a: usize, b: usize| {
+                let mut grown: Vec<Option<Vec<Polyline>>> = vec![None; run.len()];
+                let mut near = |a: usize, b: usize| {
                     let (x, y) = (&boxes[a], &boxes[b]);
                     if (alike && kind(a) != kind(b))
                         || x.is_empty()
@@ -1349,21 +1414,26 @@ impl Document {
                     {
                         return false;
                     }
-                    let grown = boolean::offset(&areas[a].0, areas[a].1, 1.0);
+                    let g = grown[a]
+                        .get_or_insert_with(|| boolean::offset(&areas[a].0, areas[a].1, 1.0));
                     !boolean::pathfinder(
-                        &[(grown, FillRule::NonZero), areas[b].clone()],
+                        &[(g.clone(), FillRule::NonZero), areas[b].clone()],
                         PathOp::Intersect,
                     )
                     .is_empty()
                 };
                 // The first layer, and everything it reaches through
                 // layers that touch.
+                let mut in_group = vec![false; run.len()];
                 for first in 0..run.len() {
                     let mut group = vec![first];
+                    in_group.fill(false);
+                    in_group[first] = true;
                     let mut k = 0;
                     while k < group.len() {
                         for other in 0..run.len() {
-                            if !group.contains(&other) && near(group[k], other) {
+                            if !in_group[other] && near(group[k], other) {
+                                in_group[other] = true;
                                 group.push(other);
                             }
                         }
@@ -2512,6 +2582,16 @@ mod tests {
         assert!(b.max.y > 50.0, "bulges down: {:?}", b.max);
         let back = d.edit_path(i).unwrap();
         assert!((back[0].anchors[0].h_out - P::new(0.0, 80.0)).len() < 0.05);
+    }
+
+    #[test]
+    fn batched_round_corners_on_multiple_shapes() {
+        let mut d = Document::from_svg(SQUARES, "t", None).unwrap();
+        let rounded = d
+            .round_corners(&[0, 1], 20.0, bezier::CornerKind::Round, &[])
+            .unwrap();
+        assert_eq!(rounded, 8);
+        assert!(d.corner_radius(&[0, 1]).unwrap() > 15.0);
     }
 }
 

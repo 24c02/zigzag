@@ -97,6 +97,18 @@ pub const DUPLICATE_OFFSET: f64 = 30.0;
 /// Room left on each side when fitting artwork to the hoop (mm).
 pub const HOOP_MARGIN_MM: f64 = 2.0;
 
+/// Cached selection indices and bounds, invalidated whenever selection,
+/// document revision, shape count, or any `(index, uid)` pair changes.
+pub(crate) struct SelMemo {
+    selected: Option<usize>,
+    multi: Vec<usize>,
+    shapes_len: usize,
+    doc_rev: u64,
+    pairs: Vec<(usize, usize)>,
+    indices: Vec<usize>,
+    bounds: Option<Bounds>,
+}
+
 #[derive(Default, Clone)]
 pub struct LayoutState {
     pub multi: Vec<usize>,
@@ -649,29 +661,73 @@ impl Studio {
         }
     }
 
+    fn sel_memo_valid(&self, m: &SelMemo) -> bool {
+        m.selected == self.selected
+            && m.shapes_len == self.doc.shapes.len()
+            && m.doc_rev == self.doc.rev()
+            && m.multi == self.layout.multi
+            && m.pairs
+                .iter()
+                .all(|&(i, uid)| self.doc.shapes.get(i).is_some_and(|s| s.uid == uid))
+    }
+
+    /// Whether at least one object is selected (fast check without allocating
+    /// the full index list when a primary selection exists).
+    pub fn has_selection(&self) -> bool {
+        if let Some(m) = self.sel_memo.borrow().as_ref()
+            && self.sel_memo_valid(m)
+        {
+            return !m.indices.is_empty();
+        }
+        if self.sel_index().is_some() {
+            return true;
+        }
+        if self.layout.multi.is_empty() {
+            return false;
+        }
+        !self.sel_indices().is_empty()
+    }
+
     /// Every selected object (primary first, then the rest), as indices.
     pub fn sel_indices(&self) -> Vec<usize> {
-        let mut out: Vec<usize> = self.sel_index().into_iter().collect();
-        if self.layout.multi.is_empty() {
-            return out;
+        if let Some(m) = self.sel_memo.borrow().as_ref()
+            && self.sel_memo_valid(m)
+        {
+            return m.indices.clone();
         }
-        // One pass over the objects (a Select All of a traced design is
-        // hundreds of them), not one per selected object.
-        let at: std::collections::HashMap<usize, usize> = self
-            .doc
-            .shapes
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (s.uid, i))
-            .collect();
-        let mut seen: std::collections::HashSet<usize> = out.iter().copied().collect();
-        for uid in &self.layout.multi {
-            if let Some(&i) = at.get(uid)
-                && seen.insert(i)
-            {
-                out.push(i);
+        let mut out: Vec<usize> = self.sel_index().into_iter().collect();
+        if !self.layout.multi.is_empty() {
+            // One pass over the objects (a Select All of a traced design is
+            // hundreds of them), not one per selected object.
+            let at: std::collections::HashMap<usize, usize> = self
+                .doc
+                .shapes
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (s.uid, i))
+                .collect();
+            let mut seen: std::collections::HashSet<usize> = out.iter().copied().collect();
+            for uid in &self.layout.multi {
+                if let Some(&i) = at.get(uid)
+                    && seen.insert(i)
+                {
+                    out.push(i);
+                }
             }
         }
+        let pairs: Vec<(usize, usize)> = out
+            .iter()
+            .map(|&i| (i, self.doc.shapes[i].uid))
+            .collect();
+        *self.sel_memo.borrow_mut() = Some(SelMemo {
+            selected: self.selected,
+            multi: self.layout.multi.clone(),
+            shapes_len: self.doc.shapes.len(),
+            doc_rev: self.doc.rev(),
+            pairs,
+            indices: out.clone(),
+            bounds: None,
+        });
         out
     }
 
@@ -697,13 +753,25 @@ impl Studio {
     }
 
     pub fn selection_bounds(&self) -> Bounds {
+        let bypass = self.drag.is_some() || self.dirty || self.path_edit.drag.is_some();
+        if !bypass
+            && let Some(m) = self.sel_memo.borrow().as_ref()
+            && self.sel_memo_valid(m)
+            && let Some(b) = m.bounds
+        {
+            return b;
+        }
+        let indices = self.sel_indices();
         let mut b = Bounds::empty();
-        for i in self.sel_indices() {
+        for i in indices {
             let sb = shape_bounds(&self.doc.shapes[i]);
             if !sb.is_empty() {
                 b.add(sb.min);
                 b.add(sb.max);
             }
+        }
+        if let Some(m) = self.sel_memo.borrow_mut().as_mut() {
+            m.bounds = if bypass { None } else { Some(b) };
         }
         b
     }
@@ -1530,6 +1598,8 @@ impl Studio {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
+        // (The stitch-out bar with the keyboard: the arrows are its.)
+        let bar = crate::stitch_bar::has_keys(ctx);
         let (copy, paste, nudge) = ctx.input(|i| {
             let cmd = i.modifiers.command;
             let step = if i.modifiers.shift { 50.0 } else { 5.0 };
@@ -1540,7 +1610,7 @@ impl Studio {
                 (Key::ArrowUp, P::new(0.0, -step)),
                 (Key::ArrowDown, P::new(0.0, step)),
             ] {
-                if i.key_pressed(k) && !cmd {
+                if i.key_pressed(k) && !cmd && !bar {
                     d = d + v;
                 }
             }
@@ -1696,20 +1766,29 @@ impl Studio {
             min: P::new(-hw * 5.0, -hh * 5.0),
             max: P::new(hw * 5.0, hh * 5.0),
         }];
+        let mut in_sel = vec![false; self.doc.shapes.len()];
+        for &i in &indices {
+            if let Some(slot) = in_sel.get_mut(i) {
+                *slot = true;
+            }
+        }
         targets.extend(
             (0..self.doc.shapes.len())
-                .filter(|i| !indices.contains(i))
+                .filter(|&i| !in_sel[i])
                 .map(|i| self.art_bounds(&[i]))
                 .filter(|t| !t.is_empty()),
         );
         let mut carried = indices.clone();
-        for &i in &indices {
-            let id = &self.doc.shapes[i].id;
-            if id.is_empty() {
-                continue;
-            }
+        let mut in_carried = in_sel;
+        let ids: std::collections::HashSet<&str> = indices
+            .iter()
+            .map(|&i| self.doc.shapes[i].id.as_str())
+            .filter(|id| !id.is_empty())
+            .collect();
+        if !ids.is_empty() {
             for (j, s) in self.doc.shapes.iter().enumerate() {
-                if s.id == *id && !carried.contains(&j) {
+                if !in_carried[j] && !s.id.is_empty() && ids.contains(s.id.as_str()) {
+                    in_carried[j] = true;
                     carried.push(j);
                 }
             }
@@ -1934,11 +2013,21 @@ impl Studio {
     /// drawn through it.
     pub(crate) fn moving_blocks(&self) -> Option<(Vec<bool>, Affine)> {
         let d = self.drag.as_ref()?;
+        let mut in_carried = vec![false; self.doc.shapes.len()];
+        for &i in &d.carried {
+            if let Some(slot) = in_carried.get_mut(i) {
+                *slot = true;
+            }
+        }
         let on = self
             .design
             .block_shapes
             .iter()
-            .map(|v| !v.is_empty() && v.iter().all(|i| d.carried.contains(i)))
+            .map(|v| {
+                !v.is_empty()
+                    && v.iter()
+                        .all(|&i| in_carried.get(i).copied().unwrap_or(false))
+            })
             .collect();
         Some((on, d.m))
     }
@@ -2681,6 +2770,8 @@ mod tests {
         let n = h.state().doc.shapes.len();
         let sun = index_of(&h, "sun");
         let disc = index_of(&h, "disc");
+        // (Layers in front, as this is about its list.)
+        h.state_mut().dock.active[crate::dock::PanelId::Objects.index()] = Some(crate::dock::PanelId::Objects);
         h.state_mut().set_selection(&[sun, disc]);
         h.run_steps(2);
         h.get_by_label("Minus Front").click();
@@ -3115,6 +3206,8 @@ mod tests {
         let mut h = studio();
         let sun = index_of(&h, "sun");
         let swoosh = index_of(&h, "swoosh");
+        // (Layers in front, as this is about its list.)
+        h.state_mut().dock.active[crate::dock::PanelId::Objects.index()] = Some(crate::dock::PanelId::Objects);
         h.state_mut().set_selection(&[sun, swoosh]);
         h.run_steps(2);
         assert_eq!(h.state().sel_indices().len(), 2);

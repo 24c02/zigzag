@@ -2,6 +2,7 @@
 //! the Brother Skitch's PEN format is encoded straight from the [`Design`].
 
 pub mod charts;
+pub mod cse;
 pub mod dst;
 pub mod jef_data;
 pub mod madeira_data;
@@ -30,7 +31,7 @@ pub const MACHINE_FORMATS: [(&str, &str); 7] = [
 ];
 
 /// Machine files ZigZag can open.
-pub const READABLE_FORMATS: [&str; 6] = ["pes", "pec", "dst", "exp", "jef", "vp3"];
+pub const READABLE_FORMATS: [&str; 7] = ["pes", "pec", "dst", "exp", "jef", "vp3", "cse"];
 
 /// The furthest a stitch coordinate may be from the origin, in units
 /// (0.1 mm: ±1 m — far past any hoop). Clamped here so the widest a
@@ -319,10 +320,11 @@ pub fn commands(d: &Design, opt: &StreamOptions) -> Vec<Cmd> {
 /// that begin them and the lock and cut that end them. `None` for a change
 /// of thread, the end, and a design that doesn't say.
 pub fn commands_owned(d: &Design, opt: &StreamOptions) -> (Vec<Cmd>, Vec<Option<usize>>) {
-    let mut owners: Vec<Option<usize>> = Vec::new();
+    let est = d.stitch_count().saturating_add(d.blocks.len() * 16);
+    let mut owners: Vec<Option<usize>> = Vec::with_capacity(est);
     // The shape the last stitches were for.
     let mut owner: Option<usize> = None;
-    let mut out: Vec<Cmd> = Vec::new();
+    let mut out: Vec<Cmd> = Vec::with_capacity(est);
     // Coordinates are rounded to whole units and clamped to what the
     // writers can still encode; a non-finite one is skipped rather than
     // stitched to the origin: a malformed design can't make the splitter
@@ -345,6 +347,14 @@ pub fn commands_owned(d: &Design, opt: &StreamOptions) -> (Vec<Cmd>, Vec<Option<
     let push_line = |out: &mut Vec<Cmd>, from: P, to: P, op: Op| -> bool {
         let d = to - from;
         let mut n = (d.x.abs().max(d.y.abs()) / opt.max_step).ceil().max(1.0) as usize;
+        if n == 1 {
+            let q = rnd(from.lerp(to, 1.0));
+            if (q.x - from.x).abs() <= opt.max_step && (q.y - from.y).abs() <= opt.max_step {
+                out.push(Cmd { x: q.x, y: q.y, op });
+                return true;
+            }
+            n = 2;
+        }
         loop {
             // (Coordinates are clamped, so a move needs hundreds of steps
             // at most; this guards only against a bad `max_step`.)
@@ -422,6 +432,17 @@ pub fn commands_owned(d: &Design, opt: &StreamOptions) -> (Vec<Cmd>, Vec<Option<
                     y: p.y,
                     op: Op::Trim,
                 });
+                owners.resize(out.len(), owner);
+            } else if ri > 0
+                && !d.stitch_shapes.is_empty()
+                && let Some(p) = pos
+                && p != start
+            {
+                // A jump left uncut (an object's `join=jump`): tied off
+                // before it as before a cut, so the loose thread can be
+                // snipped by hand. (A machine file read back keeps its
+                // own: it's sewn as it was.)
+                tie(&mut out, p, prev_dir);
                 owners.resize(out.len(), owner);
             }
             // Whose stitches these are, from each point of the run on.
@@ -567,40 +588,42 @@ pub fn stream_bounds(cmds: &[Cmd]) -> Bounds {
     b
 }
 
+/// Convert sRGB `[r, g, b]` to CIE Lab (D65).
+pub(super) fn rgb_to_lab(c: [u8; 3]) -> [f64; 3] {
+    let lin = |v: u8| {
+        let v = v as f64 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let (r, g, b) = (lin(c[0]), lin(c[1]), lin(c[2]));
+    let x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047;
+    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
+    let f = |t: f64| {
+        if t > 0.008856 {
+            t.cbrt()
+        } else {
+            7.787 * t + 16.0 / 116.0
+        }
+    };
+    let (fx, fy, fz) = (f(x), f(y), f(z));
+    [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+}
+
 /// Red-mean color distance, identical to pyembroidery's `color_distance_red_mean`.
 /// How different two colors look (CIEDE2000 ΔE), for naming and matching
 /// threads. CIE76 sent saturated blues to purple. Machine palettes keep
 /// `color_distance`, which other software matches.
 pub fn perceptual_distance(a: [u8; 3], b: [u8; 3]) -> f64 {
-    fn lab(c: [u8; 3]) -> [f64; 3] {
-        let lin = |v: u8| {
-            let v = v as f64 / 255.0;
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        let (r, g, b) = (lin(c[0]), lin(c[1]), lin(c[2]));
-        let x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047;
-        let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        let z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
-        let f = |t: f64| {
-            if t > 0.008856 {
-                t.cbrt()
-            } else {
-                7.787 * t + 16.0 / 116.0
-            }
-        };
-        let (fx, fy, fz) = (f(x), f(y), f(z));
-        [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
-    }
-    delta_e2000(lab(a), lab(b))
+    delta_e2000(rgb_to_lab(a), rgb_to_lab(b))
 }
 
 /// CIEDE2000 colour difference (kL = kC = kH = 1), after VectorCraft's
 /// `cms::lab::delta_e2000` (MIT OR Apache-2.0).
-fn delta_e2000(x: [f64; 3], y: [f64; 3]) -> f64 {
+pub(super) fn delta_e2000(x: [f64; 3], y: [f64; 3]) -> f64 {
     let ([l1, a1, b1], [l2, a2, b2]) = (x, y);
     let (c1, c2) = (a1.hypot(b1), a2.hypot(b2));
     let cm = (c1 + c2) / 2.0;

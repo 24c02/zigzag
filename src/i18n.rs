@@ -153,7 +153,7 @@ macro_rules! trn {
     ($one:literal, $other:literal, n = $n:expr $(, $k:ident = $v:expr)* $(,)?) => {{
         let n = $n;
         $crate::i18n::format(
-            $crate::i18n::trn(n as u64, $one, $other),
+            $crate::i18n::trn((n as i128).unsigned_abs().min(u64::MAX as u128) as u64, $one, $other),
             &[("n", &n as &dyn ::std::fmt::Display) $(, (stringify!($k), &$v as &dyn ::std::fmt::Display))*],
         )
     }};
@@ -251,7 +251,9 @@ fn catalog(code: &str) -> Option<&'static Catalog> {
     let c = if code == PSEUDO {
         Catalog {
             code: PSEUDO,
-            entries: HashMap::new(),
+            plain: HashMap::new(),
+            contextual: HashMap::new(),
+            plurals: HashMap::new(),
             plural: |n| usize::from(n != 1),
             pseudo: Some(Mutex::new(HashMap::new())),
         }
@@ -267,9 +269,12 @@ fn catalog(code: &str) -> Option<&'static Catalog> {
 /// One language's translations.
 struct Catalog {
     code: &'static str,
-    /// By English text: each context's translations (one, or one for each
-    /// plural form).
-    entries: HashMap<&'static str, Vec<(Option<&'static str>, Vec<&'static str>)>>,
+    /// Uncontextualized translations by English text.
+    plain: HashMap<&'static str, &'static str>,
+    /// Contextualized translations by context, then English text.
+    contextual: HashMap<&'static str, HashMap<&'static str, &'static str>>,
+    /// Plural translations (uncontextualized) by English singular text.
+    plurals: HashMap<&'static str, Box<[&'static str]>>,
     /// Which plural form `n` takes.
     plural: fn(u64) -> usize,
     /// The made-up language's strings, made as they're asked for.
@@ -281,32 +286,32 @@ impl Catalog {
         if let Some(p) = &self.pseudo {
             return Some(pseudo(p, s));
         }
-        let forms = self
-            .entries
-            .get(s)?
-            .iter()
-            .find(|(c, _)| *c == context)
-            .map(|(_, f)| f)?;
-        forms.first().copied()
+        match context {
+            None => self.plain.get(s).copied(),
+            Some(ctx) => self.contextual.get(ctx)?.get(s).copied(),
+        }
     }
 
     fn get_plural(&self, n: u64, one: &str, other: &str) -> Option<&'static str> {
         if let Some(p) = &self.pseudo {
             return Some(pseudo(p, if n == 1 { one } else { other }));
         }
-        let forms = self
-            .entries
-            .get(one)?
-            .iter()
-            .find(|(c, _)| c.is_none())
-            .map(|(_, f)| f)?;
-        forms.get((self.plural)(n)).copied()
+        let idx = (self.plural)(n);
+        if let Some(forms) = self.plurals.get(one) {
+            return forms.get(idx).copied();
+        }
+        if idx == 0 {
+            return self.plain.get(one).copied();
+        }
+        None
     }
 
     fn parse(code: &'static str, text: &str) -> Catalog {
-        let mut entries: HashMap<&'static str, Vec<(Option<&'static str>, Vec<&'static str>)>> =
+        let mut plain: HashMap<&'static str, &'static str> = HashMap::new();
+        let mut contextual: HashMap<&'static str, HashMap<&'static str, &'static str>> =
             HashMap::new();
-        for e in parse_po(text) {
+        let mut plurals: HashMap<&'static str, Box<[&'static str]>> = HashMap::new();
+        for e in parse_po_inner(text, false) {
             // (Not yet checked by a translator, not translated, or the
             // header: English stands.)
             if e.fuzzy
@@ -318,15 +323,29 @@ impl Catalog {
             }
             let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
             let id = leak(e.id);
-            let forms = e.strs.into_iter().map(leak).collect();
-            entries
-                .entry(id)
-                .or_default()
-                .push((e.context.map(leak), forms));
+            match e.context {
+                Some(ctx) => {
+                    let ctx = leak(ctx);
+                    let first = leak(e.strs.into_iter().next().unwrap());
+                    contextual.entry(ctx).or_default().entry(id).or_insert(first);
+                }
+                None => {
+                    let is_plural = e.plural.is_some() || e.strs.len() > 1;
+                    let forms: Vec<&'static str> = e.strs.into_iter().map(leak).collect();
+                    plain.entry(id).or_insert(forms[0]);
+                    if is_plural {
+                        plurals
+                            .entry(id)
+                            .or_insert_with(|| forms.into_boxed_slice());
+                    }
+                }
+            }
         }
         Catalog {
             code,
-            entries,
+            plain,
+            contextual,
+            plurals,
             plural: plural_rule(code),
             pseudo: None,
         }
@@ -407,6 +426,10 @@ pub struct PoEntry {
 
 /// The entries of a `.po` file (obsolete `#~` ones left out).
 pub fn parse_po(text: &str) -> Vec<PoEntry> {
+    parse_po_inner(text, true)
+}
+
+fn parse_po_inner(text: &str, keep_comments: bool) -> Vec<PoEntry> {
     #[derive(PartialEq)]
     enum Field {
         None,
@@ -444,7 +467,9 @@ pub fn parse_po(text: &str) -> Vec<PoEntry> {
             if line.starts_with("#,") && line.contains("fuzzy") {
                 e.fuzzy = true;
             }
-            e.comments.push(line.to_string());
+            if keep_comments {
+                e.comments.push(line.to_string());
+            }
             continue;
         }
         let (keyword, rest) = match line.find(' ') {
@@ -479,11 +504,15 @@ pub fn parse_po(text: &str) -> Vec<PoEntry> {
                     .and_then(|k| k.strip_suffix(']'))
                     .and_then(|i| i.parse().ok())
                     .unwrap_or(0);
-                while e.strs.len() <= i {
-                    e.strs.push(String::new());
+                if i < 16 {
+                    while e.strs.len() <= i {
+                        e.strs.push(String::new());
+                    }
+                    e.strs[i] = value;
+                    field = Field::Str(i);
+                } else {
+                    field = Field::None;
                 }
-                e.strs[i] = value;
-                field = Field::Str(i);
             }
             "" => match field {
                 Field::Context => e.context.get_or_insert_default().push_str(&value),
@@ -755,5 +784,17 @@ msgstr ""
         let de = plural_rule("de");
         assert_eq!([0, 1, 2].map(de), [1, 0, 1]);
         assert_eq!(plural_rule("ja")(5), 0);
+    }
+
+    #[test]
+    fn parse_po_caps_plural_index_and_trn_handles_negative_counts() {
+        let po = "msgid \"x\"\nmsgstr[999999999] \"boom\"\n\"cont\"\n";
+        let entries = parse_po(po);
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].strs.is_empty());
+
+        set_thread_language(None);
+        assert_eq!(trn!("{n} stitch", "{n} stitches", n = -1i32), "-1 stitch");
+        assert_eq!(trn!("{n} stitch", "{n} stitches", n = -2i32), "-2 stitches");
     }
 }

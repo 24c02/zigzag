@@ -10,7 +10,7 @@
 //! remembers them; so does the paper size. Client, order, date and notes are
 //! typed on the page before printing.
 
-use super::charts::nearest_threads;
+use super::charts::{nearest_brother, nearest_janome, nearest_madeira};
 use super::preview::{PreviewOptions, render_png};
 use crate::design::Design;
 use crate::geom::{Bounds, P};
@@ -83,11 +83,16 @@ pub fn thread(chart: Chart, c: [u8; 3]) -> (&'static str, &'static str, Option<&
     if let Some(t) = exact {
         return t;
     }
-    let ((bn, bk), (jn, jk)) = nearest_threads(c);
     match chart {
-        Chart::Brother => ("Brother", bn, bk),
-        Chart::Janome => ("Janome", jn, Some(jk)),
-        Chart::Madeira => ("Madeira", "Polyneon", Some(crate::formats::charts::nearest_madeira(c))),
+        Chart::Brother => {
+            let (bn, bk) = nearest_brother(c);
+            ("Brother", bn, bk)
+        }
+        Chart::Janome => {
+            let (jn, jk) = nearest_janome(c);
+            ("Janome", jn, Some(jk))
+        }
+        Chart::Madeira => ("Madeira", "Polyneon", Some(nearest_madeira(c))),
     }
 }
 
@@ -211,15 +216,27 @@ pub fn html(d: &Design, info: &WorksheetInfo) -> Result<String> {
             max: P::new(b.max.x + 30.0, b.max.y + 30.0),
         }
     };
-    let spm = if info.spm > 0.0 { info.spm } else { 400.0 };
+    let spm = if info.spm.is_finite() && info.spm > 0.0 {
+        info.spm
+    } else {
+        400.0
+    };
     let steps = steps(d);
     let total_s: f64 = steps.iter().map(|s| seconds(s, spm)).sum();
     let changes = steps.iter().filter(|s| s.change == 1).count();
     let stops = steps.iter().filter(|s| s.change == 2).count();
 
+    let mut thread_memo: std::collections::HashMap<
+        [u8; 3],
+        (&'static str, &'static str, Option<&'static str>),
+    > = std::collections::HashMap::new();
+    let mut thread_for = |c: [u8; 3]| -> (&'static str, &'static str, Option<&'static str>) {
+        *thread_memo.entry(c).or_insert_with(|| thread(info.chart, c))
+    };
+
     let mut rows = String::new();
     for (k, (blk, st)) in d.blocks.iter().zip(&steps).enumerate() {
-        let (brand, name, number) = thread(info.chart, blk.color);
+        let (brand, name, number) = thread_for(blk.color);
         let objects: Vec<String> = d
             .block_shapes
             .get(k)
@@ -266,7 +283,7 @@ pub fn html(d: &Design, info: &WorksheetInfo) -> Result<String> {
             continue;
         }
         seen.push(blk.color);
-        let (brand, name, number) = thread(info.chart, blk.color);
+        let (brand, name, number) = thread_for(blk.color);
         let _ = write!(
             swatches,
             "<li><span class=sw style=\"background:{}\"></span>{} <span class=dim>{brand} {}</span></li>",
@@ -541,5 +558,18 @@ mod tests {
         assert_eq!(fmt_time(3600.0), "1 h 00 min");
         assert_eq!(total_time(30.0), "about 1 min");
         assert_eq!(total_time(3900.0), "about 1 h 05 min");
+    }
+
+    #[test]
+    fn non_finite_spm_falls_back_to_default() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -200.0] {
+            let info = WorksheetInfo {
+                spm: bad,
+                ..Default::default()
+            };
+            let h = html(&design(), &info).unwrap();
+            assert!(h.contains("value=\"400\""), "spm={bad:?}");
+            assert!(h.contains("at 400 stitches/min"), "spm={bad:?}");
+        }
     }
 }

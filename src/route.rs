@@ -47,8 +47,8 @@ pub struct Zone {
     gaps: RefCell<Gaps>,
 }
 
-/// By the two pieces: a cell of each, if they come within a hop.
-type Gaps = std::collections::HashMap<(u32, u32), Option<(usize, usize)>>;
+/// By the two pieces and hop limit: a cell of each, if they come within a hop.
+type Gaps = std::collections::HashMap<(u32, u32, u64), Option<(usize, usize)>>;
 
 /// What a search knows of each cell it has reached: valid where `seen`
 /// holds this search's number (so a new search needn't wipe them).
@@ -320,7 +320,7 @@ impl Zone {
         let (a, b) = *self
             .gaps
             .borrow_mut()
-            .entry((here, there))
+            .entry((here, there, hop.to_bits()))
             .or_insert_with(|| self.gap(here, there, hop))
             .as_ref()?;
         let (a, b) = (self.center(a), self.center(b));
@@ -387,14 +387,22 @@ impl Zone {
         }
         *number += 1;
         let number = *number;
-        let mut open: BinaryHeap<(Reverse<u64>, u32)> = BinaryHeap::new();
+        let mut open: BinaryHeap<(Reverse<u64>, u32, Reverse<u64>)> = BinaryHeap::new();
         let key = |f: f64| Reverse((f * 16.0) as u64);
         seen[start] = number;
         cost[start] = 0.0;
-        open.push((key(GREED * self.center(start).dist(goal_at)), start as u32));
+        open.push((
+            key(GREED * self.center(start).dist(goal_at)),
+            start as u32,
+            Reverse(0.0f64.to_bits()),
+        ));
         let mut found = false;
-        while let Some((_, k)) = open.pop() {
+        while let Some((_, k, Reverse(g_bits))) = open.pop() {
             let k = k as usize;
+            let g = f64::from_bits(g_bits);
+            if g > cost[k] + 1e-6 {
+                continue;
+            }
             if k == goal {
                 found = true;
                 break;
@@ -411,7 +419,11 @@ impl Zone {
                     seen[n] = number;
                     cost[n] = g;
                     came[n] = k as u32;
-                    open.push((key(g + GREED * self.center(n).dist(goal_at)), n as u32));
+                    open.push((
+                        key(g + GREED * self.center(n).dist(goal_at)),
+                        n as u32,
+                        Reverse(g.to_bits()),
+                    ));
                 }
             }
         }
@@ -594,5 +606,15 @@ mod tests {
             z.route(P::new(-30.0, 100.0), P::new(100.0, 60.0), 500.0)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn changing_hop_does_not_return_stale_cached_gaps() {
+        let islands = vec![rect(0.0, 0.0, 100.0, 100.0), rect(120.0, 0.0, 220.0, 100.0)];
+        let z = zone(&[(&islands, FillRule::NonZero)]);
+        let (a, b) = (P::new(50.0, 50.0), P::new(170.0, 50.0));
+        assert!(z.route_from(a, b, 500.0, 5.0).is_none());
+        assert!(z.route_from(a, b, 500.0, 30.0).is_some());
+        assert!(z.route_from(a, b, 500.0, 5.0).is_none());
     }
 }

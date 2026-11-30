@@ -55,7 +55,7 @@ impl Document {
         indices
             .iter()
             .filter_map(|&i| self.shapes.get(i).map(|s| (i, s)))
-            .filter(|(_, s)| seen.insert(s.id.clone()))
+            .filter(|(_, s)| !self.lettering_ids.contains(&s.id) && seen.insert(s.id.clone()))
             .map(|(_, s)| s.uid)
             .collect()
     }
@@ -268,5 +268,27 @@ mod tests {
             .unwrap();
         assert_eq!((changed, gone), (0, 1));
         assert!(find(&d, "a").is_none());
+    }
+
+    #[test]
+    fn clean_up_leaves_live_lettering_alone() {
+        let mut d = Document::empty();
+        let spec = crate::document::TextSpec {
+            text: "Hi".into(),
+            size_mm: 5.0,
+            ..Default::default()
+        };
+        let i = d.add_lettering(&spec, (0.0, 0.0)).unwrap();
+        assert!(d.lettering(i).is_some());
+        let opt = CleanUp {
+            stray: true,
+            specks: true,
+            speck: 1000.0,
+            points: true,
+        };
+        let report = d.clean_up(&opt, false).unwrap();
+        assert_eq!(report.total(), 0);
+        assert_eq!(d.shapes.len(), 1);
+        assert!(d.lettering(i).is_some());
     }
 }

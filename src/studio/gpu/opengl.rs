@@ -111,8 +111,9 @@ void main() {
     c = mix(c, c * 0.5, edge * u_shade);
     float hw = max(0.22, 0.4 / u_half);
     float hi = 1.0 - smoothstep(hw - u_aa, hw + u_aa, abs(v_t - v_hi));
-    float along = v_s / max(v_len, 1e-3);
-    hi *= smoothstep(0.15 - u_px / v_len, 0.15, along) * (1.0 - smoothstep(0.85, 0.85 + u_px / v_len, along));
+    float safe_len = max(v_len, 1e-3);
+    float along = v_s / safe_len;
+    hi *= smoothstep(0.15 - u_px / safe_len, 0.15, along) * (1.0 - smoothstep(0.85, 0.85 + u_px / safe_len, along));
     c = mix(c, mix(u_color.rgb, vec3(1.0), 0.45), hi * u_shade * (1.0 - edge));
     f_color = vec4(c * a, a);
 }
@@ -237,16 +238,30 @@ impl GlState {
     pub(super) fn new(gl: Arc<glow::Context>) -> Result<Self, String> {
         unsafe {
             let vao = gl.create_vertex_array()?;
-            let corners = gl.create_buffer()?;
+            let corners = match gl.create_buffer() {
+                Ok(b) => b,
+                Err(e) => {
+                    gl.delete_vertex_array(vao);
+                    return Err(e);
+                }
+            };
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(corners));
             let quad: [f32; 8] = [0.0, -1.0, 0.0, 1.0, 1.0, -1.0, 1.0, 1.0];
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(&quad), glow::STATIC_DRAW);
             gl.bind_buffer(glow::ARRAY_BUFFER, None);
-            let segs = compile(&gl, SEG_VERT, SEG_FRAG)?;
+            let segs = match compile(&gl, SEG_VERT, SEG_FRAG) {
+                Ok(p) => p,
+                Err(e) => {
+                    gl.delete_buffer(corners);
+                    gl.delete_vertex_array(vao);
+                    return Err(e);
+                }
+            };
             let pts = match compile(&gl, PT_VERT, PT_FRAG) {
                 Ok(p) => p,
                 Err(e) => {
                     gl.delete_program(segs.id);
+                    gl.delete_buffer(corners);
                     gl.delete_vertex_array(vao);
                     return Err(e);
                 }
@@ -269,6 +284,10 @@ impl GlState {
             for (_, b) in self.store.blocks.drain() {
                 self.gl.delete_buffer(b.bufs.segs);
                 self.gl.delete_buffer(b.bufs.pts);
+            }
+            if let Some(t) = self.timer.take() {
+                self.gl.delete_framebuffer(t.fbo);
+                self.gl.delete_texture(t.tex);
             }
             self.gl.delete_program(self.segs.id);
             self.gl.delete_program(self.pts.id);
@@ -485,5 +504,16 @@ impl GlState {
             gl.bind_vertex_array(None);
             super::bench::painted(drawn, at.elapsed());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fragment_shader_guards_zero_length_stitches() {
+        assert!(!SEG_FRAG.contains("/ v_len"));
+        assert!(SEG_FRAG.contains("float safe_len = max(v_len, 1e-3);"));
     }
 }

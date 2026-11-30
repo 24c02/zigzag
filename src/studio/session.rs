@@ -19,7 +19,7 @@
 //! again: it keeps the recovered document aside as `recovery-crashed.svg`
 //! and says so, rather than crashing at every launch.
 
-use crate::app::{Snap, Studio, snapshot_of};
+use crate::app::{Snap, Studio, snap_matches, snapshot_of};
 use crate::canvas::View;
 use std::path::{Path, PathBuf};
 use zigzag::design::{Block, Design, Run};
@@ -36,6 +36,134 @@ const SETTLE_S: f64 = 1.5;
 const QUIET_S: f64 = 0.4;
 /// But a change never waits longer than this, however long the gesture.
 const LONGEST_S: f64 = 10.0;
+
+/// Zero-allocation comparison key for one tab's entry in `session.json`.
+#[derive(Clone, Debug, PartialEq)]
+struct TabMetaKey {
+    path: Option<PathBuf>,
+    name: String,
+    recovery: bool,
+    rec: u32,
+    view: (f64, f64, f32),
+    selected: Option<usize>,
+}
+
+/// Zero-allocation comparison key for `session.json`, checked every frame
+/// without constructing `serde_json::Value`.
+#[derive(Clone, Debug, PartialEq)]
+struct SessionMetaKey {
+    skitch: bool,
+    active: usize,
+    tabs: Vec<TabMetaKey>,
+}
+
+enum FileOp {
+    /// Required atomic write; failure aborts the job without acknowledging.
+    Write { path: PathBuf, bytes: Vec<u8> },
+    /// Best-effort atomic write (plan cache).
+    WriteBestEffort { path: PathBuf, bytes: Vec<u8> },
+    /// Remove recovery SVG and its plan file.
+    RemoveRecovery { svg: PathBuf },
+}
+
+enum DocAckUpdate {
+    Written {
+        rev: u64,
+        snap: Snap,
+        plan_key: u64,
+        plan_kept: bool,
+    },
+    Removed,
+    PlanKept {
+        plan_key: u64,
+    },
+}
+
+struct DocAck {
+    rec: u32,
+    update: DocAckUpdate,
+}
+
+struct SavedAck {
+    docs: Vec<DocAck>,
+    meta: SessionMetaKey,
+}
+
+struct SessionJob {
+    id: u64,
+    ops: Vec<FileOp>,
+    ack: SavedAck,
+    wake: Option<eframe::egui::Context>,
+}
+
+fn execute_job(job: SessionJob) -> (u64, Result<SavedAck, ()>) {
+    for op in job.ops {
+        match op {
+            FileOp::Write { path, bytes } => {
+                if write_atomic_as(&path, &bytes, false).is_err() {
+                    return (job.id, Err(()));
+                }
+            }
+            FileOp::WriteBestEffort { path, bytes } => {
+                let _ = write_atomic_as(&path, &bytes, false);
+            }
+            FileOp::RemoveRecovery { svg } => {
+                remove_recovery(&svg);
+            }
+        }
+    }
+    (job.id, Ok(job.ack))
+}
+
+/// Persistent background `"zigzag-session"` thread that runs atomic file writes
+/// and `sync_all()` off the UI thread and sends completion acks back.
+struct SessionWriter {
+    tx: Option<std::sync::mpsc::Sender<SessionJob>>,
+    rx: std::sync::mpsc::Receiver<(u64, Result<SavedAck, ()>)>,
+    handle: Option<std::thread::JoinHandle<()>>,
+    in_flight: Option<u64>,
+    next_id: u64,
+}
+
+impl SessionWriter {
+    fn spawn() -> Option<Self> {
+        let (tx, job_rx) = std::sync::mpsc::channel::<SessionJob>();
+        let (ack_tx, rx) = std::sync::mpsc::channel::<(u64, Result<SavedAck, ()>)>();
+        let handle = std::thread::Builder::new()
+            .name("zigzag-session".into())
+            .spawn(move || {
+                while let Ok(mut job) = job_rx.recv() {
+                    let wake = job.wake.take();
+                    let res = execute_job(job);
+                    if ack_tx.send(res).is_err() {
+                        break;
+                    }
+                    if let Some(ctx) = wake {
+                        ctx.request_repaint();
+                    }
+                }
+            })
+            .ok()?;
+        Some(SessionWriter {
+            tx: Some(tx),
+            rx,
+            handle: Some(handle),
+            in_flight: None,
+            next_id: 1,
+        })
+    }
+}
+
+impl Drop for SessionWriter {
+    fn drop(&mut self) {
+        // Close the job channel first so the worker finishes any in-flight write
+        // and exits its loop cleanly instead of being aborted on process exit.
+        self.tx.take();
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct SessionState {
@@ -55,8 +183,13 @@ pub struct SessionState {
     pub(crate) rec: u32,
     /// The document in front's plan as kept beside its recovery file.
     pub(crate) plan: KeptPlan,
-    /// What `session.json` last said.
-    saved_meta: Option<serde_json::Value>,
+    /// What `session.json` last acknowledged writing.
+    saved_meta: Option<SessionMetaKey>,
+    /// Background disk writer (spawned lazily on first async write).
+    writer: Option<SessionWriter>,
+    /// In tests, opt into the threaded `SessionWriter` path from `keep_session_at`.
+    #[cfg(test)]
+    async_writes: bool,
     /// The last session is being brought back: the first frame that
     /// completes clears the `restoring` marker.
     restoring: bool,
@@ -101,30 +234,10 @@ pub(crate) struct KeptPlan {
 }
 
 impl KeptPlan {
-    /// The recovery file was just written with `text`.
-    fn written(text: &str) -> KeptPlan {
-        KeptPlan {
-            key: Some(crate::plan_keep::key_of(text)),
-            kept: false,
-        }
-    }
-
     /// Whether there's a plan to keep, given that `current` says the plan
     /// shown is the document's as it is.
     fn wanted(&self, current: bool) -> bool {
         current && self.key.is_some() && !self.kept
-    }
-
-    /// Keep `design` (and its `issues`) beside the recovery file `svg`.
-    fn keep(&mut self, svg: &Path, offset: P, design: &Design, issues: &[zigzag::checks::Issue]) {
-        let Some(key) = self.key else {
-            return;
-        };
-        // (Tried once whatever happens: a disk that won't take it isn't
-        // asked again at every write.)
-        self.kept = true;
-        let bytes = crate::plan_keep::encode(key, offset, design, issues);
-        let _ = write_atomic_as(&plan_file(svg), &bytes, false);
     }
 }
 
@@ -189,6 +302,21 @@ impl SessionState {
 
     /// A tab was closed: its unsaved changes go with it.
     pub(crate) fn forget_recovery(&mut self, rec: u32) {
+        // Wait for any in-flight background write so we don't race with it.
+        if let Some(w) = &mut self.writer {
+            while w.in_flight.is_some() {
+                match w.rx.recv() {
+                    Ok((id, _)) => {
+                        if w.in_flight == Some(id) {
+                            w.in_flight = None;
+                        }
+                    }
+                    Err(_) => {
+                        w.in_flight = None;
+                    }
+                }
+            }
+        }
         if let Some(f) = self.file(&recovery_file(rec)) {
             remove_recovery(&f);
         }
@@ -264,7 +392,93 @@ fn tab_meta(
     })
 }
 
+fn tab_meta_key(
+    doc: &Document,
+    recovery: bool,
+    rec: u32,
+    view: &View,
+    selected: Option<usize>,
+) -> TabMetaKey {
+    TabMetaKey {
+        path: doc.path.clone(),
+        name: doc.name.clone(),
+        recovery,
+        rec,
+        view: (view.center.x, view.center.y, view.scale),
+        selected,
+    }
+}
+
+fn tab_meta_matches(
+    doc: &Document,
+    recovery: bool,
+    rec: u32,
+    view: &View,
+    selected: Option<usize>,
+    saved: &TabMetaKey,
+) -> bool {
+    saved.recovery == recovery
+        && saved.rec == rec
+        && saved.selected == selected
+        && saved.view == (view.center.x, view.center.y, view.scale)
+        && saved.name == doc.name
+        && saved.path == doc.path
+}
+
 impl Studio {
+    fn session_meta_key(&self, recovery: bool) -> SessionMetaKey {
+        let tabs = (0..self.tab_count())
+            .map(|i| {
+                if i == self.tabs.active {
+                    tab_meta_key(
+                        &self.doc,
+                        recovery,
+                        self.session.rec,
+                        &self.view,
+                        self.sel_index(),
+                    )
+                } else {
+                    let t = &self.tabs.list[i];
+                    tab_meta_key(&t.doc, t.modified, t.rec, &t.view, t.sel_index())
+                }
+            })
+            .collect();
+        SessionMetaKey {
+            skitch: self.machine.open && self.machine.sent.is_some(),
+            active: self.tabs.active,
+            tabs,
+        }
+    }
+
+    fn session_meta_matches(&self, recovery: bool, saved: &SessionMetaKey) -> bool {
+        let skitch = self.machine.open && self.machine.sent.is_some();
+        if saved.skitch != skitch
+            || saved.active != self.tabs.active
+            || saved.tabs.len() != self.tab_count()
+        {
+            return false;
+        }
+        for (i, k) in saved.tabs.iter().enumerate() {
+            let ok = if i == self.tabs.active {
+                tab_meta_matches(
+                    &self.doc,
+                    recovery,
+                    self.session.rec,
+                    &self.view,
+                    self.sel_index(),
+                    k,
+                )
+            } else {
+                let t = &self.tabs.list[i];
+                tab_meta_matches(&t.doc, t.modified, t.rec, &t.view, t.sel_index(), k)
+            };
+            if !ok {
+                return false;
+            }
+        }
+        true
+    }
+
     fn session_meta(&self, recovery: bool) -> serde_json::Value {
         let front = tab_meta(
             &self.doc,
@@ -313,17 +527,39 @@ impl Studio {
     /// due, if one is waiting. `busy`: a gesture is under way, and the
     /// write waits for it to end (see [`QUIET_S`]).
     fn keep_session_at(&mut self, now: f64, closing: bool, busy: bool) -> Option<f64> {
-        if self.session.dir.is_none() || self.previewing() {
+        if self.session.dir.is_none() {
             return None;
         }
+        if closing {
+            // Never quit while a background write is still in flight, even if
+            // a preview is open or nothing new has changed since it started.
+            self.wait_session_writer();
+        }
+        if self.previewing() {
+            return None;
+        }
+        self.poll_session_writer();
         // A whole frame went by with the restored documents: they're safe.
         self.restore_survived();
+        if !closing
+            && self
+                .session
+                .writer
+                .as_ref()
+                .is_some_and(|w| w.in_flight.is_some())
+        {
+            return None;
+        }
         // (The tabs not in front can only have changed on their way to the
         // back, and that changes which one is in front.)
         let changed = std::mem::take(&mut self.session.behind)
             || self.doc_unsaved_changed()
             || (self.modified && self.session.plan.wanted(self.plan_is_current()))
-            || self.session.saved_meta.as_ref() != Some(&self.session_meta(self.modified));
+            || !self
+                .session
+                .saved_meta
+                .as_ref()
+                .is_some_and(|m| self.session_meta_matches(self.modified, m));
         if changed && self.session.due.is_none() {
             self.session.due = Some(now + SETTLE_S);
             self.session.since = Some(now);
@@ -337,8 +573,18 @@ impl Studio {
             self.session.due = Some(now + QUIET_S);
             return Some(QUIET_S);
         }
-        if closing || now >= t {
+        if closing {
             self.write_session();
+            None
+        } else if now >= t {
+            #[cfg(test)]
+            if self.session.async_writes {
+                self.write_session_async();
+            } else {
+                self.write_session_sync();
+            }
+            #[cfg(not(test))]
+            self.write_session_async();
             None
         } else {
             Some(t - now)
@@ -348,6 +594,7 @@ impl Studio {
     /// On the way out: write what the last moments changed, without
     /// waiting for it to settle.
     pub(crate) fn flush_session(&mut self) {
+        self.wait_session_writer();
         // (Documents just restored, not yet through a frame, stay as kept.)
         if !self.session.restoring {
             self.keep_session_at(f64::INFINITY, true, false);
@@ -360,49 +607,189 @@ impl Studio {
             return self.session.saved_doc.is_some();
         }
         match &self.session.saved_doc {
-            Some((rev, snap)) => *rev != self.doc.rev() || *snap != snapshot_of(&self.doc),
+            Some((rev, snap)) => *rev != self.doc.rev() || !snap_matches(&self.doc, snap),
             None => true,
         }
     }
 
-    /// Write the session now.
-    pub(crate) fn write_session(&mut self) {
-        self.session.due = None;
-        self.session.since = None;
-        let (Some(json), Some(svg)) = (
-            self.session.file("session.json"),
-            self.session.file(&recovery_file(self.session.rec)),
-        ) else {
-            return;
-        };
-        let recovery = self.modified;
-        if self.doc_unsaved_changed() {
-            if recovery {
-                match self.doc.to_svg() {
-                    Ok(text) if write_atomic(&svg, &text).is_ok() => {
-                        self.session.saved_doc = Some((self.doc.rev(), snapshot_of(&self.doc)));
-                        self.session.plan = KeptPlan::written(&text);
-                    }
-                    // Couldn't keep it: try again next change.
-                    _ => return,
+    /// Drain completed background session writes and apply only acknowledged ones.
+    fn poll_session_writer(&mut self) {
+        let mut acks = Vec::new();
+        if let Some(w) = &mut self.session.writer {
+            while let Ok((id, res)) = w.rx.try_recv() {
+                if w.in_flight == Some(id) {
+                    w.in_flight = None;
                 }
-            } else {
-                remove_recovery(&svg);
-                self.session.saved_doc = None;
-                self.session.plan = KeptPlan::default();
+                if let Ok(ack) = res {
+                    acks.push(ack);
+                }
             }
         }
-        // Its stitches as planned for what's in the recovery file, once
-        // they are.
-        if recovery && self.session.plan.wanted(self.plan_is_current()) {
-            let offset = self.doc.offset;
-            self.session
-                .plan
-                .keep(&svg, offset, &self.design, &self.issues);
+        for ack in acks {
+            self.apply_session_ack(ack);
         }
-        // The tabs at the back, each in its own file.
+    }
+
+    /// Wait for any in-flight background session write to finish before a
+    /// synchronous shutdown write.
+    fn wait_session_writer(&mut self) {
+        let mut acks = Vec::new();
+        if let Some(w) = &mut self.session.writer {
+            while w.in_flight.is_some() {
+                match w.rx.recv() {
+                    Ok((id, res)) => {
+                        if w.in_flight == Some(id) {
+                            w.in_flight = None;
+                        }
+                        if let Ok(ack) = res {
+                            acks.push(ack);
+                        }
+                    }
+                    Err(_) => {
+                        w.in_flight = None;
+                    }
+                }
+            }
+        }
+        for ack in acks {
+            self.apply_session_ack(ack);
+        }
+    }
+
+    fn apply_session_ack(&mut self, ack: SavedAck) {
+        for doc_ack in ack.docs {
+            if doc_ack.rec == self.session.rec {
+                match doc_ack.update {
+                    DocAckUpdate::Written {
+                        rev,
+                        snap,
+                        plan_key,
+                        plan_kept,
+                    } => {
+                        self.session.saved_doc = Some((rev, snap));
+                        self.session.plan = KeptPlan {
+                            key: Some(plan_key),
+                            kept: plan_kept,
+                        };
+                    }
+                    DocAckUpdate::Removed => {
+                        self.session.saved_doc = None;
+                        self.session.plan = KeptPlan::default();
+                    }
+                    DocAckUpdate::PlanKept { plan_key } => {
+                        if self.session.plan.key == Some(plan_key) {
+                            self.session.plan.kept = true;
+                        }
+                    }
+                }
+            } else if let Some((_, t)) = self
+                .tabs
+                .list
+                .iter_mut()
+                .enumerate()
+                .find(|(i, t)| *i != self.tabs.active && t.rec == doc_ack.rec)
+            {
+                match doc_ack.update {
+                    DocAckUpdate::Written {
+                        rev,
+                        snap,
+                        plan_key,
+                        plan_kept,
+                    } => {
+                        t.saved = Some((rev, snap));
+                        t.plan = KeptPlan {
+                            key: Some(plan_key),
+                            kept: plan_kept,
+                        };
+                    }
+                    DocAckUpdate::Removed => {
+                        t.saved = None;
+                        t.plan = KeptPlan::default();
+                    }
+                    DocAckUpdate::PlanKept { plan_key } => {
+                        if t.plan.key == Some(plan_key) {
+                            t.plan.kept = true;
+                        }
+                    }
+                }
+            }
+        }
+        self.session.saved_meta = Some(ack.meta);
+    }
+
+    /// Build the disk operations and acknowledgement payload for the current session.
+    fn build_session_job(&self, id: u64, wake: Option<eframe::egui::Context>) -> Option<SessionJob> {
+        let (json, svg) = (
+            self.session.file("session.json")?,
+            self.session.file(&recovery_file(self.session.rec))?,
+        );
+        let recovery = self.modified;
+        let mut ops = Vec::new();
+        let mut docs = Vec::new();
+
+        // Front tab recovery SVG + plan cache.
+        if self.doc_unsaved_changed() {
+            if recovery {
+                let text = self.doc.to_svg().ok()?;
+                let plan_key = crate::plan_keep::key_of(&text);
+                ops.push(FileOp::Write {
+                    path: svg.clone(),
+                    bytes: text.into_bytes(),
+                });
+                let plan_kept = if self.plan_is_current() {
+                    let bytes = crate::plan_keep::encode(
+                        plan_key,
+                        self.doc.offset,
+                        &self.design,
+                        &self.issues,
+                    );
+                    ops.push(FileOp::WriteBestEffort {
+                        path: plan_file(&svg),
+                        bytes,
+                    });
+                    true
+                } else {
+                    false
+                };
+                docs.push(DocAck {
+                    rec: self.session.rec,
+                    update: DocAckUpdate::Written {
+                        rev: self.doc.rev(),
+                        snap: snapshot_of(&self.doc),
+                        plan_key,
+                        plan_kept,
+                    },
+                });
+            } else {
+                ops.push(FileOp::RemoveRecovery { svg });
+                docs.push(DocAck {
+                    rec: self.session.rec,
+                    update: DocAckUpdate::Removed,
+                });
+            }
+        } else if recovery
+            && self.session.plan.wanted(self.plan_is_current())
+            && let Some(plan_key) = self.session.plan.key
+        {
+            let bytes = crate::plan_keep::encode(
+                plan_key,
+                self.doc.offset,
+                &self.design,
+                &self.issues,
+            );
+            ops.push(FileOp::WriteBestEffort {
+                path: plan_file(&svg),
+                bytes,
+            });
+            docs.push(DocAck {
+                rec: self.session.rec,
+                update: DocAckUpdate::PlanKept { plan_key },
+            });
+        }
+
+        // Back tabs, each in its own recovery file.
         let active = self.tabs.active;
-        for (i, t) in self.tabs.list.iter_mut().enumerate() {
+        for (i, t) in self.tabs.list.iter().enumerate() {
             if i == active {
                 continue;
             }
@@ -413,35 +800,123 @@ impl Studio {
                 let stale = t
                     .saved
                     .as_ref()
-                    .is_none_or(|(rev, snap)| *rev != t.doc.rev() || *snap != snapshot_of(&t.doc));
+                    .is_none_or(|(rev, snap)| *rev != t.doc.rev() || !snap_matches(&t.doc, snap));
                 if stale {
-                    match t.doc.to_svg() {
-                        Ok(text) if write_atomic(&f, &text).is_ok() => {
-                            t.saved = Some((t.doc.rev(), snapshot_of(&t.doc)));
-                            t.plan = KeptPlan::written(&text);
-                        }
-                        _ => return,
-                    }
-                }
-                // (A tab at the back was planned when it was last in front,
-                // unless it's been changed since.)
-                if t.plan.wanted(t.plan_is_current()) {
+                    let text = t.doc.to_svg().ok()?;
+                    let plan_key = crate::plan_keep::key_of(&text);
+                    ops.push(FileOp::Write {
+                        path: f.clone(),
+                        bytes: text.into_bytes(),
+                    });
+                    let plan_kept = if t.plan_is_current() {
+                        let (design, issues) = t.plan_shown();
+                        let bytes =
+                            crate::plan_keep::encode(plan_key, t.doc.offset, design, issues);
+                        ops.push(FileOp::WriteBestEffort {
+                            path: plan_file(&f),
+                            bytes,
+                        });
+                        true
+                    } else {
+                        false
+                    };
+                    docs.push(DocAck {
+                        rec: t.rec,
+                        update: DocAckUpdate::Written {
+                            rev: t.doc.rev(),
+                            snap: snapshot_of(&t.doc),
+                            plan_key,
+                            plan_kept,
+                        },
+                    });
+                } else if t.plan.wanted(t.plan_is_current())
+                    && let Some(plan_key) = t.plan.key
+                {
                     let (design, issues) = t.plan_shown();
-                    let mut plan = t.plan;
-                    plan.keep(&f, t.doc.offset, design, issues);
-                    t.plan = plan;
+                    let bytes = crate::plan_keep::encode(plan_key, t.doc.offset, design, issues);
+                    ops.push(FileOp::WriteBestEffort {
+                        path: plan_file(&f),
+                        bytes,
+                    });
+                    docs.push(DocAck {
+                        rec: t.rec,
+                        update: DocAckUpdate::PlanKept { plan_key },
+                    });
                 }
-            } else if t.saved.take().is_some() {
-                remove_recovery(&f);
-                t.plan = KeptPlan::default();
+            } else if t.saved.is_some() {
+                ops.push(FileOp::RemoveRecovery { svg: f });
+                docs.push(DocAck {
+                    rec: t.rec,
+                    update: DocAckUpdate::Removed,
+                });
             }
         }
-        let meta = self.session_meta(recovery);
-        if let Ok(text) = serde_json::to_string_pretty(&meta)
-            && write_atomic(&json, &text).is_ok()
-        {
-            self.session.saved_meta = Some(meta);
+
+        let meta_val = self.session_meta(recovery);
+        let meta_text = serde_json::to_string_pretty(&meta_val).ok()?;
+        let meta_key = self.session_meta_key(recovery);
+        ops.push(FileOp::Write {
+            path: json,
+            bytes: meta_text.into_bytes(),
+        });
+        Some(SessionJob {
+            id,
+            ops,
+            ack: SavedAck {
+                docs,
+                meta: meta_key,
+            },
+            wake,
+        })
+    }
+
+    /// Write the session synchronously (shutdown & tests).
+    fn write_session_sync(&mut self) {
+        self.session.due = None;
+        self.session.since = None;
+        let Some(job) = self.build_session_job(0, None) else {
+            return;
+        };
+        if let (_, Ok(ack)) = execute_job(job) {
+            self.apply_session_ack(ack);
         }
+    }
+
+    /// Offload atomic writes and `sync_all()` to the background `"zigzag-session"`
+    /// thread; `saved_meta` / `saved_doc` are only updated once `Ok(ack)` returns.
+    #[cfg_attr(test, allow(dead_code))]
+    fn write_session_async(&mut self) {
+        self.session.due = None;
+        self.session.since = None;
+        if self.session.writer.is_none() {
+            self.session.writer = SessionWriter::spawn();
+        }
+        let Some(id) = self.session.writer.as_mut().map(|w| {
+            let id = w.next_id;
+            w.next_id += 1;
+            id
+        }) else {
+            // Fallback to synchronous write if spawning failed.
+            self.write_session_sync();
+            return;
+        };
+        let Some(job) = self.build_session_job(id, self.egui_ctx.clone()) else {
+            return;
+        };
+        if let Some(w) = &mut self.session.writer {
+            if w.tx.as_ref().is_some_and(|tx| tx.send(job).is_ok()) {
+                w.in_flight = Some(id);
+            } else {
+                // Worker disconnected: drop it so next write respawns.
+                self.session.writer = None;
+            }
+        }
+    }
+
+    /// Write the session now.
+    pub(crate) fn write_session(&mut self) {
+        self.wait_session_writer();
+        self.write_session_sync();
     }
 
     /// At launch: what was open last time comes back (when `reopen`), and
@@ -617,7 +1092,7 @@ impl Studio {
             self.status = n;
         }
         self.session.resume_skitch = meta["skitch"].as_bool().unwrap_or(false);
-        self.session.saved_meta = Some(self.session_meta(self.modified));
+        self.session.saved_meta = Some(self.session_meta_key(self.modified));
         true
     }
 
@@ -1434,5 +1909,134 @@ mod tests {
         c.write_session();
         let mut d = studio_in(&dir);
         assert!(!d.restore_session());
+    }
+
+    #[test]
+    fn failed_recovery_write_leaves_saved_meta_unset_and_retries() {
+        let dir = temp_dir("failed-write-ack");
+        let mut a = studio_in(&dir);
+        let svg = Document::from_svg(SVG, "drawing", None).unwrap();
+        a.set_document(svg);
+        a.modified = true;
+
+        // Block `recovery.svg` with a directory so atomic rename fails on Unix.
+        let blocker = dir.join("recovery.svg");
+        std::fs::create_dir_all(&blocker).unwrap();
+
+        // Exercise the background SessionWriter path directly.
+        a.write_session_async();
+        a.wait_session_writer();
+        assert!(
+            a.session.saved_meta.is_none(),
+            "saved_meta must NOT be updated when writing fails"
+        );
+        assert!(
+            a.session.saved_doc.is_none(),
+            "saved_doc must NOT be updated when writing fails"
+        );
+        // Next frame must still detect unsaved changes and schedule a retry.
+        assert!(
+            a.keep_session_at(1.0, false, false).is_some(),
+            "recovery must schedule a retry after a failed write"
+        );
+
+        // Once the failure clears, the background write succeeds and acks saved_meta/saved_doc.
+        std::fs::remove_dir_all(&blocker).unwrap();
+        a.write_session_async();
+        a.wait_session_writer();
+        assert!(a.session.saved_meta.is_some());
+        assert!(a.session.saved_doc.is_some());
+        assert!(a.keep_session_at(5.0, false, false).is_none());
+    }
+
+    #[test]
+    fn threaded_frame_loop_tab_reorder_lands_ack_on_right_tab() {
+        let dir = temp_dir("threaded-tab-reorder");
+        let mut a = studio_in(&dir);
+        a.session.async_writes = true;
+        // Tab 0 (rec 0): modified unsaved document.
+        a.set_document(Document::from_svg(SVG, "first", None).unwrap());
+        a.modified = true;
+        // Open tab 1 (rec 1): swap_live leaves tab 1's active husk with rec 0,
+        // matching the real background tab now parked at index 0.
+        a.new_tab();
+        a.set_document(Document::from_svg(SVG, "second", None).unwrap());
+        a.modified = true;
+        // Reorder so the active husk (rec 0) sits at index 0 BEFORE the real
+        // background tab (also rec 0) at index 1.
+        a.move_tab(1, 0);
+        assert_eq!(a.tabs.active, 0);
+        assert_eq!(a.tabs.list[0].rec, 0);
+        assert_eq!(a.tabs.list[1].rec, 0);
+
+        // Drive the frame loop (`keep_session_at`) so the threaded writer runs.
+        assert!(a.keep_session_at(0.0, false, false).is_some());
+        assert!(a.keep_session_at(SETTLE_S + 1.0, false, false).is_none());
+        a.wait_session_writer();
+        assert!(
+            a.tabs.list[1].saved.is_some(),
+            "ack must land on the real background tab, not the active husk"
+        );
+        assert!(
+            a.tabs.list[0].saved.is_none(),
+            "active husk must not swallow the background tab's ack"
+        );
+        // Subsequent frame loop must see everything clean and schedule nothing.
+        assert!(
+            a.keep_session_at(SETTLE_S + 2.0, false, false).is_none(),
+            "clean session must not rewrite recovery files on every frame"
+        );
+        assert!(dir.join("recovery.svg").exists());
+        assert!(dir.join("recovery-1.svg").exists());
+    }
+
+    #[test]
+    fn closing_waits_for_in_flight_background_write_even_without_pending_due() {
+        let dir = temp_dir("closing-waits-in-flight");
+        let mut a = studio_in(&dir);
+        a.session.async_writes = true;
+        a.set_document(Document::from_svg(SVG, "drawing", None).unwrap());
+        a.modified = true;
+
+        // Trigger an async write from the frame loop (`due` becomes None while
+        // `in_flight` becomes Some).
+        assert!(a.keep_session_at(0.0, false, false).is_some());
+        assert!(a.keep_session_at(SETTLE_S + 1.0, false, false).is_none());
+        assert!(a.session.due.is_none());
+        assert!(
+            a.session
+                .writer
+                .as_ref()
+                .is_some_and(|w| w.in_flight.is_some())
+        );
+
+        // Quitting immediately (closing = true) must wait for the in-flight
+        // background write to finish and apply its ack before returning.
+        assert!(a.keep_session_at(SETTLE_S + 1.1, true, false).is_none());
+        assert!(
+            a.session
+                .writer
+                .as_ref()
+                .is_none_or(|w| w.in_flight.is_none()),
+            "closing frame must drain in-flight session writer"
+        );
+        assert!(a.session.saved_meta.is_some());
+        assert!(a.session.saved_doc.is_some());
+        assert!(dir.join("recovery.svg").exists());
+        assert!(dir.join("session.json").exists());
+
+        // Also verify `flush_session()` waits when a write is in flight.
+        a.doc.shapes[0].params.angle = Some(25.0);
+        assert!(a.keep_session_at(SETTLE_S + 2.0, false, false).is_some());
+        assert!(a.keep_session_at(SETTLE_S + 2.0 + SETTLE_S, false, false).is_none());
+        a.flush_session();
+        assert!(
+            a.session
+                .writer
+                .as_ref()
+                .is_none_or(|w| w.in_flight.is_none()),
+            "flush_session must drain in-flight session writer"
+        );
+        assert!(a.keep_session_at(SETTLE_S + 10.0, false, false).is_none());
     }
 }

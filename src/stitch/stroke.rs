@@ -111,13 +111,34 @@ pub fn joined(lines: &[Polyline], tol: f64) -> Vec<Polyline> {
         cut_at[line].push(k);
     }
     // Nodes: the lines' ends and cuts, those within `tol` one node.
+    // Spatial hash grid with cell >= tol so every candidate within `tol` lies
+    // in the 3x3 neighborhood; keep the lowest matching index for exact parity.
     let mut nodes: Vec<P> = Vec::new();
+    let cell = tol.max(1e-6);
+    let mut node_grid: std::collections::HashMap<(i64, i64), Vec<usize>> =
+        std::collections::HashMap::new();
     let mut node_of = |q: P| -> usize {
-        match nodes.iter().position(|n| n.dist(q) <= tol) {
+        let cx = (q.x / cell).floor() as i64;
+        let cy = (q.y / cell).floor() as i64;
+        let mut best: Option<usize> = None;
+        for dy in -1..=1i64 {
+            for dx in -1..=1i64 {
+                if let Some(bucket) = node_grid.get(&(cx + dx, cy + dy)) {
+                    for &i in bucket {
+                        if best.is_none_or(|b| i < b) && nodes[i].dist(q) <= tol {
+                            best = Some(i);
+                        }
+                    }
+                }
+            }
+        }
+        match best {
             Some(i) => i,
             None => {
+                let i = nodes.len();
                 nodes.push(q);
-                nodes.len() - 1
+                node_grid.entry((cx, cy)).or_default().push(i);
+                i
             }
         }
     };
@@ -173,26 +194,58 @@ pub fn joined(lines: &[Polyline], tol: f64) -> Vec<Polyline> {
             l.iter().rev().copied().collect()
         }
     };
+    // Partition connected components once upfront so each group searches only
+    // its own nodes (sorted ascending to preserve exact lowest-index ties).
+    let mut comp_id = vec![usize::MAX; n];
+    let mut local_idx = vec![0usize; n];
+    let mut comp_nodes: Vec<Vec<usize>> = Vec::new();
+    let mut stack = Vec::new();
+    for v0 in 0..n {
+        if comp_id[v0] != usize::MAX {
+            continue;
+        }
+        let cid = comp_nodes.len();
+        let mut members = Vec::new();
+        comp_id[v0] = cid;
+        stack.push(v0);
+        while let Some(v) = stack.pop() {
+            members.push(v);
+            for &k in &at_node[v] {
+                let u = other(k, v);
+                if comp_id[u] == usize::MAX {
+                    comp_id[u] = cid;
+                    stack.push(u);
+                }
+            }
+        }
+        members.sort_unstable();
+        for (li, &u) in members.iter().enumerate() {
+            local_idx[u] = li;
+        }
+        comp_nodes.push(members);
+    }
+
     let mut sewn = vec![false; edges.len()];
     let mut out = Vec::new();
+    let mut heap: std::collections::BinaryHeap<std::cmp::Reverse<(u64, usize)>> =
+        std::collections::BinaryHeap::new();
     for first in 0..edges.len() {
         if sewn[first] {
             continue;
         }
         // Start at an end (a node with an odd number of strokes) of this
         // group if there is one: the leftmost, else the first stroke's.
-        let mut group = vec![false; n];
-        let mut stack = vec![edges[first].0];
-        while let Some(v) = stack.pop() {
-            if std::mem::replace(&mut group[v], true) {
-                continue;
-            }
-            stack.extend(at_node[v].iter().map(|&k| other(k, v)));
-        }
-        let mut cur = (0..n)
-            .filter(|&v| group[v] && at_node[v].len() % 2 == 1)
+        let members = &comp_nodes[comp_id[edges[first].0]];
+        let cn = members.len();
+        let mut cur = members
+            .iter()
+            .copied()
+            .filter(|&v| at_node[v].len() % 2 == 1)
             .min_by(|&a, &b| nodes[a].x.total_cmp(&nodes[b].x))
             .unwrap_or(edges[first].0);
+        let mut dist = vec![f64::INFINITY; cn];
+        let mut came: Vec<Option<(usize, usize)>> = vec![None; cn];
+        let mut done = vec![false; cn];
         let mut path: Polyline = vec![nodes[cur]];
         loop {
             let free: Vec<usize> = at_node[cur].iter().copied().filter(|&k| !sewn[k]).collect();
@@ -215,32 +268,39 @@ pub fn joined(lines: &[Polyline], tol: f64) -> Vec<Polyline> {
             }
             // Stuck: back along what's sewn to the nearest node with a
             // stroke still to sew (shortest way, along the strokes).
-            let mut dist = vec![f64::INFINITY; n];
-            let mut came: Vec<Option<(usize, usize)>> = vec![None; n];
-            let mut done = vec![false; n];
-            dist[cur] = 0.0;
+            dist.fill(f64::INFINITY);
+            came.fill(None);
+            done.fill(false);
+            heap.clear();
+            let lcur = local_idx[cur];
+            dist[lcur] = 0.0;
+            heap.push(std::cmp::Reverse((0.0f64.to_bits(), cur)));
             let mut target = None;
-            while let Some(v) = (0..n)
-                .filter(|&v| !done[v] && dist[v].is_finite())
-                .min_by(|&a, &b| dist[a].total_cmp(&dist[b]))
-            {
-                done[v] = true;
+            while let Some(std::cmp::Reverse((_, v))) = heap.pop() {
+                let lv = local_idx[v];
+                if done[lv] {
+                    continue;
+                }
+                done[lv] = true;
                 if at_node[v].iter().any(|&k| !sewn[k]) {
                     target = Some(v);
                     break;
                 }
                 for &k in &at_node[v] {
                     let u = other(k, v);
-                    if dist[v] + len_of[k] < dist[u] {
-                        dist[u] = dist[v] + len_of[k];
-                        came[u] = Some((k, v));
+                    let lu = local_idx[u];
+                    let nd = dist[lv] + len_of[k];
+                    if nd < dist[lu] {
+                        dist[lu] = nd;
+                        came[lu] = Some((k, v));
+                        heap.push(std::cmp::Reverse((nd.to_bits(), u)));
                     }
                 }
             }
             let Some(t) = target else { break };
             let mut back = Vec::new();
             let mut v = t;
-            while let Some((k, from)) = came[v] {
+            while let Some((k, from)) = came[local_idx[v]] {
                 back.push((k, from));
                 v = from;
             }

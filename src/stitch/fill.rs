@@ -39,6 +39,53 @@ pub struct FillParams {
     /// wherever a row crosses one of this motif's lines, tiled from
     /// `origin` (see [`crate::stitch::motif`]).
     pub pattern: Option<crate::stitch::motif::Motif>,
+    /// A fill that fades, −1 to 1 (0: not at all): the rows open up across
+    /// the shape, from `spacing` apart on the side they start from to
+    /// none at all on the far side at 1, the stitching thinning out to
+    /// bare cloth (what other programs call a gradient fill or accordion
+    /// spacing). Negative: from the far side to the near one. The rows
+    /// are laid out from the shape's own edge then, not from `origin`,
+    /// and `pattern` is left out (its points are worked out for rows on
+    /// the grid).
+    pub fade: f64,
+}
+
+/// How much of the full stitching is left `t` of the way across a fill that
+/// fades by `fade` (see [`FillParams::fade`]): 1 where it's whole, easing
+/// down to `1 - fade` at the open side.
+pub fn fade_density(fade: f64, t: f64) -> f64 {
+    let u = if fade < 0.0 { 1.0 - t } else { t }.clamp(0.0, 1.0);
+    1.0 - fade.abs().min(1.0) * u * u * (3.0 - 2.0 * u)
+}
+
+/// The rows' numbers and places between `ymin` and `ymax` (across the
+/// rows): on a grid from the origin, or for a fill that fades, wherever
+/// the stitching so far adds up to another row's worth.
+fn row_lines(p: &FillParams, ymin: f64, ymax: f64) -> Vec<(i64, f64)> {
+    if p.fade == 0.0 || ymax - ymin <= p.spacing {
+        let k_lo = (ymin / p.spacing - 0.5).ceil() as i64;
+        let k_hi = (ymax / p.spacing - 0.5).floor() as i64;
+        return (k_lo..=k_hi)
+            .map(|k| (k, (k as f64 + 0.5) * p.spacing))
+            .collect();
+    }
+    let h = ymax - ymin;
+    // Fine enough that no step holds more than a fraction of a row.
+    let steps = ((h / p.spacing * 8.0).ceil() as usize).clamp(64, 100_000);
+    let dt = 1.0 / steps as f64;
+    let mut lines = Vec::new();
+    let (mut sum, mut want) = (0.0, 0.5);
+    for i in 0..steps {
+        let d = fade_density(p.fade, (i as f64 + 0.5) * dt);
+        let add = d * dt * h / p.spacing;
+        while add > 0.0 && sum + add >= want {
+            let t = (i as f64 + (want - sum) / add) * dt;
+            lines.push((lines.len() as i64, ymin + t * h));
+            want += 1.0;
+        }
+        sum += add;
+    }
+    lines
 }
 
 struct Edge {
@@ -98,8 +145,8 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
 
     // Rows sit on a grid laid out from the origin, so neighbouring shapes
     // with the same settings (and origin) line up.
-    let k_lo = (ymin / p.spacing - 0.5).ceil() as i64;
-    let k_hi = (ymax / p.spacing - 0.5).floor() as i64;
+    let lines = row_lines(p, ymin, ymax);
+    let k_lo = lines.first().map_or(0, |l| l.0);
     let shrink = p.inset - p.pull;
     let min_row = (p.spacing * 0.5).max(3.0);
 
@@ -110,8 +157,7 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
     // The edges crossing the gap between row k and the next, per k: what
     // decides whether a stitch joining the two rows stays inside.
     let mut gaps: Vec<Vec<usize>> = Vec::new();
-    for k in k_lo..=k_hi {
-        let y = (k as f64 + 0.5) * p.spacing;
+    for &(k, y) in &lines {
         while next < edges.len() && edges[next].y0 <= y {
             active.push(next);
             next += 1;
@@ -294,6 +340,7 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
     let crossings = p
         .pattern
         .as_ref()
+        .filter(|_| p.fade == 0.0)
         .map(|m| m.crossings(rings, p.origin, p.angle, p.spacing))
         .unwrap_or_default();
     // Where a pattern point falls, the row's own points that near give way
@@ -307,20 +354,36 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
         let Some(xs) = crossings.get(&r.k) else {
             return regular.collect();
         };
+        let lo = r.xa + min_end;
+        let hi = r.xb - min_end;
+        let start = xs.partition_point(|&x| x < lo);
         let mut pat: Vec<f64> = Vec::new();
-        for &x in xs {
-            if x >= r.xa + min_end
-                && x <= r.xb - min_end
-                && pat.last().is_none_or(|&l| x - l >= p.min_stitch.max(1.0))
-            {
+        for &x in &xs[start..] {
+            if x > hi {
+                break;
+            }
+            if pat.last().is_none_or(|&l| x - l >= p.min_stitch.max(1.0)) {
                 pat.push(x);
             }
         }
-        let mut all: Vec<f64> = regular
-            .filter(|&x| pat.iter().all(|&q| (q - x).abs() >= clear))
-            .chain(pat.iter().copied())
-            .collect();
-        all.sort_unstable_by(f64::total_cmp);
+        if pat.is_empty() {
+            return regular.collect();
+        }
+        let mut all: Vec<f64> =
+            Vec::with_capacity((m1 - m0 + 1).max(0) as usize + pat.len());
+        let mut pi = 0usize;
+        for x in regular {
+            while pi < pat.len() && pat[pi] < x {
+                all.push(pat[pi]);
+                pi += 1;
+            }
+            let too_close = (pi > 0 && (pat[pi - 1] - x).abs() < clear)
+                || (pi < pat.len() && (pat[pi] - x).abs() < clear);
+            if !too_close {
+                all.push(x);
+            }
+        }
+        all.extend_from_slice(&pat[pi..]);
         all
     };
     sections
@@ -399,17 +462,20 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
                         // along the row just sewn to where this one is
                         // over it, across, and along this row's line to
                         // its start. All of it on a row or under one.
-                        let mut legs = vec![prev];
+                        let mut legs = [prev; 4];
+                        let mut legs_len = 1usize;
                         if r.dogleg && skip == 1 {
                             let x = prev.x.clamp(r.xa, r.xb);
                             for q in [P::new(x, prev.y), P::new(x, r.y)] {
-                                if legs.last().is_some_and(|l| l.dist(q) > 1e-6) {
-                                    legs.push(q);
+                                if legs[legs_len - 1].dist(q) > 1e-6 {
+                                    legs[legs_len] = q;
+                                    legs_len += 1;
                                 }
                             }
                         }
-                        legs.push(start);
-                        for w in legs.windows(2) {
+                        legs[legs_len] = start;
+                        legs_len += 1;
+                        for w in legs[..legs_len].windows(2) {
                             let d = w[0].dist(w[1]);
                             let n = (d / p.len).ceil() as usize;
                             for i in 1..n {
@@ -476,7 +542,47 @@ mod tests {
             min_stitch: 0.0,
             origin: P::default(),
             pattern: None,
+            fade: 0.0,
         }
+    }
+
+    #[test]
+    fn a_fill_that_fades_opens_its_rows_up_across_the_shape() {
+        // A 20 mm square, rows 0.4 mm apart. Each row's place: where its
+        // long stitches lie.
+        let rows = |fade: f64| -> Vec<f64> {
+            let p = FillParams {
+                spacing: 4.0,
+                fade,
+                ..params()
+            };
+            let sections = tatami(&[square(0.0, 0.0, 200.0)], FillRule::NonZero, &p);
+            assert_eq!(sections.len(), 1, "one piece of thread");
+            let mut ys: Vec<f64> = sections[0].iter().map(|q| q.y).collect();
+            ys.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+            ys
+        };
+        let plain = rows(0.0);
+        assert_eq!(plain.len(), 50);
+        let faded = rows(1.0);
+        // Half the stitching, all told: whole at one side, none at the other.
+        assert!((faded.len() as i64 - 25).abs() <= 1, "{}", faded.len());
+        let gaps: Vec<f64> = faded.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!((gaps[0] - 4.0).abs() < 0.2, "{}", gaps[0]);
+        assert!(gaps.windows(2).all(|w| w[1] >= w[0] - 1e-6), "{gaps:?}");
+        assert!(*gaps.last().unwrap() > 12.0, "{gaps:?}");
+        // Bare cloth at the far side.
+        assert!(*faded.last().unwrap() < 185.0);
+        // The other way: the same rows, from the far side.
+        let back = rows(-1.0);
+        assert_eq!(back.len(), faded.len());
+        for (a, b) in back.iter().rev().zip(&faded) {
+            assert!((200.0 - a - b).abs() < 0.5, "{a} {b}");
+        }
+        // Half faded: the far side still sewn, at twice the spacing.
+        let half = rows(0.5);
+        let last = half[half.len() - 1] - half[half.len() - 2];
+        assert!((last - 8.0).abs() < 0.5, "{last}");
     }
 
     #[test]
@@ -806,6 +912,7 @@ mod circle_tests {
             min_stitch: 0.0,
             origin: P::default(),
             pattern: None,
+            fade: 0.0,
         };
         let secs = tatami(&[ring], FillRule::NonZero, &p);
         assert_eq!(secs.len(), 1);

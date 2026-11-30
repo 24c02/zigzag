@@ -356,25 +356,41 @@ impl Curl {
             // No console window flashing up.
             cmd.creation_flags(0x0800_0000);
         }
+        const MAX_READ: u64 = 2 * 1024 * 1024;
         let mut child = cmd
             .spawn()
             .map_err(|e| anyhow!("couldn't run curl, which talks to the machine ({e})"))?;
-        if let Some(b) = body {
-            let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("curl's input"))?;
-            let bytes = b.bytes.clone();
-            // (Written from a thread: curl may answer before reading it all.)
-            std::thread::spawn(move || {
-                let _ = stdin.write_all(&bytes);
-            });
-        }
+        let stdin = if body.is_some() {
+            Some(child.stdin.take().ok_or_else(|| anyhow!("curl's input"))?)
+        } else {
+            None
+        };
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
         let mut out = Vec::new();
-        if let Some(mut o) = child.stdout.take() {
-            o.read_to_end(&mut out)?;
-        }
-        let mut err = String::new();
-        if let Some(mut e) = child.stderr.take() {
-            let _ = e.read_to_string(&mut err);
-        }
+        let (read_res, err_bytes): (std::io::Result<()>, Vec<u8>) = std::thread::scope(|scope| {
+            if let (Some(b), Some(mut stdin)) = (body, stdin) {
+                // (Written from a scoped thread: curl may answer before reading it all.)
+                scope.spawn(move || {
+                    let _ = stdin.write_all(&b.bytes);
+                });
+            }
+            let err_handle = scope.spawn(|| {
+                let mut buf = Vec::new();
+                if let Some(e) = stderr {
+                    let _ = e.take(MAX_READ).read_to_end(&mut buf);
+                }
+                buf
+            });
+            let res = if let Some(o) = stdout {
+                o.take(MAX_READ).read_to_end(&mut out).map(|_| ())
+            } else {
+                Ok(())
+            };
+            (res, err_handle.join().unwrap_or_default())
+        });
+        read_res?;
+        let err = String::from_utf8_lossy(&err_bytes);
         let status = child.wait()?;
         if !status.success() {
             let why = err.trim().trim_start_matches("curl: ").trim();
@@ -421,12 +437,23 @@ fn host_only(host: &str) -> Result<&str> {
 fn parse_response(raw: &[u8]) -> Result<Reply> {
     let mut rest = raw;
     loop {
-        let end = rest
+        let crlf = rest
             .windows(4)
             .position(|w| w == b"\r\n\r\n")
-            .map(|i| (i, 4))
-            .or_else(|| rest.windows(2).position(|w| w == b"\n\n").map(|i| (i, 2)))
-            .ok_or_else(|| anyhow!("the machine's answer has no headers"))?;
+            .map(|i| (i, 4));
+        let lf = rest.windows(2).position(|w| w == b"\n\n").map(|i| (i, 2));
+        let end = match (crlf, lf) {
+            (Some(a), Some(b)) => {
+                if a.0 <= b.0 {
+                    a
+                } else {
+                    b
+                }
+            }
+            (Some(a), None) => a,
+            (None, Some(b)) => b,
+            (None, None) => bail!("the machine's answer has no headers"),
+        };
         let head = String::from_utf8_lossy(&rest[..end.0]);
         let status: u16 = head
             .lines()
@@ -435,7 +462,7 @@ fn parse_response(raw: &[u8]) -> Result<Reply> {
             .and_then(|s| s.parse().ok())
             .ok_or_else(|| anyhow!("the machine's answer has no status"))?;
         rest = &rest[end.0 + end.1..];
-        if status != 100 {
+        if !(100..200).contains(&status) {
             return Ok(Reply {
                 status,
                 body: rest.to_vec(),
@@ -555,7 +582,13 @@ impl Wlan {
 
     /// The form `host`'s requests took, once known.
     fn dialect(&self, host: &str) -> Option<Dialect> {
-        self.dialects.lock().unwrap().iter().find(|d| d.0 == host).map(|d| d.1)
+        let host = clean_host(host);
+        self.dialects
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|d| d.0 == host)
+            .map(|d| d.1)
     }
 
     /// The machine's memory and the files in it.
@@ -574,9 +607,10 @@ impl Wlan {
             )?;
             if r.status == 200 {
                 let m = parse_memory(&String::from_utf8_lossy(&r.body))?;
+                let key = clean_host(host);
                 let mut ds = self.dialects.lock().unwrap();
-                ds.retain(|k| k.0 != host);
-                ds.push((host.to_string(), d));
+                ds.retain(|k| k.0 != key);
+                ds.push((key.to_string(), d));
                 return Ok(m);
             }
             last = Some(r.status);
@@ -609,11 +643,19 @@ impl Wlan {
     /// Send a design file (`name` ends in its format: `.pes`, `.dst`…).
     /// Checks it fits first, and afterwards asks what the machine named it.
     pub fn send(&self, host: &str, name: &str, design: &[u8]) -> Result<Receipt> {
-        let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-        if !FORMATS.contains(&ext.as_str()) {
+        let ext = name
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if ext.is_empty() || !FORMATS.contains(&ext.as_str()) {
             bail!(
-                "these machines read {}, not .{ext}",
-                FORMATS.map(|f| format!(".{f}")).join(", ")
+                "these machines read {}, not {}",
+                FORMATS.map(|f| format!(".{f}")).join(", "),
+                if ext.is_empty() {
+                    "a file without an extension".to_string()
+                } else {
+                    format!(".{ext}")
+                }
             );
         }
         let info = self.info(host)?;
@@ -1091,5 +1133,25 @@ Content-Type:application/octet-stream\r\n\
         assert_eq!(found[0].host, "192.168.7.42");
         assert_eq!(found[0].info.field_mm, Some((130.0, 180.0)));
         assert_eq!(*seen.lock().unwrap(), 254);
+    }
+
+    #[test]
+    fn parse_response_picks_earliest_header_end_and_skips_1xx() {
+        let raw = b"HTTP/1.1 103 Early Hints\nLink: <a>\n\nHTTP/1.1 200 OK\nContent-Type: text/plain\n\nbody\r\n\r\nmore";
+        let r = parse_response(raw).unwrap();
+        assert_eq!(r.status, 200);
+        assert_eq!(r.body, b"body\r\n\r\nmore");
+    }
+
+    #[test]
+    fn send_rejects_dotless_filename_and_dialects_normalize_host() {
+        let sim = SimMachine::new("10.1.2.3").strict(true);
+        let w = Wlan::new(Arc::new(sim.clone()));
+        assert!(w.send("10.1.2.3", "pes", b"#PES0001").is_err());
+        assert!(w.send("10.1.2.3", "rose.", b"#PES0001").is_err());
+        assert!(sim.received().is_empty());
+
+        w.memory("10.1.2.3").unwrap();
+        assert_eq!(w.dialect("https://10.1.2.3/"), Some(Dialect::Multipart));
     }
 }

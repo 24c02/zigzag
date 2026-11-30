@@ -313,6 +313,9 @@ pub struct Document {
     /// are read from it rather than parsing the SVG again). Shared by the
     /// document's copies (undo steps).
     tree: Option<std::sync::Arc<usvg::Tree>>,
+    /// Per-element parsed usvg trees for lettering elements updated via the
+    /// incremental live-typing path (cleared on full `import`).
+    text_trees: HashMap<String, std::sync::Arc<usvg::Tree>>,
     /// The root's px → user transform, worked out once per revision.
     root_ts: RootTransform,
     /// Lettering settings read from the SVG (see [`Document::lettering`]),
@@ -419,6 +422,7 @@ impl Document {
             prompts: HashMap::new(),
             group_names: HashMap::new(),
             tree: None,
+            text_trees: HashMap::new(),
             root_ts: Default::default(),
             lettering_memo: Default::default(),
             renaming: None,
@@ -485,6 +489,7 @@ impl Document {
         self.prompts = prompts;
         self.group_names = group_names;
         self.tree = Some(std::sync::Arc::new(tree));
+        self.text_trees.clear();
         shapes.retain(|s| !self.removed_parts.contains(&(s.id.clone(), s.part)));
         for s in &mut shapes {
             s.uid = match old_uids.get(&(s.id.clone(), s.part)) {
@@ -702,12 +707,13 @@ impl Document {
                     }
                 }
             }
-            writes.sort_by_key(|(_, (r, _))| std::cmp::Reverse(r.start));
-            for (id, (range, text)) in writes {
-                self.xml.replace_range(range, &text);
+            let mut edits = Vec::with_capacity(writes.len());
+            for (id, w) in writes {
+                edits.push(w);
                 // (Nothing left to remember as removed.)
                 self.removed_parts.remove(&(id, Part::Stroke));
             }
+            self.xml = apply_edits(&self.xml, edits);
             self.rev = next_rev();
         }
         if whole.is_empty() {
@@ -728,16 +734,17 @@ impl Document {
             bail!("element {id} not found");
         }
         drop(doc);
-        // Back to front; one inside another goes with it.
-        ranges.sort_by_key(|r| r.start);
-        let mut outer: Vec<std::ops::Range<usize>> = Vec::new();
+        // Outer non-overlapping ranges only; one inside another goes with it.
+        ranges.sort_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
+        let mut outer: Vec<(std::ops::Range<usize>, String)> = Vec::new();
         for r in ranges {
-            if outer.last().is_none_or(|o| r.start >= o.end) {
-                outer.push(r);
+            if outer.last().is_none_or(|(o, _)| r.start >= o.end) {
+                outer.push((r, String::new()));
             }
         }
-        for r in outer.into_iter().rev() {
-            self.xml.replace_range(r, "");
+        self.xml = apply_edits(&self.xml, outer);
+        for id in &whole {
+            self.text_trees.remove(id);
         }
         self.rev = next_rev();
         Ok(())
@@ -983,28 +990,50 @@ impl Document {
     }
 
     fn measure_root_transform(&self) -> Result<[f64; 6]> {
+        const PROBE: &str = r#"<path id="tl-probe" d="M0 0 L1 0 L0 1 Z" fill="black"/>"#;
+        let extract = |tree: &usvg::Tree| -> Option<[f64; 6]> {
+            let t = tree.node_by_id("tl-probe")?.abs_transform();
+            Some([
+                t.sx as f64,
+                t.ky as f64,
+                t.kx as f64,
+                t.sy as f64,
+                t.tx as f64,
+                t.ty as f64,
+            ])
+        };
+        // Fast path: probe only the root `<svg ...>` start tag + probe path +
+        // closing tag instead of cloning and parsing the entire SVG.
+        if !self.xml.contains("<style")
+            && let Some(tag) = root_tag(&self.xml)
+            && !tag.ends_with("/>")
+        {
+            let name_end = tag[1..]
+                .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
+                .unwrap_or(0);
+            let name = &tag[1..1 + name_end];
+            if !name.is_empty() {
+                let mut probe = String::with_capacity(tag.len() + PROBE.len() + name.len() + 3);
+                probe.push_str(tag);
+                probe.push_str(PROBE);
+                probe.push_str("</");
+                probe.push_str(name);
+                probe.push('>');
+                if let Ok(tree) = svg::parse_tree(probe.as_bytes())
+                    && let Some(m) = extract(&tree)
+                {
+                    return Ok(m);
+                }
+            }
+        }
         let close = self
             .xml
             .rfind("</svg>")
             .ok_or_else(|| anyhow!("document has no closing </svg>"))?;
         let mut probe = self.xml.clone();
-        probe.insert_str(
-            close,
-            r#"<path id="tl-probe" d="M0 0 L1 0 L0 1 Z" fill="black"/>"#,
-        );
+        probe.insert_str(close, PROBE);
         let tree = svg::parse_tree(probe.as_bytes())?;
-        let node = tree
-            .node_by_id("tl-probe")
-            .ok_or_else(|| anyhow!("probe vanished"))?;
-        let t = node.abs_transform();
-        Ok([
-            t.sx as f64,
-            t.ky as f64,
-            t.kx as f64,
-            t.sy as f64,
-            t.tx as f64,
-            t.ty as f64,
-        ])
+        extract(&tree).ok_or_else(|| anyhow!("probe vanished"))
     }
 
     /// Serialize: ids rewritten from current settings. Returns old id → new id.
@@ -1199,11 +1228,7 @@ impl Document {
                 }
             }
         }
-        let mut xml = self.xml.clone();
-        edits.sort_by_key(|e| std::cmp::Reverse(e.0.start));
-        for (range, text) in edits {
-            xml.replace_range(range, &text);
-        }
+        let xml = apply_edits(&self.xml, edits);
         Ok((xml, renames))
     }
 
@@ -1227,8 +1252,42 @@ impl Document {
             // allowed isn't dropped for a rounding error in its length.)
             min_stitch: self.settings.min_stitch_mm * 10.0 - 1e-6,
             narrow_satin: self.settings.narrow_satin_mm,
+            letters: self.letter_marks(),
             ..Default::default()
         }
+    }
+
+    /// The texts whose letters say what the thread does after them, with
+    /// where each glyph is: for the planner (see
+    /// [`crate::design::PlanOptions::letters`]). Laid out only for those
+    /// texts: most documents have none.
+    pub fn letter_marks(&self) -> Vec<(usize, Vec<crate::design::LetterMark>)> {
+        self.shapes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                let said = s.params.letters.as_ref().filter(|l| !l.is_empty())?;
+                let marks = self.letter_places(i, said);
+                (!marks.is_empty()).then_some((i, marks))
+            })
+            .collect()
+    }
+
+    /// Where each glyph of text `i` is, in text order, with what `said`
+    /// has it say of the thread after it. Empty if it isn't a text.
+    pub fn letter_places(
+        &self,
+        i: usize,
+        said: &[(usize, crate::params::Link)],
+    ) -> Vec<crate::design::LetterMark> {
+        self.glyph_boxes(i)
+            .iter()
+            .enumerate()
+            .map(|(k, g)| crate::design::LetterMark {
+                corners: [g.left.0, g.right.0, g.right.1, g.left.1],
+                after: said.iter().find(|l| l.0 == k).map(|l| l.1),
+            })
+            .collect()
     }
 
     /// A map from the commands of the machine file `file` (written from
@@ -1385,10 +1444,42 @@ fn root_tag(xml: &str) -> Option<&str> {
     }
 }
 
+/// Apply non-overlapping byte-range edits to `src` in a single linear pass.
+///
+/// Edits are sorted stably by `(range.start, range.end)`, so multiple
+/// insertions at the same offset keep their input order, and an insertion at
+/// `p..p` precedes a replacement `p..q`.
+pub(crate) fn apply_edits(
+    src: &str,
+    mut edits: Vec<(std::ops::Range<usize>, String)>,
+) -> String {
+    if edits.is_empty() {
+        return src.to_string();
+    }
+    edits.sort_by_key(|(r, _)| (r.start, r.end));
+    let delta: isize = edits
+        .iter()
+        .map(|(r, s)| s.len() as isize - (r.end - r.start) as isize)
+        .sum();
+    let cap = (src.len() as isize + delta).max(0) as usize;
+    let mut out = String::with_capacity(cap);
+    let mut pos = 0;
+    for (r, text) in edits {
+        debug_assert!(r.start >= pos, "overlapping edits: {pos} > {}", r.start);
+        if r.start > pos {
+            out.push_str(&src[pos..r.start]);
+        }
+        out.push_str(&text);
+        pos = pos.max(r.end);
+    }
+    out.push_str(&src[pos..]);
+    out
+}
+
 /// The size (mm) of ZigZag's own canvas: a root `width`/`height` in mm
 /// whose `viewBox` is the same size, centered on (0, 0), as a new document
 /// has. None for any other canvas (a drawing's own).
-fn hoop_canvas(root: roxmltree::Node) -> Option<(f64, f64)> {
+pub(super) fn hoop_canvas(root: roxmltree::Node) -> Option<(f64, f64)> {
     let mm = |name: &str| -> Option<f64> {
         root.attribute(name)?
             .trim()
@@ -1428,7 +1519,7 @@ fn root_prefix_len(xml: &str, start: usize) -> usize {
     tag[..end].find(':').map(|i| i + 1).unwrap_or(0)
 }
 
-fn translate(shapes: &mut [Shape], d: P) {
+pub(super) fn translate(shapes: &mut [Shape], d: P) {
     for s in shapes {
         s.origin = s.origin + d;
         match &mut s.geometry {
@@ -1509,10 +1600,7 @@ impl Document {
         }
         drop(by_id);
         drop(doc);
-        edits.sort_by_key(|e| std::cmp::Reverse(e.0.start));
-        for (r, t) in edits {
-            self.xml.replace_range(r, &t);
-        }
+        self.xml = apply_edits(&self.xml, edits);
         let map = self.uid_map(&HashMap::new());
         self.import(&map)
     }
@@ -1676,12 +1764,8 @@ fn prepare_ids(xml: &str, counter: &mut usize) -> Result<(String, usize)> {
             }
         }
     }
-    let mut out = xml.to_string();
-    edits.sort_by_key(|e| std::cmp::Reverse(e.0.start));
     let n = edits.len();
-    for (r, t) in edits {
-        out.replace_range(r, &t);
-    }
+    let out = apply_edits(xml, edits);
     Ok((out, n))
 }
 
@@ -2813,5 +2897,52 @@ mod tests {
             "{out}"
         );
         assert!(!out.contains("data-threadline"), "{out}");
+    }
+
+    #[test]
+    fn apply_edits_matches_reverse_replace_range_in_linear_time() {
+        let src = "abcdefghij";
+        assert_eq!(apply_edits(src, vec![]), src);
+        // Unsorted edits, multiple insertions at the same offset, and an
+        // insertion at the start of a replacement range.
+        let edits = vec![
+            (7..9, "XY".to_string()),
+            (2..2, "[1]".to_string()),
+            (2..2, "[2]".to_string()),
+            (2..4, "CD".to_string()),
+            (0..0, "^".to_string()),
+            (10..10, "$".to_string()),
+        ];
+        assert_eq!(apply_edits(src, edits), "^ab[1][2]CDefgXYj$");
+    }
+
+    #[test]
+    fn measure_root_transform_matches_full_svg_probe() {
+        let full_probe = |xml: &str| -> [f64; 6] {
+            let close = xml.rfind("</svg>").unwrap();
+            let mut probe = xml.to_string();
+            probe.insert_str(
+                close,
+                r#"<path id="tl-probe" d="M0 0 L1 0 L0 1 Z" fill="black"/>"#,
+            );
+            let tree = svg::parse_tree(probe.as_bytes()).unwrap();
+            let t = tree.node_by_id("tl-probe").unwrap().abs_transform();
+            [
+                t.sx as f64,
+                t.ky as f64,
+                t.kx as f64,
+                t.sy as f64,
+                t.tx as f64,
+                t.ty as f64,
+            ]
+        };
+        for svg in [
+            EMPTY_SVG,
+            ILLUSTRATOR,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="40mm" viewBox="10 20 160 80"><rect x="10" y="20" width="20" height="20" fill="#000"/></svg>"##,
+        ] {
+            let d = Document::from_svg(svg, "t", None).unwrap();
+            assert_eq!(d.measure_root_transform().unwrap(), full_probe(&d.xml));
+        }
     }
 }

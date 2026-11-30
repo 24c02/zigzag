@@ -103,7 +103,17 @@ fn on_edge(p: P, area: &[Polyline], bounds: &Bounds) -> bool {
         && p.x <= bounds.max.x + pad
         && p.y >= bounds.min.y - pad
         && p.y <= bounds.max.y + pad
-        && touches(&[vec![p]], area)
+        && area.iter().any(|r| {
+            let n = r.len();
+            (0..n).any(|k| {
+                let (a, b) = (r[k], r[(k + 1) % n]);
+                p.x >= a.x.min(b.x) - pad
+                    && p.x <= a.x.max(b.x) + pad
+                    && p.y >= a.y.min(b.y) - pad
+                    && p.y <= a.y.max(b.y) + pad
+                    && off_segment(p, a, b) <= pad
+            })
+        })
 }
 
 impl Pathfinder {
@@ -298,6 +308,9 @@ impl Document {
         self.sync()?;
         let mut idx: Vec<Vec<usize>> = groups.iter().map(|g| self.uid_indices(g)).collect();
         idx.retain(|o| !o.is_empty());
+        if idx.len() < 2 {
+            bail!("select two or more overlapping objects");
+        }
         idx.sort_by_key(|o| o[0]);
         let parts: Vec<(Vec<Polyline>, FillRule)> = idx
             .iter()
@@ -481,7 +494,8 @@ impl Document {
                 made[k].params.trim_before = own.trim_before;
             }
             if from.get(k + 1) != Some(&i) {
-                (made[k].params.trim, made[k].params.stop) = (own.trim, own.stop);
+                (made[k].params.trim, made[k].params.stop, made[k].params.join) =
+                    (own.trim, own.stop, own.join);
             }
         }
     }
@@ -509,34 +523,55 @@ impl Document {
             _ => (n, None),
         };
         let mut corners: Vec<P> = inputs.iter().flat_map(|&i| self.corners_of(i)).collect();
+        let boxes: Vec<Bounds> = areas.iter().map(|a| bounds_of(a)).collect();
+        let crop_box = crop.map(|_| &boxes[n - 1]);
         // Each shape's area left, `None` where it's unchanged.
         let mut left: Vec<Option<Vec<Polyline>>> = vec![None; work];
         let mut above: Vec<Polyline> = Vec::new();
+        let mut above_box = Bounds::empty();
         for k in (0..work).rev() {
             let mut cut = areas[k].clone();
             let mut changed = false;
-            if !above.is_empty() && !op(&cut, &above, PathOp::Intersect).is_empty() {
+            if !above.is_empty()
+                && !boxes[k].is_empty()
+                && boxes_meet(&boxes[k], &above_box, 1e-9)
+                && !op(&cut, &above, PathOp::Intersect).is_empty()
+            {
                 cut = op(&cut, &above, PathOp::MinusFront);
                 changed = true;
             }
-            if let Some(c) = crop
-                && !op(&cut, c, PathOp::MinusFront).is_empty()
-            {
-                cut = op(&cut, c, PathOp::Intersect);
-                changed = true;
+            if let Some(c) = crop {
+                let cb = crop_box.unwrap();
+                if boxes[k].is_empty() || cb.is_empty() || !boxes_meet(&boxes[k], cb, 1e-9) {
+                    if !cut.is_empty() {
+                        cut.clear();
+                        changed = true;
+                    }
+                } else if !op(&cut, c, PathOp::MinusFront).is_empty() {
+                    cut = op(&cut, c, PathOp::Intersect);
+                    changed = true;
+                }
             }
             if changed {
-                // (Less the slight bits left against what's in front.)
-                let mut against = above.clone();
-                if let Some(c) = crop {
-                    against.extend(c.iter().cloned());
+                if cut.is_empty() {
+                    left[k] = Some(Vec::new());
+                } else {
+                    // (Less the slight bits left against what's in front.)
+                    let mut against = above.clone();
+                    if let Some(c) = crop {
+                        against.extend(c.iter().cloned());
+                    }
+                    let kept: Vec<Polyline> = parts_kept(&cut)
+                        .into_iter()
+                        .filter(|p| !(slight(p) && touches(p, &against)))
+                        .flatten()
+                        .collect();
+                    left[k] = Some(kept);
                 }
-                let kept: Vec<Polyline> = parts_kept(&cut)
-                    .into_iter()
-                    .filter(|p| !(slight(p) && touches(p, &against)))
-                    .flatten()
-                    .collect();
-                left[k] = Some(kept);
+            }
+            if !boxes[k].is_empty() {
+                above_box.add(boxes[k].min);
+                above_box.add(boxes[k].max);
             }
             above = if above.is_empty() {
                 areas[k].clone()
@@ -545,7 +580,6 @@ impl Document {
             };
         }
         // (Where one shape's edge crosses another's is a corner of both.)
-        let boxes: Vec<Bounds> = areas.iter().map(|a| bounds_of(a)).collect();
         for (k, l) in left.iter().enumerate() {
             if let Some(l) = l {
                 corners.extend(
@@ -613,10 +647,12 @@ impl Document {
                 if members.len() < 2 {
                     continue;
                 }
-                let keeper = *members
+                let keeper = members
                     .iter()
-                    .max_by(|&&a, &&b| area_of(&areas_now[a]).total_cmp(&area_of(&areas_now[b])))
-                    .unwrap();
+                    .map(|&k| (k, area_of(&areas_now[k])))
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .unwrap()
+                    .0;
                 let joined = boolean::union_normalized(
                     &members
                         .iter()
@@ -699,8 +735,9 @@ impl Document {
         let inputs = self.uid_indices(&shapes);
         let areas: Vec<Vec<Polyline>> = inputs.iter().map(|&i| self.clean_area(i)).collect();
         let corners: Vec<P> = inputs.iter().flat_map(|&i| self.corners_of(i)).collect();
-        // The edges kept so far, for the ones shared to be sewn once.
-        let mut kept: Vec<Polyline> = Vec::new();
+        // The edges kept so far (with their boxes), for the ones shared to be
+        // sewn once.
+        let mut kept: Vec<(Polyline, Bounds)> = Vec::new();
         let mut made: Vec<Made> = Vec::new();
         let mut from: Vec<usize> = Vec::new();
         for (k, rings) in areas.iter().enumerate() {
@@ -743,7 +780,9 @@ impl Document {
                         continue;
                     }
                     let closed = whole && run.first().unwrap().dist(*run.last().unwrap()) <= SAME;
-                    kept.push(run.clone());
+                    let mut kb = Bounds::empty();
+                    run.iter().for_each(|&p| kb.add(p));
+                    kept.push((run.clone(), kb));
                     if let Some(sp) = fit_line(&run, closed, &corners) {
                         path.push(sp);
                     }
@@ -853,15 +892,12 @@ fn split_ring(ring: &[P], others: &[&Polyline]) -> Vec<Polyline> {
         b
     };
     let rb = bounds(ring);
-    let near: Vec<&Polyline> = others
+    let near: Vec<(&Polyline, Bounds)> = others
         .iter()
         .copied()
-        .filter(|o| {
+        .filter_map(|o| {
             let b = bounds(o);
-            !(b.min.x > rb.max.x + SAME
-                || rb.min.x > b.max.x + SAME
-                || b.min.y > rb.max.y + SAME
-                || rb.min.y > b.max.y + SAME)
+            boxes_meet(&b, &rb, SAME).then_some((o, b))
         })
         .collect();
     // Each cut: (segment, how far along it).
@@ -872,10 +908,26 @@ fn split_ring(ring: &[P], others: &[&Polyline]) -> Vec<Polyline> {
         if len < 1e-9 {
             continue;
         }
-        for o in &near {
+        let (ax0, ax1) = (a.x.min(b.x), a.x.max(b.x));
+        let (ay0, ay1) = (a.y.min(b.y), a.y.max(b.y));
+        for &(o, ob) in &near {
+            if ob.max.x + SAME < ax0
+                || ob.min.x - SAME > ax1
+                || ob.max.y + SAME < ay0
+                || ob.min.y - SAME > ay1
+            {
+                continue;
+            }
             let m = o.len();
             for j in 0..m {
                 let (c, d) = (o[j], o[(j + 1) % m]);
+                if c.x.max(d.x) + SAME < ax0
+                    || c.x.min(d.x) - SAME > ax1
+                    || c.y.max(d.y) + SAME < ay0
+                    || c.y.min(d.y) - SAME > ay1
+                {
+                    continue;
+                }
                 if let Some(t) = crossing(a, b, c, d) {
                     cuts.push((k, t));
                 }
@@ -933,10 +985,30 @@ fn split_ring(ring: &[P], others: &[&Polyline]) -> Vec<Polyline> {
 
 /// Whether the whole of `piece` lies along one of `kept` (within a
 /// hair): its points, and the middles of its segments.
-fn along_any(piece: &[P], kept: &[Polyline]) -> bool {
+fn along_any(piece: &[P], kept: &[(Polyline, Bounds)]) -> bool {
+    if piece.is_empty() {
+        return !kept.is_empty();
+    }
     let tol = 4.0 * SAME;
-    kept.iter().any(|k| {
-        let on = |p: P| k.windows(2).any(|w| off_segment(p, w[0], w[1]) <= tol);
+    let mut pb = Bounds::empty();
+    piece.iter().for_each(|&p| pb.add(p));
+    kept.iter().any(|(k, kb)| {
+        if pb.min.x < kb.min.x - tol
+            || pb.max.x > kb.max.x + tol
+            || pb.min.y < kb.min.y - tol
+            || pb.max.y > kb.max.y + tol
+        {
+            return false;
+        }
+        let on = |p: P| {
+            k.windows(2).any(|w| {
+                p.x >= w[0].x.min(w[1].x) - tol
+                    && p.x <= w[0].x.max(w[1].x) + tol
+                    && p.y >= w[0].y.min(w[1].y) - tol
+                    && p.y <= w[0].y.max(w[1].y) + tol
+                    && off_segment(p, w[0], w[1]) <= tol
+            })
+        };
         piece.iter().all(|&p| on(p)) && piece.windows(2).all(|w| on((w[0] + w[1]) * 0.5))
     })
 }
@@ -1604,5 +1676,15 @@ mod sweep {
             ],
             PathOp::Intersect,
         )
+    }
+
+    #[test]
+    fn shape_mode_errors_instead_of_panicking_when_operands_vanish_after_sync() {
+        let mut d = doc(&sq("a", 0.0, 0.0, 20.0, "#cc0000"));
+        let mut ghost = d.shapes[0].clone();
+        ghost.id = "ghost_not_in_xml".into();
+        ghost.uid = 999_999;
+        d.shapes.push(ghost);
+        assert!(d.shape_mode(&[vec![0], vec![1]], PathOp::Unite).is_err());
     }
 }

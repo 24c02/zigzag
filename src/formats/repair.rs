@@ -372,9 +372,14 @@ fn trim_crossings(d: &mut Design) -> usize {
     let mut cut = 0;
     for b in &mut d.blocks {
         for i in 1..b.runs.len() {
-            let from = *b.runs[i - 1].pts.last().unwrap();
+            let Some(&from) = b.runs[i - 1].pts.last() else {
+                continue;
+            };
             let r = &mut b.runs[i];
-            if !r.trim_before && from.dist(r.pts[0]) >= TRIM_OVER {
+            let Some(&to) = r.pts.first() else {
+                continue;
+            };
+            if !r.trim_before && from.dist(to) >= TRIM_OVER {
                 r.trim_before = true;
                 cut += 1;
             }
@@ -406,10 +411,13 @@ fn piece_count(d: &Design) -> usize {
 /// Is there a tie in `pts` (its first few stitches, within a short way of
 /// where it starts, going back on themselves)?
 fn tied(pts: &[P]) -> bool {
+    let Some(&first) = pts.first() else {
+        return false;
+    };
     let near: Vec<P> = pts
         .iter()
         .take(7)
-        .take_while(|p| p.dist(pts[0]) <= 15.0)
+        .take_while(|p| p.dist(first) <= 15.0)
         .copied()
         .collect();
     near.len() >= 3
@@ -444,9 +452,17 @@ fn tie_start(pts: &mut Polyline) {
 fn add_ties(d: &mut Design) -> usize {
     let mut tied_now = 0;
     for ((sb, sr), (eb, er)) in pieces(d) {
-        let start = !tied(&d.blocks[sb].runs[sr].pts);
-        let end: Polyline = d.blocks[eb].runs[er].pts.iter().rev().take(ENDS).copied().collect();
-        let end_untied = !tied(&end);
+        let start = d.blocks[sb].runs[sr].pts.len() >= 2 && !tied(&d.blocks[sb].runs[sr].pts);
+        let end_untied = d.blocks[eb].runs[er].pts.len() >= 2 && {
+            let end: Polyline = d.blocks[eb].runs[er]
+                .pts
+                .iter()
+                .rev()
+                .take(ENDS)
+                .copied()
+                .collect();
+            !tied(&end)
+        };
         if start {
             tie_start(&mut d.blocks[sb].runs[sr].pts);
         }
@@ -467,8 +483,13 @@ fn untied_pieces(d: &Design) -> usize {
         .into_iter()
         .filter(|&((sb, sr), (eb, er))| {
             let start = &d.blocks[sb].runs[sr].pts;
-            let end: Polyline = d.blocks[eb].runs[er].pts.iter().rev().take(ENDS).copied().collect();
-            !tied(start) || !tied(&end)
+            let end_pts = &d.blocks[eb].runs[er].pts;
+            let start_untied = start.len() >= 2 && !tied(start);
+            let end_untied = end_pts.len() >= 2 && {
+                let end: Polyline = end_pts.iter().rev().take(ENDS).copied().collect();
+                !tied(&end)
+            };
+            start_untied || end_untied
         })
         .count()
 }
@@ -693,5 +714,26 @@ mod tests {
         let (dw, dh) = (c.after.width_mm, c.after.height_mm);
         assert!((dw <= w && dh <= h) || (dw <= h && dh <= w), "{dw}×{dh} in {w}×{h}");
         assert!(!c.machines.is_empty());
+    }
+
+    #[test]
+    fn check_file_with_empty_run_does_not_panic() {
+        use super::super::read::StitchBlock;
+        let file = StitchFile {
+            name: "empty-run".into(),
+            blocks: vec![StitchBlock {
+                color: [10, 20, 30],
+                runs: vec![
+                    vec![],
+                    vec![P::new(0.0, 0.0)],
+                    vec![P::new(0.0, 0.0), P::new(20.0, 0.0), P::new(40.0, 0.0)],
+                    vec![],
+                ],
+                trims: vec![false, false, false, false],
+            }],
+            notes: Vec::new(),
+        };
+        let checked = check_file(file, "pes");
+        assert_eq!(checked.before.stitches, 4);
     }
 }

@@ -195,58 +195,58 @@ fn explain(e: TraceError) -> anyhow::Error {
     }
 }
 
-fn nearest(c: [u8; 3], threads: &[[u8; 3]]) -> [u8; 3] {
-    threads
-        .iter()
-        .copied()
-        .min_by(|a, b| {
-            crate::formats::perceptual_distance(c, *a)
-                .total_cmp(&crate::formats::perceptual_distance(c, *b))
-        })
-        .unwrap_or(c)
+fn nearest_with_dist(c: [u8; 3], threads: &[[u8; 3]]) -> ([u8; 3], f64) {
+    let mut best: Option<([u8; 3], f64)> = None;
+    for &t in threads {
+        let d = crate::formats::perceptual_distance(c, t);
+        if best.is_none_or(|(_, bd)| d.total_cmp(&bd) == std::cmp::Ordering::Less) {
+            best = Some((t, d));
+        }
+    }
+    best.unwrap_or((c, 0.0))
 }
 
-/// SVG path data for a kurbo path, numbers to 3 decimal places.
-fn svg_d(path: &kurbo::BezPath) -> String {
+/// Write SVG path data for a kurbo path directly into `d`, numbers to 3 decimal places.
+fn write_svg_d(d: &mut String, path: &kurbo::BezPath) {
     use crate::bezier::write_num;
     use kurbo::PathEl;
-    let mut d = String::new();
     let pt = |d: &mut String, p: kurbo::Point| {
         write_num(d, p.x);
         d.push(' ');
         write_num(d, p.y);
     };
+    let mut first = true;
     for el in path.elements() {
-        if !d.is_empty() {
+        if !first {
             d.push(' ');
         }
+        first = false;
         match *el {
             PathEl::MoveTo(p) => {
                 d.push('M');
-                pt(&mut d, p);
+                pt(d, p);
             }
             PathEl::LineTo(p) => {
                 d.push('L');
-                pt(&mut d, p);
+                pt(d, p);
             }
             PathEl::QuadTo(a, p) => {
                 d.push('Q');
-                pt(&mut d, a);
+                pt(d, a);
                 d.push(' ');
-                pt(&mut d, p);
+                pt(d, p);
             }
             PathEl::CurveTo(a, b, p) => {
                 d.push('C');
-                pt(&mut d, a);
+                pt(d, a);
                 d.push(' ');
-                pt(&mut d, b);
+                pt(d, b);
                 d.push(' ');
-                pt(&mut d, p);
+                pt(d, p);
             }
             PathEl::ClosePath => d.push('Z'),
         }
     }
-    d
 }
 
 fn to_svg(
@@ -258,14 +258,21 @@ fn to_svg(
     remove_white: bool,
     method: &'static str,
 ) -> Traced {
+    use std::collections::HashMap;
+    use std::fmt::Write as _;
+
     let (w, h) = (f64::from(r.width), f64::from(r.height));
-    let mut body = String::new();
+    let mut svg = String::with_capacity(128 + t.paths.len() * 128);
+    let _ = writeln!(
+        svg,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{:.2}mm\" height=\"{:.2}mm\" viewBox=\"0 0 {w} {h}\">",
+        w * mm,
+        h * mm,
+    );
+    let mut color_cache: HashMap<[u8; 3], [u8; 3]> = HashMap::new();
     let mut used: Vec<([u8; 3], usize)> = Vec::new();
     let (mut shapes, mut lines) = (0, 0);
     for (k, p) in t.paths.iter().enumerate() {
-        // Thousandths of a pixel: plenty, and a third the size of kurbo's
-        // full-precision numbers (every parse, undo step and save is faster).
-        let d = svg_d(&p.path.to_bezpath());
         // White parts of lines (inside lettering, say) are background too.
         // (Within 30 levels of white, as the tracer's own Ignore White.)
         let white = p
@@ -274,48 +281,54 @@ fn to_svg(
             .map(|&v| (255.0 - f64::from(v)).powi(2))
             .sum::<f64>()
             <= 900.0;
-        if d.is_empty() || (remove_white && white && p.stroke.is_some()) {
+        if remove_white && white && p.stroke.is_some() {
             continue;
         }
-        // A thread already in use if one is near, else the chart's nearest.
-        let c = match palette.0.first() {
-            Some(_) => {
-                let n = nearest(p.color, palette.0);
-                if crate::formats::perceptual_distance(p.color, n) <= palette.1 {
+        // Thousandths of a pixel: plenty, and a third the size of kurbo's
+        // full-precision numbers (every parse, undo step and save is faster).
+        let bp = p.path.to_bezpath();
+        if bp.elements().is_empty() {
+            continue;
+        }
+        // A thread already in use if one is near, else the chart's nearest (cached per unique color).
+        let c = *color_cache.entry(p.color).or_insert_with(|| {
+            if !palette.0.is_empty() {
+                let (n, d) = nearest_with_dist(p.color, palette.0);
+                if d <= palette.1 {
                     n
                 } else {
-                    nearest(p.color, threads)
+                    nearest_with_dist(p.color, threads).0
                 }
+            } else {
+                nearest_with_dist(p.color, threads).0
             }
-            None => nearest(p.color, threads),
-        };
+        });
         match used.iter_mut().find(|(u, _)| *u == c) {
             Some(u) => u.1 += p.pixels,
             None => used.push((c, p.pixels)),
         }
-        let hex = format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
         match p.stroke {
             Some(sw) => {
                 lines += 1;
                 let cap = if p.square_caps { "square" } else { "round" };
-                body.push_str(&format!(
-                    "  <path id=\"trace_line_{k}\" d=\"{d}\" fill=\"none\" stroke=\"{hex}\" stroke-width=\"{sw:.2}\" stroke-linecap=\"{cap}\" stroke-linejoin=\"round\"/>\n"
-                ));
+                let _ = write!(svg, "  <path id=\"trace_line_{k}\" d=\"");
+                write_svg_d(&mut svg, &bp);
+                let _ = writeln!(
+                    svg,
+                    "\" fill=\"none\" stroke=\"#{:02x}{:02x}{:02x}\" stroke-width=\"{sw:.2}\" stroke-linecap=\"{cap}\" stroke-linejoin=\"round\"/>",
+                    c[0], c[1], c[2]
+                );
             }
             None => {
                 shapes += 1;
-                body.push_str(&format!(
-                    "  <path id=\"trace_{k}\" d=\"{d}\" fill=\"{hex}\"/>\n"
-                ));
+                let _ = write!(svg, "  <path id=\"trace_{k}\" d=\"");
+                write_svg_d(&mut svg, &bp);
+                let _ = writeln!(svg, "\" fill=\"#{:02x}{:02x}{:02x}\"/>", c[0], c[1], c[2]);
             }
         }
     }
+    svg.push_str("</svg>\n");
     used.sort_by_key(|u| std::cmp::Reverse(u.1));
-    let svg = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{:.2}mm\" height=\"{:.2}mm\" viewBox=\"0 0 {w} {h}\">\n{body}</svg>\n",
-        w * mm,
-        h * mm,
-    );
     Traced {
         svg,
         colors: used.into_iter().map(|u| u.0).collect(),

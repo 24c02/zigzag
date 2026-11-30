@@ -153,6 +153,8 @@ pub enum Action {
     ContactSupport,
     /// Help › Getting Started: the beginner's guide on zigzag.diy.
     GettingStarted,
+    /// Help › What's New in ZigZag: this version's changes.
+    WhatsNew,
     /// Help › Tools Glossary: every tool and stitch type, on zigzag.diy.
     ToolsGlossary,
     /// Help › ZigZag on GitHub: its page there, in the browser.
@@ -168,6 +170,10 @@ pub enum Action {
     ZoomOut,
     ZoomFit,
     PlayPause,
+    /// View › Previous Stop / Next Stop: the stitch-out's needle to
+    /// where a stop begins or ends.
+    PrevStop,
+    NextStop,
     Panel(PanelId),
     ToggleLeftDock,
     ToggleRightDock,
@@ -493,6 +499,8 @@ pub fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Item(Action::ToggleOrder, "Sewing Order", None),
                 Sep,
                 Item(Action::PlayPause, "Play Stitch-Out", plain(Key::Space)),
+                Item(Action::PrevStop, "Previous Stop", plain(Key::Comma)),
+                Item(Action::NextStop, "Next Stop", plain(Key::Period)),
             ],
         ),
         (
@@ -509,6 +517,7 @@ pub fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Item(Action::PreviousTab, "Previous Document", None),
                 Sep,
                 Item(Action::Panel(PanelId::Objects), "Layers", None),
+                Item(Action::Panel(PanelId::Sequence), "Sequence", None),
                 Item(Action::ShowIssues, "Issues", None),
                 Item(Action::Panel(PanelId::Stitch), "Stitch", None),
                 Item(Action::Panel(PanelId::Transform), "Transform", None),
@@ -529,6 +538,7 @@ pub fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                     vec![UPDATES_ITEM, Sep]
                 };
                 help.extend([
+                    Item(Action::WhatsNew, "What's New in ZigZag", None),
                     Item(Action::GettingStarted, "Getting Started", None),
                     Item(Action::ToolsGlossary, "Tools Glossary", None),
                     Sep,
@@ -701,9 +711,170 @@ impl Studio {
                 })
             })
     }
+}
+
+/// Precomputed document/selection snapshot shared across all menu items in one
+/// menu sync or menu popup pass (eliminates repeated `sel_indices()` /
+/// `subjects()` / shape scans per item).
+pub struct MenuState {
+    has_sel: bool,
+    has_design: bool,
+    has_locked: bool,
+    has_hidden: bool,
+    has_records_text: bool,
+    lettering_count: usize,
+    sel_len: usize,
+    has_via: bool,
+    subjects_len: usize,
+    any_grouped: bool,
+    has_removable_outline: bool,
+    has_route_pair: bool,
+    has_motif_pair: bool,
+    has_sel_fill: bool,
+    has_sel_stroke: bool,
+}
+
+impl Studio {
+    pub fn menu_state(&self) -> MenuState {
+        let sel = self.sel_indices();
+        let has_sel = !sel.is_empty();
+        let has_design = !self.design.blocks.is_empty();
+        let mut has_locked = false;
+        let mut has_hidden = false;
+        let mut stroke_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        for s in &self.doc.shapes {
+            has_locked |= s.params.locked();
+            has_hidden |= s.params.hidden();
+            if s.part == zigzag::svg::Part::Stroke
+                && s.params.kind != Some(zigzag::params::Kind::Skip)
+            {
+                stroke_ids.insert(s.id.as_str());
+            }
+        }
+        let mut has_records_text = false;
+        let mut lettering_count = 0usize;
+        let mut has_via = false;
+        let mut has_sel_fill = false;
+        let mut has_sel_stroke = false;
+        for &i in &sel {
+            let s = &self.doc.shapes[i];
+            if !has_records_text && self.doc.records_text(i) {
+                has_records_text = true;
+            }
+            if self.doc.lettering(i).is_some() {
+                lettering_count += 1;
+            }
+            has_via |= s.params.via.is_some();
+            match s.geometry {
+                zigzag::svg::Geometry::Fill { .. } => has_sel_fill = true,
+                zigzag::svg::Geometry::Stroke { .. } => has_sel_stroke = true,
+            }
+        }
+        let subjects = if has_sel { self.subjects() } else { Vec::new() };
+        let has_removable_outline = subjects
+            .iter()
+            .any(|&i| self.takes_outline(i) && stroke_ids.contains(self.doc.shapes[i].id.as_str()));
+        let any_grouped = has_sel && self.any_grouped(&sel);
+        let has_route_pair = sel.len() == 2 && self.route_pair().is_some();
+        let has_motif_pair = sel.len() >= 2 && self.motif_pair().is_some();
+        MenuState {
+            has_sel,
+            has_design,
+            has_locked,
+            has_hidden,
+            has_records_text,
+            lettering_count,
+            sel_len: sel.len(),
+            has_via,
+            subjects_len: subjects.len(),
+            any_grouped,
+            has_removable_outline,
+            has_route_pair,
+            has_motif_pair,
+            has_sel_fill,
+            has_sel_stroke,
+        }
+    }
+
+    pub fn action_enabled_with(&self, a: Action, ms: &MenuState) -> bool {
+        let has_sel = ms.has_sel;
+        let has_design = ms.has_design;
+        match a {
+            Action::Lock | Action::Hide => has_sel,
+            Action::UnlockAll => ms.has_locked,
+            Action::ShowAll => ms.has_hidden,
+            Action::OpenRecent(i) => i < self.recent.files().len(),
+            Action::ClearRecent => !self.recent.files().is_empty(),
+            Action::Undo => !self.undo.is_empty(),
+            Action::Redo => !self.redo.is_empty(),
+            Action::Copy | Action::Duplicate | Action::Delete | Action::Deselect => has_sel,
+            Action::CopySettings
+            | Action::SelectSameKind
+            | Action::ReversePath
+            | Action::TestSwatches => has_sel,
+            Action::PasteSettings => has_sel && self.layout.settings_clip.is_some(),
+            Action::ConvertToText => ms.has_records_text,
+            Action::CreateOutlines | Action::ChangeCase(_) | Action::AlignText(_) => {
+                ms.lettering_count > 0
+            }
+            Action::TypeOnPath => ms.sel_len == 2 && ms.lettering_count == 1,
+            Action::RouteThread => ms.has_route_pair,
+            Action::UseAsMotif => ms.has_motif_pair,
+            Action::EditRoute | Action::ClearRoute => ms.has_via,
+            Action::Paste => !self.layout.clipboard.is_empty(),
+            Action::SelectAll
+            | Action::GroupColors
+            | Action::FitToHoop
+            | Action::CleanUp
+            | Action::SimplifyDesign => !self.doc.shapes.is_empty(),
+            Action::Export(_) | Action::PrintWorksheet | Action::PlayPause => has_design,
+            Action::PrevStop => has_design && self.player != Some(0),
+            Action::NextStop => has_design && self.player.is_some(),
+            Action::Share | Action::SaveToCloud => !self.doc.shapes.is_empty(),
+            // (Only for a machine ZigZag sends to.)
+            Action::SendToMachine => has_design && self.sends_direct(),
+            Action::FlipH
+            | Action::FlipV
+            | Action::RotateLeft
+            | Action::RotateRight
+            | Action::CenterInHoop
+            | Action::TransformAgain
+            | Action::RotateDialog
+            | Action::OffsetPath
+            | Action::OutlineStroke
+            | Action::AddOutline
+            | Action::BreakIntoColumns
+            | Action::ReleaseCompound
+            | Action::SimplifyPath
+            | Action::RoundCorners
+            | Action::BringToFront
+            | Action::BringForward
+            | Action::SendBackward
+            | Action::SendToBack => has_sel,
+            Action::Pathfinder(op) => ms.subjects_len >= op.min_objects(),
+            Action::RepeatPathfinder => self
+                .layout
+                .last_pathfinder
+                .is_some_and(|op| ms.subjects_len >= op.min_objects()),
+            // (A shape and its own outline are one thing: not a group.)
+            Action::Group => ms.subjects_len >= 2,
+            Action::Ungroup => ms.any_grouped,
+            Action::RemoveOutline => ms.has_removable_outline,
+            Action::NextTab | Action::PreviousTab => self.tab_count() > 1,
+            Action::Kind(k) => {
+                ms.has_sel_fill
+                    || (ms.has_sel_stroke
+                        && matches!(
+                            k,
+                            Kind::Satin | Kind::Run | Kind::Blanket | Kind::Manual | Kind::Skip
+                        ))
+            }
+            _ => true,
+        }
+    }
 
     pub fn action_enabled(&self, a: Action) -> bool {
-        let has_sel = !self.sel_indices().is_empty();
+        let has_sel = self.has_selection();
         let has_design = !self.design.blocks.is_empty();
         match a {
             Action::Lock | Action::Hide => has_sel,
@@ -746,6 +917,8 @@ impl Studio {
             | Action::CleanUp
             | Action::SimplifyDesign => !self.doc.shapes.is_empty(),
             Action::Export(_) | Action::PrintWorksheet | Action::PlayPause => has_design,
+            Action::PrevStop => has_design && self.player != Some(0),
+            Action::NextStop => has_design && self.player.is_some(),
             Action::Share | Action::SaveToCloud => !self.doc.shapes.is_empty(),
             // (Only for a machine ZigZag sends to.)
             Action::SendToMachine => has_design && self.sends_direct(),
@@ -775,10 +948,26 @@ impl Studio {
             // (A shape and its own outline are one thing: not a group.)
             Action::Group => self.subjects().len() >= 2,
             Action::Ungroup => has_sel && self.any_grouped(&self.sel_indices()),
-            Action::RemoveOutline => self
-                .subjects()
-                .iter()
-                .any(|&i| self.outline_index(i).is_some()),
+            Action::RemoveOutline => {
+                let subjects = self.subjects();
+                if subjects.is_empty() {
+                    false
+                } else {
+                    let stroke_ids: std::collections::HashSet<&str> = self
+                        .doc
+                        .shapes
+                        .iter()
+                        .filter(|o| {
+                            o.part == zigzag::svg::Part::Stroke
+                                && o.params.kind != Some(zigzag::params::Kind::Skip)
+                        })
+                        .map(|o| o.id.as_str())
+                        .collect();
+                    subjects
+                        .iter()
+                        .any(|&i| self.takes_outline(i) && stroke_ids.contains(self.doc.shapes[i].id.as_str()))
+                }
+            }
             Action::NextTab | Action::PreviousTab => self.tab_count() > 1,
             Action::Kind(k) => self
                 .sel_indices()
@@ -964,6 +1153,7 @@ impl Studio {
             Action::ResetPanels => {
                 self.dock.reset_layout();
                 self.dock_ui.flyout = None;
+                self.dock_ui.reset_widths = true;
             }
             Action::AskAgent => self.ask_agent(),
             Action::ShowIssues => self.open_issues = true,
@@ -1018,6 +1208,7 @@ impl Studio {
             Action::ReportIssue => crate::sew::open_url(&issue_url()),
             Action::ContactSupport => self.open_support(),
             Action::GettingStarted => crate::sew::open_url(crate::about::GETTING_STARTED_URL),
+            Action::WhatsNew => self.updater.whats_new = true,
             Action::ToolsGlossary => crate::sew::open_url(crate::about::TOOLS_GLOSSARY_URL),
             Action::GitHub => crate::sew::open_url(crate::about::GITHUB_URL),
             Action::CrashLogs => self.show_crash_logs(),
@@ -1065,6 +1256,8 @@ impl Studio {
             Action::ZoomOut => self.zoom_by(0.8),
             Action::ZoomFit => self.request_fit(),
             Action::PlayPause => self.toggle_play(),
+            Action::PrevStop => self.jump_stop(false),
+            Action::NextStop => self.jump_stop(true),
             Action::Panel(p) => self.dock.toggle(p),
             Action::ToggleLeftDock => self.dock.left = !self.dock.left,
             Action::ToggleRightDock => self.dock.right = !self.dock.right,
@@ -1238,6 +1431,17 @@ impl Studio {
     }
 
     fn menu_entries(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, entries: &[Entry]) {
+        let ms = self.menu_state();
+        self.menu_entries_with(ui, ctx, entries, &ms);
+    }
+
+    fn menu_entries_with(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        entries: &[Entry],
+        ms: &MenuState,
+    ) {
         ui.set_min_width(220.0);
         // A column for check marks, only in a menu that has something to
         // check, and the same width on every row of it (submenus too), so
@@ -1273,7 +1477,7 @@ impl Studio {
                 }
                 Sub(title, v) => {
                     ui.menu_button(row(false, tr(*title)), |ui| {
-                        self.menu_entries(ui, ctx, v)
+                        self.menu_entries_with(ui, ctx, v, ms)
                     });
                 }
                 RecentMenu => {
@@ -1291,7 +1495,7 @@ impl Studio {
                         }
                         let clear = egui::Button::new(tr(CLEAR_RECENT));
                         if ui
-                            .add_enabled(self.action_enabled(Action::ClearRecent), clear)
+                            .add_enabled(self.action_enabled_with(Action::ClearRecent, ms), clear)
                             .clicked()
                         {
                             self.run_action(Action::ClearRecent);
@@ -1307,7 +1511,7 @@ impl Studio {
                     if let Some(sc) = sc {
                         b = b.shortcut_text(ctx.format_shortcut(&sc.egui()));
                     }
-                    let resp = ui.add_enabled(self.action_enabled(*a), b);
+                    let resp = ui.add_enabled(self.action_enabled_with(*a, ms), b);
                     if resp.clicked() {
                         self.run_action(*a);
                         ui.close();

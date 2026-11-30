@@ -49,6 +49,14 @@ hdiutil verify "$dmg"
 codesign --verify --strict "$dmg"
 xcrun stapler validate "$dmg"
 spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+# Signed and notarized isn't the same as working: before anything is
+# tagged, the app in the image is run, and the updater is tried.
+bash packaging/macos/smoke-test.sh "$dmg"
+if [[ "${SKIP_TESTS:-}" != 1 ]]; then
+    cargo test --features gui
+    bash packaging/macos/test-update.sh
+    [[ -z $(git status --porcelain) ]] || { echo "The tests changed tracked files; commit and rebuild first." >&2; exit 1; }
+fi
 cp "$dmg" dist/ZigZag.dmg
 (
     cd dist

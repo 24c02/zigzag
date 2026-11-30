@@ -50,6 +50,12 @@ impl Document {
         self.sync()?;
         // (The order each satin's columns are sewn in, as planned now.)
         let planned = self.plan();
+        let uid_to_idx: HashMap<usize, usize> = self
+            .shapes
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.uid, i))
+            .collect();
         let order_of = |i: usize| -> Vec<(usize, bool)> {
             planned
                 .satin_columns
@@ -60,13 +66,17 @@ impl Document {
         };
         let orders: HashMap<usize, Vec<(usize, bool)>> = uids
             .iter()
-            .filter_map(|&uid| self.shapes.iter().position(|s| s.uid == uid))
+            .filter_map(|uid| uid_to_idx.get(uid).copied())
             .map(|i| (self.shapes[i].uid, order_of(i)))
             .collect();
         let mut why = "select a filled shape sewn in satin";
-        let mut made_ids: Vec<(String, [u8; 3])> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut items: Vec<(usize, Pieces, [u8; 3], String)> = Vec::new();
         for uid in uids {
-            let Some(i) = self.shapes.iter().position(|s| s.uid == uid) else {
+            if !seen.insert(uid) {
+                continue;
+            }
+            let Some(&i) = uid_to_idx.get(&uid) else {
                 continue;
             };
             let s = &self.shapes[i];
@@ -89,85 +99,63 @@ impl Document {
                 why = "that shape has no columns to break into";
                 continue;
             }
-            let (color, name) = (self.shapes[i].color, self.name_of(i));
-            let ids = self.insert_pieces(&pieces, Some(i), &name, color)?;
-            let i = self.shapes.iter().position(|s| s.uid == uid).unwrap();
-            self.delete(i)?;
-            made_ids.extend(ids.into_iter().map(|id| (id, color)));
+            items.push((i, pieces, self.shapes[i].color, self.name_of(i)));
         }
-        if made_ids.is_empty() {
+        if items.is_empty() {
             bail!("{why}");
         }
-        let map = self.uid_map(&HashMap::new());
-        self.import(&map)?;
-        let mut made = Vec::new();
-        for (id, color) in made_ids {
-            if let Some(n) = self.shapes.iter().position(|s| s.id == id) {
-                self.shapes[n].color = color;
-                made.push(n);
-            }
-        }
-        Ok(made)
-    }
-
-    /// `pieces` as a group of paths named for `name`, where object
-    /// `behind` is (just before it, in the groups it's in, so sewn where
-    /// it was among what's beside it): their element ids.
-    fn insert_pieces(
-        &mut self,
-        pieces: &Pieces,
-        behind: Option<usize>,
-        name: &str,
-        color: [u8; 3],
-    ) -> Result<Vec<String>> {
         let m = self.mm_to_user()?;
-        let used: std::collections::HashSet<String> = {
+        let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::with_capacity(items.len());
+        let mut to_delete: Vec<usize> = Vec::with_capacity(items.len());
+        let mut made_ids: Vec<(String, [u8; 3])> = Vec::new();
+        {
             let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
-            doc.descendants()
-                .filter_map(|n| n.attribute("id").map(str::to_string))
-                .collect()
-        };
-        let fresh = |base: &str, taken: &std::collections::HashSet<String>| -> String {
-            let mut k = 1;
-            let mut id = base.to_string();
-            while taken.contains(&id) {
-                k += 1;
-                id = format!("{base}_#{k}");
-            }
-            id
-        };
-        let hex = format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]);
-        let mut taken = used;
-        let group = fresh(&format!("{name}_columns"), &taken);
-        taken.insert(group.clone());
-        let mut ids = Vec::new();
-        let mut body = String::new();
-        for (k, (path, params, what)) in pieces.paths.iter().enumerate() {
-            let tokens = params.tokens().join("_");
-            let id = fresh(&format!("{name}_{what}{}_{tokens}", k + 1), &taken);
-            taken.insert(id.clone());
-            let d = bezier::to_svg_d(&bezier::transform(path, [0.1, 0.0, 0.0, 0.1, 0.0, 0.0]));
-            let paint = if params.kind == Some(Kind::Fill) {
-                format!("fill=\"{hex}\" fill-rule=\"evenodd\"")
-            } else {
-                format!(
-                    "fill=\"none\" stroke=\"{hex}\" stroke-width=\"0.2\" stroke-linejoin=\"round\""
-                )
+            let by_id = super::elements_by_id(&doc);
+            let mut taken: std::collections::HashSet<String> =
+                by_id.keys().map(|s| (*s).to_string()).collect();
+            let mut next_suffix: HashMap<String, usize> = HashMap::new();
+            let mut fresh = |base: &str| -> String {
+                let k = next_suffix.entry(base.to_string()).or_insert(1);
+                let mut id = if *k == 1 {
+                    base.to_string()
+                } else {
+                    format!("{base}_#{}", *k)
+                };
+                while taken.contains(&id) {
+                    *k += 1;
+                    id = format!("{base}_#{}", *k);
+                }
+                *k += 1;
+                taken.insert(id.clone());
+                id
             };
-            body.push_str(&format!(
-                "<path id=\"{}\" d=\"{d}\" {paint}/>",
-                xml_escape(&id)
-            ));
-            ids.push(id);
-        }
-        // Where it goes, and what the groups it's then in do to it (undone
-        // in its own transform, as a Shape Builder result's is).
-        let (at, undo) = match behind.and_then(|i| self.shapes.get(i)) {
-            Some(s) => {
-                let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
-                let n = doc
-                    .descendants()
-                    .find(|n| n.is_element() && n.attribute("id") == Some(s.id.as_str()))
+            for (i, pieces, color, name) in items {
+                let hex = format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]);
+                let group = fresh(&format!("{name}_columns"));
+                let mut body = String::new();
+                for (k, (path, params, what)) in pieces.paths.iter().enumerate() {
+                    let tokens = params.tokens().join("_");
+                    let id = fresh(&format!("{name}_{what}{}_{tokens}", k + 1));
+                    let d = bezier::to_svg_d(&bezier::transform(
+                        path,
+                        [0.1, 0.0, 0.0, 0.1, 0.0, 0.0],
+                    ));
+                    let paint = if params.kind == Some(Kind::Fill) {
+                        format!("fill=\"{hex}\" fill-rule=\"evenodd\"")
+                    } else {
+                        format!(
+                            "fill=\"none\" stroke=\"{hex}\" stroke-width=\"0.2\" stroke-linejoin=\"round\""
+                        )
+                    };
+                    body.push_str(&format!(
+                        "<path id=\"{}\" d=\"{d}\" {paint}/>",
+                        xml_escape(&id)
+                    ));
+                    made_ids.push((id, color));
+                }
+                let s = &self.shapes[i];
+                let n = *by_id
+                    .get(s.id.as_str())
                     .ok_or_else(|| anyhow!("element {} not found", s.id))?;
                 let groups: Vec<_> = n
                     .ancestors()
@@ -181,7 +169,7 @@ impl Document {
                     .fold(IDENTITY, |all, t| {
                         affine_mul(all, super::edit::parse_transform(t))
                     });
-                match affine_inv(inside) {
+                let (at, undo) = match affine_inv(inside) {
                     Some(out) if groups.iter().all(|g| g.tag_name().name() == "g") => {
                         (n.range().start, out)
                     }
@@ -191,24 +179,38 @@ impl Document {
                         let top = groups.last().copied().unwrap_or(n);
                         (top.range().start, IDENTITY)
                     }
-                }
+                };
+                self.next_group += 1;
+                let el = format!(
+                    "<g id=\"tl-drawing-{}\" transform=\"{}\"><g id=\"{}\">{body}</g></g>\n",
+                    self.next_group,
+                    super::edit::fmt_matrix(affine_mul(undo, m)),
+                    xml_escape(&group)
+                );
+                edits.push((at..at, el));
+                to_delete.push(i);
             }
-            None => (
-                self.xml
-                    .rfind("</svg>")
-                    .ok_or_else(|| anyhow!("document has no closing </svg>"))?,
-                IDENTITY,
-            ),
-        };
-        self.next_group += 1;
-        let el = format!(
-            "<g id=\"tl-drawing-{}\" transform=\"{}\"><g id=\"{}\">{body}</g></g>\n",
-            self.next_group,
-            super::edit::fmt_matrix(affine_mul(undo, m)),
-            xml_escape(&group)
-        );
-        self.xml.insert_str(at, &el);
-        Ok(ids)
+        }
+        self.xml = super::apply_edits(&self.xml, edits);
+        self.delete_many(&to_delete)?;
+        let map = self.uid_map(&HashMap::new());
+        self.import(&map)?;
+        let mut id_to_idx: HashMap<&str, usize> = HashMap::with_capacity(self.shapes.len());
+        for (i, s) in self.shapes.iter().enumerate() {
+            id_to_idx.entry(s.id.as_str()).or_insert(i);
+        }
+        let mut assigns = Vec::with_capacity(made_ids.len());
+        for (id, color) in made_ids {
+            if let Some(&n) = id_to_idx.get(id.as_str()) {
+                assigns.push((n, color));
+            }
+        }
+        let mut made = Vec::with_capacity(assigns.len());
+        for (n, color) in assigns {
+            self.shapes[n].color = color;
+            made.push(n);
+        }
+        Ok(made)
     }
 }
 
@@ -237,6 +239,7 @@ fn pieces_of(shape: &crate::svg::Shape, order: &[(usize, bool)]) -> Pieces {
     satin_params.start = None;
     satin_params.end = None;
     satin_params.trim = None;
+    satin_params.join = None;
     satin_params.trim_before = None;
     satin_params.stop = None;
     satin_params.order = None;
@@ -264,8 +267,10 @@ fn pieces_of(shape: &crate::svg::Shape, order: &[(usize, bool)]) -> Pieces {
         start: None,
         end: None,
         trim: None,
+        join: None,
         trim_before: None,
         stop: None,
+        keep: None,
         order: None,
         ..shape.params.clone()
     };
@@ -288,7 +293,8 @@ fn pieces_of(shape: &crate::svg::Shape, order: &[(usize, bool)]) -> Pieces {
     // What the shape said happens after it (a cut, a stop) is after the
     // last of its pieces.
     if let Some(last) = paths.last_mut() {
-        (last.1.trim, last.1.stop) = (shape.params.trim, shape.params.stop);
+        (last.1.trim, last.1.stop, last.1.join) =
+            (shape.params.trim, shape.params.stop, shape.params.join);
     }
     Pieces { paths }
 }

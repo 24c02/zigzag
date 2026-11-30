@@ -32,8 +32,10 @@ your Mac's keychain.
    bash packaging/macos/publish-release.sh
    ```
 
-The command builds a universal, signed, notarized DMG, verifies it, tags the
-pushed commit, uploads the assets to a draft release, then publishes it as
+The command builds a universal, signed, notarized DMG, verifies it, runs
+the app in it (`packaging/macos/smoke-test.sh`: it has to start on Apple
+Silicon and Intel, plan a stitch and draw its window), runs the tests and
+the updater's trial install, tags the pushed commit, uploads the assets to a draft release, then publishes it as
 the latest release. It requires a clean checkout on `main` with `origin`
 pointing to this repository. It never replaces an existing release or tag.
 
@@ -69,7 +71,24 @@ the app in it is signed by the same Developer ID team as the copy doing
 the updating. So a release has to be built with `--release` (signed), as
 the script does; one that isn't would be refused by every signed copy.
 
-To try the whole install without a release:
+A release can be signed and still not work. From 0.1.15 a Mac also:
+
+- runs the new copy once before installing it, without a window
+  (`ZigZag.app/Contents/MacOS/zigzag-studio --self-check`), and installs it
+  only if it starts, plans a stitch and says so, and is for a macOS no
+  newer than the Mac's (`LSMinimumSystemVersion`);
+- keeps the version it replaced for a fortnight, beside the app in
+  `.ZigZag-previous`, and offers **Go Back to X.Y.Z** in ZigZag › Check
+  for Updates;
+- puts that version back by itself if the new one quits within two
+  minutes of first opening without having drawn its window, says so, and
+  stops offering that release unasked (Check for Updates still does).
+
+These are done by the copy doing the updating, so they begin with updates
+*from* 0.1.15. Never remove `--self-check` from the studio: a copy that
+doesn't answer it is one no later ZigZag will install.
+
+To try the whole install, and going back, without a release:
 
 ```sh
 bash packaging/macos/test-update.sh
@@ -78,6 +97,59 @@ bash packaging/macos/test-update.sh
 It makes a pretend installed ZigZag and a pretend release 99.0.0 in a
 scratch folder and has the updater install one over the other. It touches
 nothing else.
+
+And the put-back, with a real app that quits as it starts:
+
+```sh
+bash packaging/macos/test-put-back.sh
+```
+
+A ZigZag window opens for a few seconds (the old app, back in place and
+saying the update didn't open) and closes by itself, leaving its picture
+at `dist/put-back.png`. It runs with a scratch home folder.
+
+### Pulling a bad release
+
+When a release that's out turns out to be broken, in this order:
+
+1. **Stop it being offered.** Mark it a prerelease:
+
+   ```sh
+   gh release edit vX.Y.Z --repo simpsoka/zigzag --prerelease
+   ```
+
+   ZigZag asks GitHub for the latest release and takes no prerelease, and
+   GitHub's "latest" is the newest release that's neither a draft nor a
+   prerelease, so copies that haven't updated go back to being told
+   they're up to date, and the README's `releases/latest/download/ZigZag.dmg`
+   link serves the release before. Check both:
+
+   ```sh
+   gh api repos/simpsoka/zigzag/releases/latest --jq .tag_name
+   cargo test --features gui --bin zigzag-studio -- --ignored --exact update::tests::reads_the_latest_release_on_github
+   ```
+
+   The first should name the release before. Don't delete the release or
+   its tag: the files stay downloadable for looking into what went wrong,
+   and the version number is never used again.
+2. **Point Homebrew back** at the release before, with its checksum from
+   that release's `SHA256SUMS.txt`:
+
+   ```sh
+   bash packaging/homebrew/update-cask.sh <previous version> <sha256>
+   ```
+
+3. **Tell people who have it how to go back.** On a Mac that updated from
+   0.1.15 or later: ZigZag › Check for Updates › Go Back to X.Y.Z (kept
+   for a fortnight). If it won't open at all it has usually gone back by
+   itself. Otherwise: download the release before from its page
+   (`https://github.com/simpsoka/zigzag/releases/tag/vX.Y.Z`) and drag it
+   over the one in Applications. Windows: run the earlier installer over
+   it. Documents and settings are read by the earlier version as they
+   are; nothing needs undoing.
+4. **Fix it in a new version** (X.Y.Z+1) and publish as usual. Nobody is
+   ever moved to a lower version by an update, so people on the bad one
+   stay there until this is out. The pulled release stays a prerelease.
 
 **Homebrew.** `brew install --cask simpsoka/zigzag/zigzag` installs from the
 public tap [simpsoka/homebrew-zigzag](https://github.com/simpsoka/homebrew-zigzag),

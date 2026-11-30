@@ -703,7 +703,8 @@ impl Studio {
             }
             if working == Some(i) && !(resp.hovered() || xresp.hovered()) {
                 crate::agent::spinner(&painter, xr.center(), 4.0, p.accent, time);
-                ui.ctx().request_repaint();
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(33));
             } else if infos[i].modified && !(resp.hovered() || xresp.hovered()) {
                 painter.circle_filled(
                     xr.center(),

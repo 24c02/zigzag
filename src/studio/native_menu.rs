@@ -11,7 +11,7 @@ use crate::commands::Action;
 mod imp {
     use super::Action;
     use crate::app::Studio;
-    use crate::commands::{Entry, Sc, menus};
+    use crate::commands::{Entry, MenuState, Sc, menus};
     use eframe::egui::{self, Key};
     use muda::accelerator::{Accelerator, CMD_OR_CTRL, Code, Modifiers};
     use muda::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
@@ -102,13 +102,19 @@ mod imp {
     }
 
     impl NativeMenu {
-        fn fill(&mut self, sub: &Submenu, entries: &[Entry], studio: &Studio) -> muda::Result<()> {
+        fn fill(
+            &mut self,
+            sub: &Submenu,
+            entries: &[Entry],
+            studio: &Studio,
+            ms: &MenuState,
+        ) -> muda::Result<()> {
             for e in entries {
                 match e {
                     Entry::Sep => sub.append(&PredefinedMenuItem::separator())?,
                     Entry::Sub(title, v) => {
                         let s = Submenu::new(tr(title), true);
-                        self.fill(&s, v, studio)?;
+                        self.fill(&s, v, studio, ms)?;
                         sub.append(&s)?;
                     }
                     Entry::Recent => {
@@ -118,7 +124,7 @@ mod imp {
                         self.fill_recent(studio);
                     }
                     Entry::Item(a, label, sc) => {
-                        let enabled = studio.action_enabled(*a);
+                        let enabled = studio.action_enabled_with(*a, ms);
                         let checked = studio.action_checked(*a);
                         self.by_id.insert(id(*a), *a);
                         let h = match checked {
@@ -195,15 +201,16 @@ mod imp {
                 recent: None,
                 recent_shown: Vec::new(),
             };
+            let ms = studio.menu_state();
             let app = Submenu::new("ZigZag", true);
             // About ZigZag: ZigZag's own window (the system's About panel
             // can't carry the links).
-            me.fill(&app, &[crate::commands::ABOUT_ITEM], studio)?;
+            me.fill(&app, &[crate::commands::ABOUT_ITEM], studio, &ms)?;
             // Check for Updates…, under About as Mac apps have it.
-            me.fill(&app, &[crate::commands::UPDATES_ITEM], studio)?;
+            me.fill(&app, &[crate::commands::UPDATES_ITEM], studio, &ms)?;
             app.append_items(&[&PredefinedMenuItem::separator()])?;
             // Settings…, where a Mac app has it.
-            me.fill(&app, &[crate::commands::SETTINGS_ITEM], studio)?;
+            me.fill(&app, &[crate::commands::SETTINGS_ITEM], studio, &ms)?;
             app.append_items(&[
                 &PredefinedMenuItem::separator(),
                 &PredefinedMenuItem::services(Some(tr("Services"))),
@@ -216,7 +223,7 @@ mod imp {
             // Quit ZigZag: ZigZag's own, so that documents with unsaved
             // changes are asked about first (the system's ends the app
             // there and then).
-            me.fill(&app, &[crate::commands::QUIT_ITEM], studio)?;
+            me.fill(&app, &[crate::commands::QUIT_ITEM], studio, &ms)?;
             me._menu.append(&app)?;
             for (title, entries) in menus() {
                 let sub = Submenu::new(tr(title), true);
@@ -228,7 +235,7 @@ mod imp {
                         &PredefinedMenuItem::separator(),
                     ])?;
                 }
-                me.fill(&sub, &entries, studio)?;
+                me.fill(&sub, &entries, studio, &ms)?;
                 // (File › Close, ⌘W, closes the tab in front, or the window
                 // once the last tab is empty.)
                 if title == "Window" {
@@ -256,6 +263,7 @@ mod imp {
             if self.recent_shown != studio.recent.files() {
                 self.fill_recent(studio);
             }
+            let ms = studio.menu_state();
             for (a, h) in &self.items {
                 let edit = matches!(
                     a,
@@ -268,7 +276,7 @@ mod imp {
                         | Action::SelectAll
                         | Action::Deselect
                 );
-                let enabled = studio.action_enabled(*a) && !(typing && edit);
+                let enabled = studio.action_enabled_with(*a, &ms) && !(typing && edit);
                 let checked = studio.action_checked(*a);
                 if self.state.get(a) == Some(&(enabled, checked)) {
                     continue;

@@ -331,6 +331,8 @@ pub struct FontStore {
     /// The server answered about the catalogue this launch (or couldn't be
     /// reached): until then a font the kept copy lacks may be a new one.
     catalogue_settled: bool,
+    /// Bumped whenever the catalogue or in-progress downloads change (invalidates cached font menu).
+    catalogue_rev: u64,
     getting: HashSet<String>,
     /// Families that couldn't be downloaded, and why.
     pub failed: HashMap<String, String>,
@@ -375,6 +377,7 @@ impl Default for FontStore {
             catalogue: Vec::new(),
             catalogue_read: false,
             catalogue_settled: false,
+            catalogue_rev: 0,
             asked_catalogue: false,
             getting: HashSet::new(),
             failed: HashMap::new(),
@@ -443,11 +446,16 @@ impl FontStore {
     fn set_catalogue(&mut self, v: &Value) {
         self.catalogue = parse_catalogue(v);
         self.catalogue_read = true;
+        self.catalogue_rev += 1;
         for f in &self.catalogue {
             if f.embroidery {
                 self.embroidery.insert(f.family.to_lowercase());
             }
         }
+    }
+
+    pub fn catalogue_rev(&self) -> u64 {
+        self.catalogue_rev
     }
 
     pub fn find(&self, family: &str) -> Option<&CatFont> {
@@ -472,9 +480,11 @@ impl FontStore {
         if !self.getting.insert(f.family.clone()) {
             return true;
         }
+        self.catalogue_rev += 1;
         self.failed.remove(&f.family);
         let Some(dir) = self.dir() else {
             self.getting.remove(&f.family);
+            self.catalogue_rev += 1;
             self.failed
                 .insert(f.family.clone(), tr("there's no settings folder to keep it in").into());
             return true;
@@ -518,7 +528,9 @@ impl FontStore {
                     }
                 }
                 Done::Family(family, r) => {
-                    self.getting.remove(&family);
+                    if self.getting.remove(&family) {
+                        self.catalogue_rev += 1;
+                    }
                     match r {
                         Ok(files) => {
                             zigzag::svg::add_fonts(&files);
@@ -814,16 +826,21 @@ impl crate::app::Studio {
             .collect();
         let mut changed = false;
         if !resets.is_empty() {
+            let mut before: Option<Option<String>> = None;
+            let mut any_reset = false;
             for i in 0..self.doc.shapes.len() {
                 let Some(spec) = self.doc.lettering(i) else {
                     continue;
                 };
                 if resets.iter().any(|f| f.eq_ignore_ascii_case(&spec.font)) {
-                    let before = self.doc.to_svg().ok();
-                    if self.doc.set_lettering(i, &spec).is_ok() && self.doc.to_svg().ok() != before {
-                        changed = true;
+                    before.get_or_insert_with(|| self.doc.to_svg().ok());
+                    if self.doc.set_lettering(i, &spec).is_ok() {
+                        any_reset = true;
                     }
                 }
+            }
+            if any_reset && let Some(before) = before && self.doc.to_svg().ok() != before {
+                changed = true;
             }
             self.font_store
                 .reset

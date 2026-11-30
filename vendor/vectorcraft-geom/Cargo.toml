@@ -1,9 +1,9 @@
 # Vendored from https://github.com/storytold/vectorcraft (crates/geom) at
-# f05c33cdfc0de6bd3f7d71e2a1628622af9a50f8. MIT OR Apache-2.0; see the
+# a3b93d585b3458c9296776a32fe6924c748ec3f7. MIT OR Apache-2.0; see the
 # license files here. Only the manifest is changed (no workspace inheritance).
 [package]
 name = "vectorcraft-geom"
-version = "0.17.0"
+version = "0.25.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "VectorCraft geom"
@@ -12,4 +12,3 @@ publish = false
 [dependencies]
 kurbo = { version = "0.13", features = ["serde"] }
 serde = { version = "1", features = ["derive", "rc"] }
-thiserror = "2"

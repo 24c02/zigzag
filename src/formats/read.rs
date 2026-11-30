@@ -1,5 +1,6 @@
-//! Reading machine files (PES, PEC, DST, EXP, JEF, VP3) into stitch blocks, and
-//! turning them into an editable SVG of manual-stitch paths.
+//! Reading machine files (PES, PEC, DST, EXP, JEF, VP3, and Coloreel's CSE:
+//! see [`super::cse`]) into stitch blocks, and turning them into an editable
+//! SVG of manual-stitch paths.
 //! Decoding follows pyembroidery (MIT License, Copyright (c) 2018 Tatarize).
 
 use super::jef_data::JEF_PALETTE;
@@ -84,6 +85,13 @@ impl Builder {
         self.jumped = true;
         self.trim = false;
         self.jumps = 0;
+    }
+    /// The thread's color changes here with nothing else happening (no
+    /// stop, no cut): what follows goes in a block of its own, carrying on
+    /// from this point.
+    fn split(&mut self) {
+        self.blocks.push(StitchBlock::default());
+        self.jumped = true;
     }
     /// A note on the file itself (said once).
     fn note(&mut self, what: impl Into<String>) {
@@ -224,11 +232,14 @@ fn read_pec(d: &[u8], start: usize) -> Result<StitchFile> {
         i += 4;
     }
     let mut bld = Builder::new();
-    while let (Some(&v1), Some(&v2)) = (d.get(i), d.get(i + 1)) {
-        if v1 == 0xFF && v2 == 0x00 {
+    while let Some(&v1) = d.get(i) {
+        if v1 == 0xFF {
             bld.ended = true;
             break;
         }
+        let Some(&v2) = d.get(i + 1) else {
+            break;
+        };
         if v1 == 0xFE && v2 == 0xB0 {
             i += 3;
             bld.color_change();
@@ -285,6 +296,28 @@ fn read_pec(d: &[u8], start: usize) -> Result<StitchFile> {
 }
 
 fn read_dst(d: &[u8]) -> Result<StitchFile> {
+    read_dst_colored(d, &mut |_| None)
+}
+
+/// Where a stitch is in a DST, for whoever colors it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DstStitch {
+    /// Which thread: 0, and one more after each color change.
+    pub thread: usize,
+    /// The stitch's record in the file, counting every record from 0
+    /// (stitches, jumps and color changes alike).
+    pub record: usize,
+    /// The same, counted from the thread's first record.
+    pub in_thread: usize,
+}
+
+/// A DST whose colors come from outside it: `color_of` says each stitch's
+/// color (`None`: the file's own, or a stand-in). Where the color changes
+/// along a thread, the thread is split into a block per color.
+pub(super) fn read_dst_colored(
+    d: &[u8],
+    color_of: &mut dyn FnMut(DstStitch) -> Option<[u8; 3]>,
+) -> Result<StitchFile> {
     if d.len() < 512 {
         bail!("DST file is too short");
     }
@@ -303,7 +336,11 @@ fn read_dst(d: &[u8]) -> Result<StitchFile> {
     }
     let bit = |b: u8, p: u8| ((b >> p) & 1) as i32;
     let mut bld = Builder::new();
-    for r in d[512..].chunks_exact(3) {
+    // Each block's color as given from outside, and which thread it's of.
+    let mut given: Vec<Option<[u8; 3]>> = vec![None];
+    let mut thread_of = vec![0usize];
+    let (mut thread, mut thread_start) = (0usize, 0usize);
+    for (record, r) in d[512..].chunks_exact(3).enumerate() {
         let (b0, b1, b2) = (r[0], r[1], r[2]);
         let dx = bit(b2, 2) * 81 - bit(b2, 3) * 81 + bit(b1, 2) * 27 - bit(b1, 3) * 27
             + bit(b0, 2) * 9
@@ -325,12 +362,43 @@ fn read_dst(d: &[u8]) -> Result<StitchFile> {
         } else if b2 & 0b1100_0011 == 0b1100_0011 {
             bld.color_change();
             bld.jump(dx as f64, dy as f64);
+            thread += 1;
+            thread_start = record + 1;
+            given.push(None);
+            thread_of.push(thread);
         } else if b2 & 0b1000_0011 == 0b1000_0011 {
             bld.jump(dx as f64, dy as f64);
         } else {
+            let at = DstStitch {
+                thread,
+                record,
+                in_thread: record - thread_start,
+            };
+            if let Some(c) = color_of(at) {
+                let last = given.last_mut().unwrap();
+                match *last {
+                    None => *last = Some(c),
+                    Some(was) if was != c => {
+                        bld.split();
+                        given.push(Some(c));
+                        thread_of.push(thread);
+                    }
+                    Some(_) => {}
+                }
+            }
             bld.stitch(dx as f64, dy as f64);
         }
     }
+    // A color given from outside, else the header's for that thread, else
+    // a stand-in.
+    let colors: Vec<[u8; 3]> = given
+        .iter()
+        .zip(&thread_of)
+        .map(|(c, &t)| {
+            c.or_else(|| colors.get(t).copied())
+                .unwrap_or(DEFAULT_COLORS[t % DEFAULT_COLORS.len()])
+        })
+        .collect();
     let (blocks, notes) = bld.finish(&colors, true);
     Ok(StitchFile { name, blocks, notes })
 }
@@ -386,6 +454,9 @@ fn read_jef(d: &[u8]) -> Result<StitchFile> {
     let Some(offset) = i32le(d, 0) else {
         bail!("JEF file is too short")
     };
+    let Ok(offset) = usize::try_from(offset) else {
+        bail!("JEF header points before the start of the file")
+    };
     let ncolors = i32le(d, 24).unwrap_or(0).max(0) as usize;
     let colors: Vec<[u8; 3]> = (0..ncolors.min(256))
         .filter_map(|k| i32le(d, 116 + k * 4))
@@ -394,7 +465,7 @@ fn read_jef(d: &[u8]) -> Result<StitchFile> {
             [r, g, b]
         })
         .collect();
-    let body = d.get(offset as usize..).unwrap_or_default();
+    let body = d.get(offset..).unwrap_or_default();
     let (blocks, notes) = read_exp_like(body, 0x02, &colors);
     Ok(StitchFile {
         name: String::new(),
@@ -537,7 +608,7 @@ fn read_vp3(d: &[u8]) -> Result<StitchFile> {
                             bld.stitch(x, y);
                         }
                     }
-                    0x03 => bld.jumped = true, // trim
+                    0x03 => bld.cut(), // trim
                     _ => {}                    // 02: the long move ends
                 }
             }
@@ -593,8 +664,9 @@ pub fn read_stitch_file(data: &[u8], ext: &str) -> Result<StitchFile> {
         }
         "jef" => read_jef(data),
         "vp3" => read_vp3(data),
+        "cse" => super::cse::read_cse(data),
         other => {
-            bail!("can't read .{other} files (PES, PEC, DST, EXP, JEF and VP3 are supported)")
+            bail!("can't read .{other} files (PES, PEC, DST, EXP, JEF, VP3 and CSE are supported)")
         }
     }
 }
@@ -725,6 +797,136 @@ mod tests {
             ],
             ..Design::default()
         }
+    }
+
+    /// A design with every way the thread goes on between two pieces: a
+    /// jump left uncut (short, and long), a cut before a short move and
+    /// before a long one, a stop in the same thread, and a change of
+    /// thread.
+    fn connectors() -> Design {
+        let piece = |x: f64, trim_before: bool| Run {
+            pts: (0..6).map(|k| P::new(x + 20.0 * k as f64, if k % 2 == 0 { 0.0 } else { 20.0 })).collect(),
+            trim_before,
+        };
+        let red = [237, 23, 31];
+        let blocks = vec![
+            Block {
+                color: red,
+                // (Each begins where the one before ended, and this far on.)
+                runs: vec![
+                    piece(0.0, false),
+                    piece(180.0, false),  // uncut, 8 mm on
+                    piece(330.0, true),   // cut, 5 mm on
+                    piece(900.0, false),  // uncut, 47 mm on
+                    piece(1500.0, true),  // cut, 50 mm on
+                ],
+            },
+            Block { color: red, runs: vec![piece(1700.0, false)] },
+            Block { color: [10, 85, 163], runs: vec![piece(1900.0, false)] },
+        ];
+        // (Planned from shapes: one each.)
+        let stitch_shapes = blocks
+            .iter()
+            .map(|b| b.runs.iter().enumerate().map(|(k, _)| vec![(0, k)]).collect())
+            .collect();
+        Design { name: "t".into(), blocks, stitch_shapes, ..Design::default() }
+    }
+
+    /// What an object says of the thread after it (a cut, or none: a jump
+    /// left uncut; a stop) is said in every format, as far as the format
+    /// can say it.
+    #[test]
+    fn cuts_uncut_jumps_and_stops_are_written_in_every_format() {
+        let d = connectors();
+        for (ext, bytes) in [
+            ("pes", pes::write_pes(&d)),
+            ("pec", pes::write_pec_file(&d)),
+            ("dst", dst::write_dst(&d)),
+            ("exp", more::write_exp(&d)),
+            ("jef", more::write_jef(&d)),
+            ("vp3", more::write_vp3(&d)),
+        ] {
+            let f = read_stitch_file(&bytes, ext).unwrap_or_else(|e| panic!("{ext}: {e}"));
+            // The stop in the same thread is a block of its own, and the
+            // change of thread another.
+            assert_eq!(f.blocks.len(), 3, "{ext}: a stop, and a change of thread");
+            let trims = &f.blocks[0].trims;
+            if ext == "vp3" {
+                // (VP3 has no jump: an uncut move is a long stitch, so the
+                // two pieces either side of the short one read as one.)
+                assert_eq!(trims, &[false, true, false, true], "{ext}");
+                continue;
+            }
+            assert_eq!(trims.len(), 5, "{ext}");
+            // The short jump left uncut: not a cut. (PES once wrote every
+            // move as a trim's.)
+            assert!(!trims[1], "{ext}: an uncut jump isn't a cut");
+            // The cut before a short move: a cut. (JEF once left it to the
+            // move, which is too short to be taken for one.)
+            assert!(trims[2], "{ext}: a cut before a short move is a cut");
+            assert!(trims[4], "{ext}: a cut before a long move is a cut");
+            // (The long jump left uncut reads as a cut: three jumps in a
+            // row are one to a DST or JEF machine, which is all those
+            // formats have to say it with, and to this reader in any
+            // format.)
+            assert!(trims[3], "{ext}");
+        }
+        // PES and EXP have a trim of their own, so in them the long uncut
+        // jump is written as a jump: no trim between the third piece and
+        // the fourth.
+        use crate::formats::Op;
+        let cmds = pes::stream(&d);
+        let piece_starts: Vec<usize> = cmds
+            .iter()
+            .enumerate()
+            .filter(|(k, c)| c.op == Op::Stitch && (*k == 0 || cmds[k - 1].op == Op::Jump))
+            .map(|(k, _)| k)
+            .collect();
+        let cut_before = |n: usize| {
+            cmds[piece_starts[n - 1]..piece_starts[n]].iter().any(|c| c.op == Op::Trim)
+        };
+        assert_eq!(
+            (1..5).map(cut_before).collect::<Vec<_>>(),
+            [false, true, false, true],
+            "the commands every writer is given"
+        );
+        // Brother's PEN (Skitch): a move, with or without its trim.
+        use crate::formats::pen;
+        let moves: Vec<bool> = pen::stitches(&d)
+            .iter()
+            .filter(|s| s.cmd & pen::MOVE != 0)
+            .map(|s| s.cmd & pen::TRIM != 0)
+            .collect();
+        assert_eq!(&moves[..4], &[false, true, false, true]);
+        // (And one left uncut on purpose is marked to be locked at both
+        // ends, as a cut is, for snipping by hand.)
+        let tied: Vec<bool> = pen::stitches(&d)
+            .iter()
+            .filter(|s| s.cmd & pen::MOVE != 0)
+            .map(|s| s.cmd & pen::TIE != 0)
+            .collect();
+        assert_eq!(&tied[..4], &[true, false, true, false]);
+        // A Skitch cuts whenever it feeds more than 5 mm, so there only
+        // a jump shorter than that stays uncut: locked either side of a
+        // feed with no cut (more records than the bare move's one).
+        let mut near = connectors();
+        near.blocks.truncate(1);
+        near.blocks[0].runs.truncate(2);
+        for q in &mut near.blocks[0].runs[1].pts {
+            q.x -= 60.0;
+        }
+        near.stitch_shapes = vec![vec![vec![(0, 0)], vec![(0, 1)]]];
+        let ss = pen::stitches(&near);
+        assert!(ss.iter().any(|s| s.cmd & pen::TIE != 0));
+        let bare: Vec<_> = ss
+            .iter()
+            .cloned()
+            .map(|mut s| {
+                s.cmd &= !pen::TIE;
+                s
+            })
+            .collect();
+        assert!(pen::encode_stitches(&ss).bytes.len() > pen::encode_stitches(&bare).bytes.len());
     }
 
     /// Every writer's output reads back to the same stitch positions.
@@ -992,5 +1194,51 @@ mod tests {
         let d = doc.plan();
         assert!(d.stitch_count() >= 8);
         assert_eq!(d.blocks.len(), 2);
+    }
+
+    #[test]
+    fn single_byte_pec_end_marker_stops_before_nonzero_thumbnail_bytes() {
+        let mut bytes = pes::write_pes(&sample());
+        let g = pec_stitch_block(&bytes);
+        let baseline = read_stitch_file(&bytes, "pes").unwrap();
+        // Walk PEC stitch records to find the 0xFF end marker.
+        let mut k = g + 20;
+        while bytes[k] != 0xFF {
+            if bytes[k] == 0xFE && bytes[k + 1] == 0xB0 {
+                k += 3;
+                continue;
+            }
+            for _ in 0..2 {
+                k += if bytes[k] & 0x80 != 0 { 2 } else { 1 };
+            }
+        }
+        // Replace the byte after 0xFF with non-zero thumbnail bytes that would
+        // decode as stitches if 0xFF alone didn't stop the loop.
+        bytes[k + 1] = 0x10;
+        if k + 2 < bytes.len() {
+            bytes[k + 2] = 0x10;
+        }
+        let parsed = read_stitch_file(&bytes, "pes").unwrap();
+        assert!(parsed.notes.is_empty(), "{:?}", parsed.notes);
+        assert_eq!(parsed.blocks.len(), baseline.blocks.len());
+        for (a, b) in parsed.blocks.iter().zip(&baseline.blocks) {
+            assert_eq!(a.runs, b.runs);
+        }
+    }
+
+    #[test]
+    fn vp3_trim_opcode_sets_trim_before() {
+        let bytes = more::write_vp3(&sample());
+        let f = read_stitch_file(&bytes, "vp3").unwrap();
+        assert_eq!(f.blocks[0].trims, vec![false, true]);
+        let checked = crate::formats::repair::check_file(f, "vp3");
+        assert!(checked.original.blocks[0].runs[1].trim_before);
+    }
+
+    #[test]
+    fn negative_jef_offset_returns_error() {
+        let mut f = (-4i32).to_le_bytes().to_vec();
+        f.extend_from_slice(&[0; 128]);
+        assert!(read_stitch_file(&f, "jef").is_err());
     }
 }

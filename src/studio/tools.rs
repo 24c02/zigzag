@@ -394,6 +394,7 @@ pub fn tool_specs() -> Value {
                     "object": obj_schema(),
                     "objects": { "description": "In place of `object`: several objects to change the same way, in one undo step (a list of indexes or names, or \"all\").", "oneOf": [{ "type": "integer" }, { "type": "string" }, { "type": "array", "items": { "oneOf": [{ "type": "integer" }, { "type": "string" }] } }] },
                     "cell_mm": { "type": ["number", "null"], "description": "Cross stitch: the size of each X's cell (1 to 10)." },
+                    "fade": { "type": ["number", "null"], "description": "Fill: fades it across the shape, at right angles to its rows. Percent, 0 to 100 (0: no fade): the rows open up from the fill's spacing on one side to bare cloth on the other at 100 (50 ends at twice the spacing). Negative: from the other side. What's sewn under it shows through the open rows, so a darker or lighter shape laid on a base fill and faded reads as soft shading (shaded fills, a gradient); with nothing under it, cloth shows: a traced shape that sits in a hole of its base needs the base made whole beneath it first (combine_shapes unite of the base with a copy of it, the result set back to the base's color), never a separate layer of patches, which is cut to and from at every one. It sews without underlay and without a pattern." },
                     "kind": { "type": "string", "enum": ["fill", "satin", "run", "contour", "blanket", "applique", "meander", "ripple", "cross", "tartan", "motif", "manual", "skip"] },
                     "angle": { "type": ["number", "null"], "description": "Fill row direction in degrees (0 = horizontal, 90 = vertical)." },
                     "spacing_mm": { "type": ["number", "null"], "description": "Fill/contour row spacing, satin zigzag spacing, or blanket prong spacing." },
@@ -416,7 +417,8 @@ pub fn tool_specs() -> Value {
                     "start": { "type": ["number", "null"], "description": "Where sewing starts: 0–1 along the object's outline (fills: the outer ring from its first point; lines: from their start). Null: the planner chooses." },
                     "end": { "type": ["number", "null"], "description": "Where sewing ends, 0–1 along the outline (the thread goes on from there to the next object)." },
                     "trim_before": { "type": ["boolean", "null"], "description": "Cut before this object if a thread is running, overriding route_mm. False allows automatic planning, overriding an inherited request if needed; null clears the explicit setting." },
-                    "trim": { "type": ["boolean", "null"], "description": "Cut the thread after this object even if the next one is close." },
+                    "trim": { "type": ["boolean", "null"], "description": "Cut the thread after this object even if the next one is close. (To do the opposite, never cut after it, see join.)" },
+                    "join": { "type": ["string", "null"], "enum": ["jump", "run", null], "description": "Never cut after this object: the thread goes on to the next object in the same color block however far it is. \"jump\": the needle is carried there, leaving a loose thread (tied at both ends) to snip by hand. \"run\": sewn straight there, which shows unless something sewn later covers it. Null: the planner decides. A trim or a stop on this object, or trim_before on the next, still cuts; setting it clears trim." },
                     "route_mm": { "type": ["array", "null"], "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }, "maxItems": 40, "description": "Route the thread to this object by hand, from the object sewn before it in the same thread: the points [[x, y], …] (mm from the hoop center) it's sewn through with running stitches, instead of being cut (or going the planner's way). Lay it where it won't be seen: along the edge of something in a like color, under what's sewn later, down a seam. [] sews straight there. Null: the planner decides again. get_cuts says where the thread is cut and where each cut's ends are; set start (and the object before's end) to choose where the way begins and ends. A trim on the object before still cuts." },
                     "stop": { "type": ["boolean", "null"], "description": "Pause the machine after this object (to lay foam, or trim appliqué fabric)." },
                     "hidden": { "type": ["boolean", "null"], "description": "Hide the object: it isn't shown or sewn, and keeps its stitch settings for when it's shown again." },
@@ -916,7 +918,7 @@ pub fn tool_specs() -> Value {
                 "properties": {
                     "threads": { "type": "integer", "minimum": 1, "description": "Merge the threads most alike until this many are left. Each pair becomes the one that sews more (a real thread, not a blend). Default: keep them all." },
                     "min_size_mm": { "type": "number", "description": "Remove objects smaller than this across, 0–10 mm (lettering is left alone). Default 0: none." },
-                    "connect_mm": { "type": "number", "description": "Sew across gaps up to this long instead of cutting the thread, 0–10 mm (the document's connect_mm; never lowered). Default: leave it." },
+                    "connect_mm": { "type": "number", "description": "Sew across gaps up to this long instead of cutting the thread, 0–10 mm (the document's connect_mm; never lowered). Default: leave it. To lower it, to go past 10 mm, or to set blend_mm, use set_document." },
                     "group_colors": { "type": "boolean", "description": "Reorder so each thread sews in as few goes as the layering allows. Default true." },
                     "unite": { "type": "string", "enum": ["off", "similar", "all"], "description": "Make one shape of objects that touch, sew one after another and share a thread (after any merging and regrouping), so nothing is sewn under or between them. similar: only objects with the same stitch type (fill with fill, satin with satin), so a satin detail on a fill stays. all: whatever they are sewn as; fewest stitches, but detail in the same thread is lost. Lettering and locked objects are left alone. Default off." },
                     "dry_run": { "type": "boolean", "description": "Only report what it would come to. Default false." }
@@ -931,7 +933,7 @@ pub fn tool_specs() -> Value {
                 "properties": {
                     "steps": {
                         "type": "array",
-                        "maxItems": 64,
+                        "maxItems": 256,
                         "items": {
                             "type": "object",
                             "properties": {
@@ -1267,6 +1269,40 @@ fn issue_json(i: &Issue, names: &[String]) -> Value {
     })
 }
 
+/// MCP tools that strictly read state without mutating the document,
+/// selection, undo/redo stacks, or tabs.
+pub(crate) fn is_read_only_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "get_design"
+            | "get_cuts"
+            | "get_path"
+            | "measure_stitching"
+            | "list_documents"
+            | "list_machines"
+            | "list_fonts"
+            | "render_preview"
+            | "get_annotations"
+            | "check_design"
+            | "get_svg"
+            | "machine_status"
+    )
+}
+
+/// Tools that may switch/open/close tabs or directly read/modify `self.redo`,
+/// so `run_tool_caught` must keep `self.redo` live across the call.
+fn must_keep_redo_live(name: &str) -> bool {
+    matches!(
+        name,
+        "open_file" | "switch_document" | "new_document" | "batch" | "undo" | "redo" | "__panic__"
+    )
+}
+
+/// The most steps one `batch` call takes. (An agent recoloring or
+/// restitching a traced picture piece by piece sends many: 64 was hit by
+/// honest work.)
+const BATCH_STEPS: usize = 256;
+
 impl Studio {
     /// Resolve an object reference: index, exact name, or a unique partial name.
     pub(crate) fn resolve(&self, v: Option<&Value>) -> Result<usize, String> {
@@ -1340,9 +1376,13 @@ impl Studio {
             Kind::Fill => {
                 settings.insert("angle".into(), json!(p.fill_angle()));
                 settings.insert("spacing_mm".into(), json!(p.fill_spacing(&f)));
+                if p.fill_fade() != 0.0 {
+                    settings.insert("fade".into(), json!(p.fill_fade() * 100.0));
+                }
                 settings.insert("length_mm".into(), json!(p.fill_len(&f)));
                 settings.insert("pull_mm".into(), json!(p.fill_pull(&f)));
-                settings.insert("underlay".into(), json!(p.underlay_on()));
+                // (What's sewn: none under a fill that fades.)
+                settings.insert("underlay".into(), json!(p.fill_underlay_on()));
             }
             Kind::Satin => {
                 let w = crate::app::mean_satin_width(s);
@@ -1475,6 +1515,9 @@ impl Studio {
             }
             if let Some(on) = p.trim_before {
                 settings.insert("trim_before".into(), json!(on));
+            }
+            if let Some(j) = p.join {
+                settings.insert("join".into(), json!(j.name()));
             }
             for (k, v) in [("trim", p.trim), ("stop", p.stop)] {
                 if v == Some(true) {
@@ -2022,34 +2065,61 @@ impl Studio {
     /// leave it set.
     pub fn run_tool_caught(&mut self, name: &str, args: &Value) -> ToolResult {
         let was_batching = self.batching;
-        let (undo0, doc0, redo0, sel0, modified0) = (
-            self.undo.len(),
-            self.doc.clone(),
-            self.redo.clone(),
-            self.selected,
-            self.modified,
-        );
+        if is_read_only_tool(name) {
+            return zigzag::design::caught(|| self.run_tool(name, args)).unwrap_or_else(|e| {
+                self.batching = was_batching;
+                ToolResult::error(format!(
+                    "`{name}` panicked: {}",
+                    crate::planner::panic_text(&e)
+                ))
+            });
+        }
+        let undo0 = self.undo.len();
+        let cleared0 = self.redo_cleared;
+        let doc0 = self.doc.clone();
+        let took_redo = !must_keep_redo_live(name);
+        let redo0 = if took_redo {
+            std::mem::take(&mut self.redo)
+        } else {
+            self.redo.clone()
+        };
+        let (sel0, modified0) = (self.selected, self.modified);
         // A tool that switched tabs swapped the live document out from
         // under the snapshot: putting it back would give two tabs the
         // same file, so only `batching` is restored then.
         let tabs0 = (self.tabs.active, self.tab_count());
-        zigzag::design::caught(|| self.run_tool(name, args)).unwrap_or_else(|e| {
-            if (self.tabs.active, self.tab_count()) == tabs0 {
-                self.doc = doc0;
-                self.undo.truncate(undo0);
-                self.redo = redo0;
-                self.stable = self.doc.clone();
-                self.selected = sel0;
-                self.modified = modified0;
-                self.dirty = true;
-                self.replan();
+        match zigzag::design::caught(|| self.run_tool(name, args)) {
+            Ok(result) => {
+                // If we took `redo` out to avoid cloning it and the tool did
+                // not clear redo (e.g. `save` syncing settings, or a no-op /
+                // failing tool), put it back.
+                if took_redo
+                    && (self.tabs.active, self.tab_count()) == tabs0
+                    && self.redo_cleared == cleared0
+                {
+                    self.redo = redo0;
+                }
+                result
             }
-            self.batching = was_batching;
-            ToolResult::error(format!(
-                "`{name}` panicked: {}",
-                crate::planner::panic_text(&e)
-            ))
-        })
+            Err(e) => {
+                if (self.tabs.active, self.tab_count()) == tabs0 {
+                    self.doc = doc0;
+                    self.undo.truncate(undo0);
+                    self.redo = redo0;
+                    self.redo_cleared = cleared0;
+                    self.stable = self.doc.clone();
+                    self.selected = sel0;
+                    self.modified = modified0;
+                    self.dirty = true;
+                    self.replan();
+                }
+                self.batching = was_batching;
+                ToolResult::error(format!(
+                    "`{name}` panicked: {}",
+                    crate::planner::panic_text(&e)
+                ))
+            }
+        }
     }
 
     /// Run one MCP tool against the live document.
@@ -2507,6 +2577,11 @@ impl Studio {
         let terse = args.get("terse").and_then(Value::as_bool) == Some(true);
         let before = terse.then(|| self.problems());
         let was = std::mem::replace(&mut self.batching, true);
+        if !was {
+            // (None left over from a batch that failed.)
+            self.dock_ui.agent_pins.clear();
+            self.dock_ui.agent_pin_listed = None;
+        }
         let mut r = self.tool_batch_steps(args);
         self.batching = was;
         if !was && self.undo.len() > crate::app::UNDO_STEPS {
@@ -2552,8 +2627,13 @@ impl Studio {
         let Some(steps) = args.get("steps").and_then(Value::as_array) else {
             return ToolResult::error("`steps` must be a list of {tool, arguments}");
         };
-        if steps.len() > 64 {
-            return ToolResult::error("at most 64 steps in a batch");
+        // (A bound on what one call can do, not on a tool's own steps:
+        // `set_object` with `objects` is one step for each of them.)
+        let own = args.get("_each_object").and_then(Value::as_bool) == Some(true);
+        if steps.len() > BATCH_STEPS && !own {
+            return ToolResult::error(format!(
+                "at most {BATCH_STEPS} steps in a batch: send the rest in another (set_object takes `objects` to change many alike in one step)"
+            ));
         }
         let atomic = args.get("atomic").and_then(Value::as_bool).unwrap_or(true);
         let (undo0, doc0, redo0, sel0, modified0) = (
@@ -2681,6 +2761,8 @@ impl Studio {
                 outside.push(name);
             }
         }
+        // (Blocks an agent set a cut, a stop or a join in: kept as listed.)
+        self.apply_agent_pins();
         // Nothing changed (steps that only read): redo is as it was.
         if self.undo.len() == undo0 {
             self.redo = redo0;
@@ -2899,13 +2981,14 @@ impl Studio {
         };
         let tol = pathtools::simplify_level_tolerance(level) * pathtools::PT;
         let mut removed = 0;
-        let redo = self.structural_keeping_redo(|d| {
+        let (redo, cleared) = self.structural_keeping_redo(|d| {
             removed = d.simplify_paths(&idx, tol)?;
             Ok(())
         })?;
         if removed == 0 {
             self.undo.pop();
             self.redo = redo;
+            self.redo_cleared = cleared;
             return Ok(ToolResult::text(format!(
                 "Already as simple as level {level:.0} gets."
             )));
@@ -2940,13 +3023,14 @@ impl Studio {
             ));
         }
         let mut r = zigzag::document::CleanUpReport::default();
-        let redo = self.structural_keeping_redo(|d| {
+        let (redo, cleared) = self.structural_keeping_redo(|d| {
             r = d.clean_up(&opt, false)?;
             Ok(())
         })?;
         if r.total() == 0 {
             self.undo.pop();
             self.redo = redo;
+            self.redo_cleared = cleared;
         } else {
             self.replan_soon();
         }
@@ -3002,7 +3086,7 @@ impl Studio {
             (r, Figures::of(&doc.plan()))
         } else {
             let mut r = zigzag::document::SimplifyReport::default();
-            let redo = self.structural_keeping_redo(|d| {
+            let (redo, cleared) = self.structural_keeping_redo(|d| {
                 r = d.simplify_design(&opt)?;
                 Ok(())
             })?;
@@ -3012,6 +3096,7 @@ impl Studio {
                 // Nothing to undo.
                 self.undo.pop();
                 self.redo = redo;
+                self.redo_cleared = cleared;
             }
             (r, Figures::of(&self.design))
         };
@@ -3503,7 +3588,7 @@ impl Studio {
             Some(k) => return Err(format!("kind must be round, inverted or chamfer, not {k}")),
         };
         let mut n = 0;
-        let redo = self.structural_keeping_redo(|d| {
+        let (redo, cleared) = self.structural_keeping_redo(|d| {
             n = d.round_corners(&idx, r.min(50.0) * 10.0, kind, &[])?;
             Ok(())
         })?;
@@ -3511,6 +3596,7 @@ impl Studio {
             // Nothing changed: no undo step, and redo as it was.
             self.undo.pop();
             self.redo = redo;
+            self.redo_cleared = cleared;
             return Ok(ToolResult::text(
                 "No sharp corners to round on those objects.",
             ));
@@ -3525,12 +3611,14 @@ impl Studio {
     fn structural_keeping_redo(
         &mut self,
         f: impl FnOnce(&mut Document) -> anyhow::Result<()>,
-    ) -> Result<Vec<Document>, String> {
+    ) -> Result<(Vec<Document>, u64), String> {
         let redo = std::mem::take(&mut self.redo);
+        let cleared = self.redo_cleared;
         match self.structural(f) {
-            Ok(()) => Ok(redo),
+            Ok(()) => Ok((redo, cleared)),
             Err(e) => {
                 self.redo = redo;
+                self.redo_cleared = cleared;
                 Err(format!("{e:#}"))
             }
         }
@@ -3773,6 +3861,11 @@ impl Studio {
         if let Some(v) = num("cell_mm")? {
             p.cell = v.map(|x| x.clamp(1.0, 10.0));
         }
+        if let Some(v) = num("fade")? {
+            // (0 is kept, and saved as `fade=0`: in a group that fades,
+            // it's how this one doesn't. `null` goes back to the group's.)
+            p.fade = v.map(|x| x.clamp(-100.0, 100.0));
+        }
         if let Some(v) = num("split_mm")? {
             p.split = v.map(|x| x.max(0.0));
         }
@@ -3838,6 +3931,21 @@ impl Studio {
         }
         if let Some(v) = flag("trim")? {
             p.trim = v.filter(|&x| x);
+            if p.trim.is_some() {
+                p.join = None;
+            }
+        }
+        match args.get("join") {
+            None => {}
+            Some(Value::Null) => p.join = None,
+            Some(v) => {
+                let join = v.as_str().and_then(zigzag::params::Join::parse);
+                if join.is_none() {
+                    return Err("join is \"jump\", \"run\" or null".into());
+                }
+                p.join = join;
+                p.trim = None;
+            }
         }
         match args.get("route_mm") {
             None => {}
@@ -4015,12 +4123,61 @@ impl Studio {
             Some(Value::String(s)) => color = parse_hex(s).ok_or("color must look like #rrggbb")?,
             Some(_) => return Err("color must look like #rrggbb".into()),
         }
+        // A cut, a stop or a join set by an agent: marked as its (the
+        // lists show it as they show ZigZag's own), and the object's
+        // block kept in the order it was listed, so what's sewn after it
+        // is what the agent saw there (see `Studio::block_pin`). In a
+        // batch: at its end, since its later steps name objects by where
+        // they are.
+        let commands = ["trim", "trim_before", "stop", "join"]
+            .iter()
+            .any(|k| args.get(*k).is_some());
+        if commands {
+            // (One the person set stays theirs, whatever's added to it.)
+            let said = |q: &Params| {
+                q.trim == Some(true)
+                    || q.trim_before == Some(true)
+                    || q.stop == Some(true)
+                    || q.join.is_some()
+            };
+            let was = &self.doc.shapes[i].params;
+            let theirs = said(was) && was.agent_set != Some(true);
+            p.agent_set = (said(&p) && !theirs).then_some(true);
+        }
+        let uid = self.doc.shapes[i].uid;
+        let listed = commands.then(|| self.sequence_order());
+        let pin = listed
+            .as_ref()
+            .filter(|_| !self.batching)
+            .map(|listed| self.block_pin(listed, &[i]));
         self.structural(|d| {
             d.shapes[i].params = p;
             d.shapes[i].color = color;
+            if let Some(pin) = &pin {
+                pin.apply(d);
+            }
             Ok(())
         })
         .map_err(|e| e.to_string())?;
+        let mut i = i;
+        if let Some(pin) = pin {
+            i = pin.index_of(i);
+            self.dock_ui.sequence_listed = pin.uids;
+        } else if let Some(listed) = listed {
+            self.dock_ui.agent_pins.push(uid);
+            if self.dock_ui.agent_pin_listed.is_none() {
+                // (By uid: the indices are of the document as it was. And
+                // the document's own order then, to tell at the end
+                // whether the batch moved anything.)
+                let uids = |v: &mut dyn Iterator<Item = usize>| -> Vec<usize> {
+                    v.filter_map(|j| self.doc.shapes.get(j).map(|s| s.uid)).collect()
+                };
+                self.dock_ui.agent_pin_listed = Some((
+                    uids(&mut listed.iter().copied()),
+                    uids(&mut (0..self.doc.shapes.len())),
+                ));
+            }
+        }
         self.replan_soon();
         Ok(ToolResult::json(&self.object_json(i)))
     }
@@ -4044,6 +4201,7 @@ impl Studio {
     }
 
     /// `set_object` with `objects`: the same change to each, one undo step.
+    /// (As many as there are: a traced picture has hundreds of pieces.)
     fn set_objects(&mut self, args: &Value) -> ToolResult {
         let idx = match self.resolve_many(args.get("objects")) {
             Ok(idx) => idx,
@@ -4074,7 +4232,7 @@ impl Studio {
             .iter()
             .map(|&i| json!({ "tool": "set_object", "arguments": step(i) }))
             .collect();
-        self.tool_batch(&json!({ "steps": steps, "terse": true }))
+        self.tool_batch(&json!({ "steps": steps, "terse": true, "_each_object": true }))
     }
 
     /// `align_objects`: line objects up, or space them evenly.
@@ -6780,6 +6938,146 @@ mod tests {
     }
 
     #[test]
+    fn a_traced_picture_s_worth_of_steps_is_one_batch() {
+        // 80 small squares: more than a batch used to take.
+        let mut svg = String::from(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">"##,
+        );
+        for k in 0..80 {
+            svg += &format!(
+                r##"<rect id="p{k}" x="{}" y="{}" width="6" height="6" fill="#c00000"/>"##,
+                (k % 10) * 9,
+                (k / 10) * 9
+            );
+        }
+        svg += "</svg>";
+        let mut s = Studio::with_file(None, None);
+        s.set_document(zigzag::document::Document::from_svg(&svg, "t", None).unwrap());
+        s.replan();
+        let names: Vec<String> = (0..80).map(|k| format!("p{k}")).collect();
+        // One step each, in one batch.
+        let steps: Vec<Value> = names
+            .iter()
+            .map(|n| json!({ "tool": "set_object", "arguments": { "object": n, "angle": 30 } }))
+            .collect();
+        let undo0 = s.undo.len();
+        let r = s.run_tool("batch", &json!({ "steps": steps, "terse": true }));
+        assert!(!r.is_error, "{}", text_of(&r));
+        assert_eq!(s.undo.len(), undo0 + 1);
+        // And all of them named in one step (each is a step of its own
+        // inside: not counted against the batch).
+        let r = s.run_tool("set_object", &json!({ "objects": names, "color": "#0000c0" }));
+        assert!(!r.is_error, "{}", text_of(&r));
+        assert!(s.doc.shapes.iter().all(|x| x.color == [0, 0, 0xc0]));
+        // Past the bound: said, with what to do.
+        let many: Vec<Value> = (0..300)
+            .map(|_| json!({ "tool": "get_design", "arguments": {} }))
+            .collect();
+        let r = s.run_tool("batch", &json!({ "steps": many }));
+        assert!(r.is_error && text_of(&r).contains("at most 256"), "{}", text_of(&r));
+    }
+
+    #[test]
+    fn an_agents_cut_stop_or_join_is_marked_its_and_leaves_the_sewing_order() {
+        // Four squares of one thread, drawn in an order that isn't the
+        // shortest way round them: sewn a, c, d, b.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="40mm" viewBox="0 0 100 40">
+            <rect id="a" x="2" y="5" width="8" height="8" fill="#c00000"/>
+            <rect id="b" x="80" y="5" width="8" height="8" fill="#c00000"/>
+            <rect id="c" x="14" y="5" width="8" height="8" fill="#c00000"/>
+            <rect id="d" x="66" y="5" width="8" height="8" fill="#c00000"/>
+        </svg>"##;
+        let sewn = |s: &Studio| -> Vec<String> {
+            s.design.sew_order.iter().map(|&i| s.names[i].clone()).collect()
+        };
+        let of = |s: &Studio, n: &str| s.names.iter().position(|m| m == n).unwrap();
+        let fresh = || {
+            let mut s = Studio::with_file(None, None);
+            s.set_document(zigzag::document::Document::from_svg(svg, "t", None).unwrap());
+            s.replan();
+            s
+        };
+        // One call: c runs on to d, as the agent saw them listed; marked
+        // as an agent's (the lists show it as they show ZigZag's own).
+        let mut s = fresh();
+        let was = sewn(&s);
+        assert_eq!(was, ["a", "c", "d", "b"]);
+        let (undo0, cuts) = (s.undo.len(), s.design.trim_count());
+        let r = s.run_tool("set_object", &json!({ "object": "c", "join": "run", "terse": true }));
+        assert!(!r.is_error, "{r:?}");
+        s.replan();
+        assert_eq!(sewn(&s), was);
+        let c = of(&s, "c");
+        let p = &s.doc.shapes[c].params;
+        assert_eq!((p.join, p.agent_set), (Some(zigzag::params::Join::Run), Some(true)));
+        assert_eq!(s.undo.len(), undo0 + 1, "one undo step");
+        assert_eq!(s.design.trim_count() + 1, cuts, "the cut from c to d, sewn across");
+        // Taken off again by the agent: no longer marked.
+        s.run_tool("set_object", &json!({ "object": "c", "join": null }));
+        assert_eq!(s.doc.shapes[of(&s, "c")].params.agent_set, None);
+        // A batch: cuts after two of them, each named as it was listed;
+        // the order holds, in the batch's one undo step.
+        let mut s = fresh();
+        let undo0 = s.undo.len();
+        let r = s.run_tool(
+            "batch",
+            &json!({ "steps": [
+                { "tool": "set_object", "arguments": { "object": "a", "trim": true } },
+                { "tool": "set_object", "arguments": { "object": "d", "trim": true } },
+            ] }),
+        );
+        assert!(!r.is_error, "{r:?}");
+        s.replan();
+        assert_eq!(sewn(&s), was);
+        for n in ["a", "d"] {
+            let p = &s.doc.shapes[of(&s, n)].params;
+            assert_eq!((p.trim, p.agent_set), (Some(true), Some(true)), "{n}");
+        }
+        assert_eq!(s.undo.len(), undo0 + 1, "one undo step");
+        // A batch that puts things in an order of its own keeps that
+        // order: the one it left them in is the one it means.
+        let mut s = fresh();
+        let r = s.run_tool(
+            "batch",
+            &json!({ "steps": [
+                { "tool": "set_object", "arguments": { "object": "a", "trim": true } },
+                { "tool": "move_object", "arguments": { "object": "d", "to": 0 } },
+            ] }),
+        );
+        assert!(!r.is_error, "{r:?}");
+        s.replan();
+        assert_eq!(s.names[0], "d", "{:?}", s.names);
+        assert_eq!(sewn(&s)[0], "d", "{:?}", sewn(&s));
+        // One the person set stays theirs, whatever an agent adds to it.
+        let mut s = fresh();
+        let c = of(&s, "c");
+        s.doc.shapes[c].params.trim = Some(true);
+        s.run_tool("set_object", &json!({ "object": "c", "stop": true }));
+        let p = &s.doc.shapes[of(&s, "c")].params;
+        assert_eq!((p.trim, p.stop, p.agent_set), (Some(true), Some(true), None));
+        // Under Cap order nothing's put in another order (the layers
+        // would be restacked): the setting alone.
+        let mut s = fresh();
+        s.doc.settings.hat_order = true;
+        s.replan();
+        let before: Vec<String> = s.names.clone();
+        s.run_tool("set_object", &json!({ "object": "c", "trim": true }));
+        assert_eq!(s.names, before);
+        assert!(s.doc.shapes.iter().all(|x| x.params.keep.is_none()));
+        let mut s = fresh();
+        // Read back from the file's ids.
+        s.run_tool(
+            "batch",
+            &json!({ "steps": [
+                { "tool": "set_object", "arguments": { "object": "a", "trim": true } },
+                { "tool": "set_object", "arguments": { "object": "d", "trim": true } },
+            ] }),
+        );
+        let again = zigzag::document::Document::from_svg(&s.doc.to_svg().unwrap(), "t", None).unwrap();
+        assert!(again.shapes.iter().filter(|x| x.params.agent_set == Some(true)).count() == 2);
+    }
+
+    #[test]
     fn the_agent_groups_objects_by_name_and_sees_which_group_each_is_in() {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">
             <rect id="sky" x="0" y="0" width="60" height="30" fill="#203040"/>
@@ -9266,5 +9564,80 @@ mod tests {
         assert_eq!(s.active_tab(), 1);
         assert!(s.doc.shapes.is_empty(), "live doc is the new tab's");
         assert_eq!(s.tabs.list[0].doc.shapes.len(), 4);
+    }
+
+    #[test]
+    fn tab_switching_mcp_tools_preserve_original_tab_redo_stack() {
+        let mut s = Studio::with_file(None, None);
+        s.run_tool_caught("add_svg", &json!({ "svg": BADGE }));
+        s.replan();
+        let n_before_undo = s.doc.shapes.len();
+        assert!(n_before_undo > 0);
+        // Undo once so tab 0 has a non-empty redo stack.
+        let r = s.run_tool_caught("undo", &json!({}));
+        assert!(!r.is_error, "{r:?}");
+        assert_eq!(s.redo.len(), 1);
+        assert_eq!(s.doc.shapes.len(), 0);
+        // Read-only and failing mutating calls must also preserve redo.
+        assert!(!s.run_tool_caught("get_design", &json!({})).is_error);
+        assert_eq!(s.redo.len(), 1);
+        assert!(
+            s.run_tool_caught("set_object", &json!({ "object": "no_such_shape" }))
+                .is_error
+        );
+        assert_eq!(s.redo.len(), 1);
+        // Opening a new tab via MCP must preserve tab 0's redo stack!
+        let r = s.run_tool_caught("new_document", &json!({}));
+        assert!(!r.is_error, "{r:?}");
+        assert_eq!(s.active_tab(), 1);
+        assert!(s.redo.is_empty(), "new tab starts with an empty redo stack");
+        // Switching back to tab 0 must restore its redo stack intact.
+        let r = s.run_tool_caught("switch_document", &json!({ "index": 0 }));
+        assert!(!r.is_error, "{r:?}");
+        assert_eq!(s.active_tab(), 0);
+        assert_eq!(s.redo.len(), 1, "original tab's redo stack must survive tab switch");
+        let r = s.run_tool_caught("redo", &json!({}));
+        assert!(!r.is_error, "{r:?}");
+        assert_eq!(s.doc.shapes.len(), n_before_undo);
+    }
+
+    #[test]
+    fn save_on_unsynced_document_preserves_redo_stack() {
+        let dir = std::env::temp_dir().join(format!(
+            "zigzag-save-redo-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("design.svg");
+
+        let mut s = Studio::with_file(None, None);
+        s.run_tool_caught("add_svg", &json!({ "svg": BADGE }));
+        s.replan();
+        // Make a second edit then undo it so redo has an entry.
+        let r = s.run_tool_caught(
+            "set_object",
+            &json!({ "object": 0, "spacing_mm": 0.6 }),
+        );
+        assert!(!r.is_error, "{r:?}");
+        let r = s.run_tool_caught("undo", &json!({}));
+        assert!(!r.is_error, "{r:?}");
+        assert_eq!(s.redo.len(), 1);
+        // Mutate an in-memory setting without syncing XML so `save` calls
+        // `doc.sync()` and bumps `doc.rev()`.
+        s.doc.shapes[0].params.angle = Some(37.0);
+        let rev_before = s.doc.rev();
+        let r = s.run_tool_caught("save", &json!({ "path": path.to_str().unwrap() }));
+        assert!(!r.is_error, "{r:?}");
+        assert_ne!(s.doc.rev(), rev_before, "save should have synced unsynced settings");
+        assert_eq!(
+            s.redo.len(),
+            1,
+            "save on a document with unsynced settings must preserve redo"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

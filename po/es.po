@@ -163,7 +163,7 @@ msgstr "Relleno"
 msgid "Satin"
 msgstr "Satén"
 
-#: src/studio/brush.rs src/studio/commands.rs src/studio/lettering.rs src/studio/widgets.rs
+#: src/studio/brush.rs src/studio/commands.rs src/studio/dock.rs src/studio/lettering.rs src/studio/widgets.rs
 msgid "Run"
 msgstr "Puntada recta"
 
@@ -291,7 +291,7 @@ msgstr "Contornear trazo"
 msgid "Release Compound Path"
 msgstr "Soltar trazado compuesto"
 
-#: src/studio/commands.rs src/studio/threads.rs
+#: src/studio/commands.rs
 msgid "Simplify…"
 msgstr "Simplificar…"
 
@@ -331,7 +331,7 @@ msgstr "Excluir"
 msgid "Divide"
 msgstr "Dividir"
 
-#: src/document/pathfinder.rs src/studio/commands.rs
+#: src/document/pathfinder.rs src/studio/commands.rs src/studio/dock.rs
 msgid "Trim"
 msgstr "Cortar"
 
@@ -363,7 +363,7 @@ msgstr "Agrupar"
 msgid "Ungroup"
 msgstr "Desagrupar"
 
-#: src/studio/commands.rs src/studio/threads.rs
+#: src/studio/commands.rs
 msgid "Sewing Order"
 msgstr "Orden de bordado"
 
@@ -383,7 +383,7 @@ msgstr "Bordar antes"
 msgid "Sew First"
 msgstr "Bordar primero"
 
-#: src/studio/commands.rs src/studio/threads.rs
+#: src/studio/commands.rs src/studio/dock.rs
 msgid "Group Colors"
 msgstr "Agrupar colores"
 
@@ -539,6 +539,14 @@ msgstr "Mapa de densidad"
 msgid "Play Stitch-Out"
 msgstr "Reproducir bordado"
 
+#: src/studio/chrome.rs src/studio/commands.rs
+msgid "Previous Stop"
+msgstr "Parada anterior"
+
+#: src/studio/chrome.rs src/studio/commands.rs
+msgid "Next Stop"
+msgstr "Parada siguiente"
+
 #: src/studio/commands.rs
 msgid "Window"
 msgstr "Ventana"
@@ -575,6 +583,10 @@ msgstr "Documento anterior"
 msgid "Layers"
 msgstr "Capas"
 
+#: src/studio/commands.rs src/studio/dock.rs
+msgid "Sequence"
+msgstr "Secuencia"
+
 #: src/studio/chrome.rs src/studio/commands.rs
 msgid "Issues"
 msgstr "Problemas"
@@ -606,6 +618,10 @@ msgstr "Agente"
 #: src/studio/agent.rs src/studio/commands.rs
 msgid "Help"
 msgstr "Ayuda"
+
+#: src/studio/commands.rs
+msgid "What's New in ZigZag"
+msgstr "Novedades de ZigZag"
 
 #: src/studio/commands.rs
 msgid "Getting Started"
@@ -643,7 +659,7 @@ msgstr "Buscar actualizaciones…"
 msgid "Settings…"
 msgstr "Ajustes…"
 
-#: src/studio/commands.rs
+#: src/studio/commands.rs src/studio/update.rs
 msgid "Quit ZigZag"
 msgstr "Salir de ZigZag"
 
@@ -2415,7 +2431,7 @@ msgstr[1] "{n} capas sacadas de su grupo."
 msgid "Couldn't ungroup: {error}"
 msgstr "No se pudo desagrupar: {error}"
 
-#: src/studio/app.rs
+#: src/studio/app.rs src/studio/dock.rs
 msgid "Moved {what} in the sewing order."
 msgstr "{what} movido en el orden de bordado."
 
@@ -2603,7 +2619,7 @@ msgstr "Nuevo relleno pintado."
 msgid "Couldn't paint that: {error}"
 msgstr "No se pudo pintar: {error}"
 
-#: src/studio/build_tools.rs src/studio/dock.rs src/studio/layout.rs
+#: src/studio/build_tools.rs src/studio/dock.rs src/studio/layout.rs src/studio/library.rs
 msgid "Size"
 msgstr "Tamaño"
 
@@ -2716,7 +2732,7 @@ msgstr "Selecciona capas para fijar su color de hilo"
 msgid "{agent} (Cmd+K) · working"
 msgstr "{agent} (Cmd+K) · trabajando"
 
-#: src/studio/chrome.rs src/studio/sew.rs
+#: src/studio/chrome.rs src/studio/sew.rs src/studio/stitch_bar.rs
 msgid "Pause"
 msgstr "Pausa"
 
@@ -2729,12 +2745,12 @@ msgid "Play the stitch-out (Space)"
 msgstr "Reproducir el bordado (Espacio)"
 
 #: src/studio/chrome.rs
-msgid "Scrub through the sewing order"
-msgstr "Recorrer el orden de bordado"
+msgid "Back to where this stop began (,)"
+msgstr "Volver al inicio de esta parada (,)"
 
 #: src/studio/chrome.rs
-msgid "Stitch position"
-msgstr "Posición de la puntada"
+msgid "On to where this stop ends, where the machine stops (.)"
+msgstr "Ir al final de esta parada, donde se detiene la máquina (.)"
 
 #: src/studio/chrome.rs
 msgid "Playback speed"
@@ -2750,7 +2766,7 @@ msgid_plural "{n} colors"
 msgstr[0] "{n} color"
 msgstr[1] "{n} colores"
 
-#: src/studio/chrome.rs src/studio/threads.rs
+#: src/studio/chrome.rs src/studio/dock.rs
 msgid "{n} trim"
 msgid_plural "{n} trims"
 msgstr[0] "{n} corte"
@@ -2957,6 +2973,30 @@ msgid "List the layers as they sew, the first at the top. Off: what's on top is 
 msgstr "Lista las capas tal como se bordan, la primera arriba. Desactivado: lo que está encima va arriba, como en Illustrator."
 
 #: src/studio/dock.rs
+msgid "Fewer thread changes, without breaking layering"
+msgstr "Menos cambios de hilo, sin romper las capas"
+
+#: src/studio/dock.rs
+msgid "Collapse All"
+msgstr "Contraer todo"
+
+#: src/studio/dock.rs
+msgid "The color blocks alone"
+msgstr "Solo los bloques de color"
+
+#: src/studio/dock.rs
+msgid "Expand All"
+msgstr "Expandir todo"
+
+#: src/studio/dock.rs
+msgid "Reset Sequence Order"
+msgstr "Restablecer secuencia"
+
+#: src/studio/dock.rs
+msgid "Sew layers of one thread the shortest way round again, where you've put them in an order of your own."
+msgstr "Volver a bordar las capas de un mismo hilo por el camino más corto, donde las hayas ordenado a tu manera."
+
+#: src/studio/dock.rs
 msgid "Auto-Adjust"
 msgstr "Ajuste automático"
 
@@ -3005,6 +3045,14 @@ msgid "Hide Panel"
 msgstr "Ocultar panel"
 
 #: src/studio/dock.rs
+msgid "Always Show Trims"
+msgstr "Mostrar siempre los cortes"
+
+#: src/studio/dock.rs
+msgid "Show on every row, all the time, what the thread does after its object: cut, sewn on, jumped, stopped. Off: the ones you set, and the rest for the row you point at or select."
+msgstr "Muestra en cada fila, todo el tiempo, lo que hace el hilo después de su objeto: cortado, bordado hasta el siguiente, salto, parada. Desactivado: los que fijaste tú, y el resto en la fila que señalas o seleccionas."
+
+#: src/studio/dock.rs
 msgid "{panel} panel height"
 msgstr "Altura del panel {panel}"
 
@@ -3025,8 +3073,62 @@ msgid "Agent panel divider"
 msgstr "Divisor del panel del agente"
 
 #: src/studio/dock.rs
+msgid "Not sewn"
+msgstr "Sin bordar"
+
+#: src/studio/dock.rs
+msgid "{thread} · stop"
+msgstr "{thread} · parada"
+
+#: src/studio/dock.rs
+msgid "Already sewn in the order selected."
+msgstr "Ya se borda en el orden seleccionado."
+
+#: src/studio/dock.rs
+msgid "Back 1 Color"
+msgstr "Atrás 1 color"
+
+#: src/studio/dock.rs
+msgid "Sew the selection one color block earlier"
+msgstr "Bordar la selección un bloque de color antes"
+
+#: src/studio/dock.rs
+msgid "Forward 1 Color"
+msgstr "Adelante 1 color"
+
+#: src/studio/dock.rs
+msgid "Sew the selection one color block later"
+msgstr "Bordar la selección un bloque de color después"
+
+#: src/studio/dock.rs
+msgid "Sequence by Selection"
+msgstr "Secuencia por selección"
+
+#: src/studio/dock.rs
+msgid "Sew the selected layers one after another, in the order you selected them"
+msgstr "Bordar las capas seleccionadas una tras otra, en el orden en que las seleccionaste"
+
+#: src/studio/dock.rs
+msgid "Layers of one thread are sewn the shortest way round again."
+msgstr "Las capas de un mismo hilo vuelven a bordarse por el camino más corto."
+
+#: src/studio/dock.rs
 msgid "No layers yet. Open or drop an SVG, add text, or draw with the pen."
 msgstr "Aún no hay capas. Abre o suelta un SVG, añade texto o dibuja con la pluma."
+
+#: src/studio/dock.rs
+msgid "Change this block's thread"
+msgstr "Cambiar el hilo de este bloque"
+
+#: src/studio/dock.rs
+msgid "Thread of block {n}"
+msgstr "Hilo del bloque {n}"
+
+#: src/studio/dock.rs
+msgid "{label}: {n} layer, {stitches} stitches. Click to select what this thread sews here."
+msgid_plural "{label}: {n} layers, {stitches} stitches. Click to select what this thread sews here."
+msgstr[0] "{label}: {n} capa, {stitches} puntadas. Haz clic para seleccionar lo que este hilo borda aquí."
+msgstr[1] "{label}: {n} capas, {stitches} puntadas. Haz clic para seleccionar lo que este hilo borda aquí."
 
 #: src/studio/dock.rs
 msgid "{label}: {n} layer, {stitches} stitches. Click to select them. (In the file they're grouped with {more} more, listed apart: other layers are sewn between.)"
@@ -3041,12 +3143,104 @@ msgstr[0] "{label}: {n} capa, {stitches} puntadas. Haz clic para seleccionar el 
 msgstr[1] "{label}: {n} capas, {stitches} puntadas. Haz clic para seleccionar el grupo."
 
 #: src/studio/dock.rs
+msgid "The thread is cut after this letter"
+msgstr "El hilo se corta después de esta letra"
+
+#: src/studio/dock.rs
+msgid "The thread jumps to the next letter, uncut"
+msgstr "El hilo salta a la letra siguiente, sin cortar"
+
+#: src/studio/dock.rs
+msgid "The thread is sewn on to the next letter, uncut"
+msgstr "El hilo se borda hasta la letra siguiente, sin cortar"
+
+#: src/studio/dock.rs
+msgid "ZigZag cuts the thread after this letter"
+msgstr "ZigZag corta el hilo después de esta letra"
+
+#: src/studio/dock.rs
+msgid "ZigZag sews the thread on to the next letter"
+msgstr "ZigZag borda el hilo hasta la letra siguiente"
+
+#: src/studio/dock.rs
+msgid "After this letter"
+msgstr "Después de esta letra"
+
+#: src/studio/dock.rs
+msgid "Trim After"
+msgstr "Cortar después"
+
+#: src/studio/dock.rs
+msgid "Jump to Next"
+msgstr "Saltar al siguiente"
+
+#: src/studio/dock.rs
+msgid "Run to Next"
+msgstr "Pespunte al siguiente"
+
+#: src/studio/dock.rs
+msgid "List its letters, to set the thread between them"
+msgstr "Listar sus letras, para ajustar el hilo entre ellas"
+
+#: src/studio/dock.rs
+msgid "Letters"
+msgstr "Letras"
+
+#: src/studio/dock.rs
 msgid "hidden"
 msgstr "oculta"
 
 #: src/studio/dock.rs
 msgid "off"
 msgstr "desactivada"
+
+#: src/studio/dock.rs
+msgid "The machine stops after this object"
+msgstr "La máquina se para después de este objeto"
+
+#: src/studio/dock.rs
+msgid "The thread jumps to the next object, uncut"
+msgstr "El hilo salta al siguiente objeto, sin cortar"
+
+#: src/studio/dock.rs
+msgid "The thread is sewn on to the next object, uncut"
+msgstr "El hilo se borda hasta el siguiente objeto, sin cortar"
+
+#: src/studio/dock.rs
+msgid "The thread is cut after this object"
+msgstr "El hilo se corta después de este objeto"
+
+#: src/studio/dock.rs
+msgid "ZigZag cuts the thread after this object"
+msgstr "ZigZag corta el hilo después de este objeto"
+
+#: src/studio/dock.rs
+msgid "ZigZag sews the thread on to the next object"
+msgstr "ZigZag borda el hilo hasta el siguiente objeto"
+
+#: src/studio/dock.rs
+msgid "The thread changes after this object"
+msgstr "El hilo cambia después de este objeto"
+
+#: src/studio/dock.rs
+msgid "The last object sewn"
+msgstr "El último objeto bordado"
+
+#: src/studio/dock.rs
+msgid "After this object: left to ZigZag"
+msgstr "Después de este objeto: lo decide ZigZag"
+
+#: src/studio/dock.rs
+msgid "After this object"
+msgstr "Después de este objeto"
+
+#: src/studio/dock.rs
+msgid "The last object in this thread: there's nothing after it to connect to"
+msgstr "El último objeto de este hilo: no hay nada después con que conectarlo"
+
+#: src/studio/dock.rs src/studio/review.rs src/studio/sew.rs
+msgid "Stop"
+msgstr "Parada"
 
 #: src/studio/dock.rs
 msgid "Layer name"
@@ -3067,6 +3261,34 @@ msgstr "Bordar antes"
 #: src/studio/dock.rs
 msgid "Sew later"
 msgstr "Bordar después"
+
+#: src/studio/dock.rs
+msgid "Cap order"
+msgstr "Orden para gorras"
+
+#: src/studio/dock.rs
+msgid "Cap order decides the sequence (Document panel): nothing to drag to."
+msgstr "El orden para gorras decide la secuencia (panel Documento): no se puede arrastrar."
+
+#: src/studio/dock.rs
+msgid "{n} color block"
+msgid_plural "{n} color blocks"
+msgstr[0] "{n} bloque de color"
+msgstr[1] "{n} bloques de color"
+
+#: src/studio/dock.rs
+msgid "{n} change"
+msgid_plural "{n} changes"
+msgstr[0] "{n} cambio"
+msgstr[1] "{n} cambios"
+
+#: src/studio/dock.rs
+msgid "Showing every row's trims and stops. Click to show them only for the row you point at."
+msgstr "Se muestran los cortes y paradas de todas las filas. Haz clic para mostrarlos solo en la fila que señalas."
+
+#: src/studio/dock.rs
+msgid "Click to show every row's trims and stops all the time"
+msgstr "Haz clic para mostrar siempre los cortes y paradas de todas las filas"
 
 #: src/studio/dock.rs
 msgid "Renamed to {name}."
@@ -3141,6 +3363,22 @@ msgstr "Espaciado"
 #: src/studio/dock.rs
 msgid "Row spacing: smaller is denser"
 msgstr "Espaciado entre filas: menor es más denso"
+
+#: src/studio/dock.rs
+msgid "Fade"
+msgstr "Degradado"
+
+#: src/studio/dock.rs
+msgid "Opens the rows up across the shape, down to bare cloth at 100%"
+msgstr "Abre las filas a lo largo de la forma, hasta dejar la tela a la vista al 100 %"
+
+#: src/studio/dock.rs src/studio/layout.rs src/studio/lettering.rs
+msgid "Flip"
+msgstr "Voltear"
+
+#: src/studio/dock.rs
+msgid "Fade from the other side"
+msgstr "Degradar desde el otro lado"
 
 #: src/studio/dock.rs src/studio/shapes.rs
 msgid "Length"
@@ -3451,29 +3689,49 @@ msgstr "Borrar"
 msgid "Let the planner choose where to start and end"
 msgstr "Deja que el planificador elija dónde empezar y terminar"
 
-#: src/studio/dock.rs
-msgid "Trim Before"
-msgstr "Cortar antes"
+#: src/studio/dock.rs src/studio/review.rs
+msgid "Before"
+msgstr "Antes"
 
 #: src/studio/dock.rs
 msgid "Cut before this object if a thread is running; turn off to let the planner decide"
 msgstr "Corta antes de este objeto si hay un hilo en curso; desactívalo para que decida el planificador"
 
-#: src/studio/dock.rs
-msgid "Trim After"
-msgstr "Cortar después"
+#: src/studio/dock.rs src/studio/review.rs
+msgid "After"
+msgstr "Después"
 
 #: src/studio/dock.rs
 msgid "Cut the thread after this object, even if the next one is close"
 msgstr "Corta el hilo después de este objeto, aunque el siguiente esté cerca"
 
-#: src/studio/dock.rs src/studio/review.rs src/studio/sew.rs
-msgid "Stop"
-msgstr "Parada"
-
 #: src/studio/dock.rs
 msgid "Pause the machine after this object (to lay foam, or trim appliqué fabric)"
 msgstr "Pausa la máquina después de este objeto (para colocar espuma o recortar la tela de aplique)"
+
+#: src/studio/dock.rs src/studio/mcp_chip.rs src/studio/sew.rs src/studio/simplify.rs src/studio/wlan.rs
+msgid "Connect"
+msgstr "Conectar"
+
+#: src/studio/dock.rs
+msgid "As Planned"
+msgstr "Según el plan"
+
+#: src/studio/dock.rs
+msgid "Jump"
+msgstr "Salto"
+
+#: src/studio/dock.rs
+msgid "ZigZag decides: sewn across a short gap or one that's hidden, cut otherwise"
+msgstr "ZigZag decide: bordado sobre un hueco corto u oculto; si no, corte"
+
+#: src/studio/dock.rs
+msgid "Never cut after this object: the needle is carried to the next one, leaving a loose thread (tied at both ends) to snip by hand"
+msgstr "No cortar nunca después de este objeto: la aguja se lleva al siguiente y deja un hilo suelto (rematado en ambos extremos) para cortar a mano"
+
+#: src/studio/dock.rs
+msgid "Never cut after this object: the thread is sewn straight to the next one. It shows unless something sewn later covers it"
+msgstr "No cortar nunca después de este objeto: el hilo se borda en línea recta hasta el siguiente. Se ve salvo que algo bordado después lo cubra"
 
 #: src/studio/dock.rs
 msgid "Click on the object's outline where it should start sewing. Esc cancels."
@@ -3482,22 +3740,6 @@ msgstr "Haz clic en el contorno del objeto donde debe empezar a bordarse. Esc ca
 #: src/studio/dock.rs
 msgid "Click on the object's outline where it should finish. Esc cancels."
 msgstr "Haz clic en el contorno del objeto donde debe terminar. Esc cancela."
-
-#: src/studio/dock.rs
-msgid "Nothing to sew yet."
-msgstr "Aún no hay nada que bordar."
-
-#: src/studio/dock.rs
-msgid "{thread} · stop"
-msgstr "{thread} · parada"
-
-#: src/studio/dock.rs
-msgid "Change this block's thread"
-msgstr "Cambiar el hilo de este bloque"
-
-#: src/studio/dock.rs
-msgid "Sews: {objects}"
-msgstr "Borda: {objects}"
 
 #: src/studio/dock.rs
 msgid "Fabric"
@@ -3541,10 +3783,6 @@ msgid "Order"
 msgstr "Orden"
 
 #: src/studio/dock.rs
-msgid "Cap order"
-msgstr "Orden para gorras"
-
-#: src/studio/dock.rs
 msgid "Sew from the center out and the bottom up, grouping colors, so puckering is pushed away"
 msgstr "Borda del centro hacia fuera y de abajo arriba, agrupando colores, para alejar los frunces"
 
@@ -3559,40 +3797,6 @@ msgstr "Bordar sobre el relleno"
 #: src/studio/dock.rs
 msgid "Where the thread can't get from one part of an object to the next out of sight (under stitches still to come, or under what's sewn on top): off, it's cut; on, it's sewn over the fill already there. On saves cuts, and the running stitch shows on top of the fill."
 msgstr "Donde el hilo no puede ir de una parte de un objeto a la siguiente sin que se vea (bajo puntadas que aún faltan o bajo lo que se borda encima): desactivado, se corta; activado, se borda sobre el relleno que ya hay. Activado ahorra cortes, y la puntada recta se ve encima del relleno."
-
-#: src/studio/dock.rs src/studio/mcp_chip.rs src/studio/sew.rs src/studio/wlan.rs
-msgid "Connect"
-msgstr "Conectar"
-
-#: src/studio/dock.rs
-msgid "Sew across gaps up to this long with running stitches instead of cutting the thread, between objects or the parts of one. These stitches show: they light up on the canvas as you drag. (Travel that's out of sight, under a fill or what's sewn on top, is made anyway.)"
-msgstr "Borda huecos de hasta esta longitud con puntadas rectas en lugar de cortar el hilo, entre objetos o entre las partes de uno. Estas puntadas se ven: se iluminan en el lienzo mientras arrastras. (Los desplazamientos que no se ven, bajo un relleno o lo que se borda encima, se hacen de todos modos)."
-
-#: src/studio/dock.rs
-msgid "Connect gaps"
-msgstr "Conectar huecos"
-
-#: src/studio/dock.rs
-msgid "Blend"
-msgstr "Fundir"
-
-#: src/studio/dock.rs
-msgid "Sew across gaps up to this long where the thread is close in color to what it crosses: the same thread, a lighter or darker one, or cloth of its own color. The plainer it would show, the less far it goes (light red on red a bit over half this; white on black not at all). Judged against Preview on for bare cloth, so set that to the cloth's color."
-msgstr "Borda huecos de hasta esta longitud donde el hilo tiene un color parecido a lo que cruza: el mismo hilo, uno más claro o más oscuro, o tela de su mismo color. Cuanto más se notaría, menos distancia cubre (rojo claro sobre rojo, algo más de la mitad; blanco sobre negro, nada). Se juzga con Vista previa sobre para la tela sin bordar, así que ajústalo al color de la tela."
-
-#: src/studio/dock.rs
-msgid "Blend gaps"
-msgstr "Fundir huecos"
-
-#: src/studio/dock.rs
-msgid "No gaps where the thread blends in"
-msgstr "No hay huecos donde el hilo se funda"
-
-#: src/studio/dock.rs
-msgid "{n} more cut saved where the thread blends in"
-msgid_plural "{n} more cuts saved where the thread blends in"
-msgstr[0] "{n} corte más ahorrado donde el hilo se funde"
-msgstr[1] "{n} cortes más ahorrados donde el hilo se funde"
 
 #: src/studio/dock.rs
 msgid "Preview on"
@@ -3824,23 +4028,23 @@ msgstr "Estas letras usan {font}, que ZigZag no ha podido descargar ({why}). Se 
 msgid "Try Again"
 msgstr "Reintentar"
 
-#: src/studio/history.rs src/studio/mcp_chip.rs
+#: src/studio/history.rs src/studio/library.rs src/studio/mcp_chip.rs
 msgid "just now"
 msgstr "ahora mismo"
 
-#: src/studio/history.rs src/studio/mcp_chip.rs
+#: src/studio/history.rs src/studio/library.rs src/studio/mcp_chip.rs
 msgid "{min} min ago"
 msgstr "hace {min} min"
 
-#: src/studio/history.rs src/studio/mcp_chip.rs
+#: src/studio/history.rs src/studio/library.rs src/studio/mcp_chip.rs
 msgid "{h} h ago"
 msgstr "hace {h} h"
 
-#: src/studio/history.rs
+#: src/studio/history.rs src/studio/library.rs
 msgid "yesterday"
 msgstr "ayer"
 
-#: src/studio/history.rs
+#: src/studio/history.rs src/studio/library.rs
 msgid "{n} day ago"
 msgid_plural "{n} days ago"
 msgstr[0] "hace {n} día"
@@ -4109,10 +4313,6 @@ msgstr "Ángulo de rotación"
 #: src/studio/layout.rs
 msgid "Apply"
 msgstr "Aplicar"
-
-#: src/studio/layout.rs src/studio/lettering.rs
-msgid "Flip"
-msgstr "Voltear"
 
 #: src/studio/layout.rs
 msgid "Shape Modes"
@@ -4421,8 +4621,28 @@ msgid "Couldn't update lettering: {error}"
 msgstr "No se pudieron actualizar las letras: {error}"
 
 #: src/studio/library.rs
+msgid "Recent"
+msgstr "Recientes"
+
+#: src/studio/library.rs src/studio/settings.rs src/studio/share.rs
+msgid "Name"
+msgstr "Nombre"
+
+#: src/studio/library.rs
 msgid "“{name}” isn't in the cloud any more."
 msgstr "“{name}” ya no está en la nube."
+
+#: src/studio/library.rs
+msgid "Sort by {column}"
+msgstr "Ordenar por {column}"
+
+#: src/studio/library.rs
+msgid "As List"
+msgstr "Como lista"
+
+#: src/studio/library.rs
+msgid "As Pictures"
+msgstr "Como imágenes"
 
 #: src/studio/library.rs
 msgid "Sign in to keep designs in the cloud."
@@ -4457,6 +4677,14 @@ msgid "Saved to the cloud."
 msgstr "Guardado en la nube."
 
 #: src/studio/library.rs
+msgid "{name} is open already."
+msgstr "{name} ya está abierto."
+
+#: src/studio/library.rs
+msgid "Opening {name}…"
+msgstr "Abriendo {name}…"
+
+#: src/studio/library.rs
 msgid "Opened theirs. Yours is kept beside it as {file}."
 msgstr "Se abrió el otro. El tuyo se conserva al lado como {file}."
 
@@ -4473,6 +4701,10 @@ msgid "Refresh"
 msgstr "Actualizar"
 
 #: src/studio/library.rs
+msgid "What the designs are sorted by"
+msgstr "Por qué se ordenan los diseños"
+
+#: src/studio/library.rs
 msgid "Sign in to keep designs in your zigzag.diy account and open them on any computer or iPad signed in to it."
 msgstr "Inicia sesión para guardar diseños en tu cuenta de zigzag.diy y abrirlos en cualquier ordenador o iPad con esa sesión iniciada."
 
@@ -4487,6 +4719,10 @@ msgstr "Obteniendo tus diseños…"
 #: src/studio/library.rs
 msgid "Nothing here yet. Save to Cloud puts the design in front here, to open anywhere you're signed in."
 msgstr "Aún no hay nada. Guardar en la nube pone aquí el diseño, para abrirlo en cualquier sitio donde hayas iniciado sesión."
+
+#: src/studio/library.rs
+msgid "Modified"
+msgstr "Modificado"
 
 #: src/studio/library.rs src/studio/trace_ui.rs
 msgid "Open"
@@ -4517,16 +4753,12 @@ msgid "It's taken off zigzag.diy, with its earlier versions and any page it's sh
 msgstr "Se quita de zigzag.diy, con sus versiones anteriores y cualquier página en la que esté compartido. Una copia abierta aquí se queda en este ordenador."
 
 #: src/studio/library.rs
-msgid "Opening {name}…"
-msgstr "Abriendo {name}…"
+msgid "{name}: shared from File › Share…"
+msgstr "{name}: compartido desde Archivo › Compartir…"
 
 #: src/studio/library.rs
 msgid "Delete “{name}” from the cloud…"
 msgstr "Eliminar “{name}” de la nube…"
-
-#: src/studio/library.rs
-msgid "{name}: shared from File › Share…"
-msgstr "{name}: compartido desde Archivo › Compartir…"
 
 #: src/studio/library.rs
 msgid "This design was changed on another computer"
@@ -4714,7 +4946,7 @@ msgstr "remates de {count} × {length} mm"
 msgid "triangle locks"
 msgstr "remates en triángulo"
 
-#: src/studio/machines.rs src/studio/settings.rs
+#: src/studio/machines.rs src/studio/settings.rs src/studio/wlan.rs
 msgid "Machine"
 msgstr "Máquina"
 
@@ -4742,21 +4974,21 @@ msgstr "La máquina para la que haces diseños: sus bastidores, el archivo que l
 msgid "Any machine"
 msgstr "Cualquier máquina"
 
-#: src/studio/machines.rs
-msgid "My Machines"
-msgstr "Mis máquinas"
-
-#: src/studio/machines.rs
+#: src/studio/machines.rs src/studio/wlan.rs
 msgid "Machine Settings…"
 msgstr "Ajustes de la máquina…"
 
-#: src/studio/machines.rs
+#: src/studio/machines.rs src/studio/wlan.rs
 msgid "Your machines: add one, change one, or take one off"
 msgstr "Tus máquinas: añade una, cambia una o quita una"
 
 #: src/studio/machines.rs
 msgid "From the machine. To change it, change the machine in Settings."
 msgstr "De la máquina. Para cambiarlo, cambia la máquina en Ajustes."
+
+#: src/studio/machines.rs
+msgid "My Machines"
+msgstr "Mis máquinas"
 
 #: src/studio/machines.rs
 msgid "Narrow satin"
@@ -5335,14 +5567,6 @@ msgstr[0] "Comparar {n} versión"
 msgstr[1] "Comparar {n} versiones"
 
 #: src/studio/review.rs
-msgid "Before"
-msgstr "Antes"
-
-#: src/studio/review.rs
-msgid "After"
-msgstr "Después"
-
-#: src/studio/review.rs
 msgid "Side by Side"
 msgstr "Lado a lado"
 
@@ -5654,10 +5878,6 @@ msgstr "Nueva máquina"
 msgid "Not set"
 msgstr "Sin definir"
 
-#: src/studio/settings.rs src/studio/share.rs
-msgid "Name"
-msgstr "Nombre"
-
 #: src/studio/settings.rs
 msgid "File format"
 msgstr "Formato de archivo"
@@ -5877,6 +6097,14 @@ msgstr "Buscar actualizaciones al abrir ZigZag"
 #: src/studio/settings.rs
 msgid "Asks GitHub for ZigZag's latest release, when it opens and once a day. Nothing about you or your designs is sent."
 msgstr "Consulta a GitHub la última versión de ZigZag al abrirse y una vez al día. No se envía nada sobre ti ni sobre tus diseños."
+
+#: src/studio/settings.rs
+msgid "Download updates so they're ready"
+msgstr "Descargar actualizaciones para tenerlas listas"
+
+#: src/studio/settings.rs
+msgid "Downloads an update that's found and checks it, without asking. Nothing changes until you choose Relaunch to Update. Off: the toolbar offers the update, and downloads it when you ask."
+msgstr "Descarga una actualización encontrada y la comprueba, sin preguntar. Nada cambia hasta que eliges Reabrir para actualizar. Desactivado: la barra de herramientas ofrece la actualización y la descarga cuando lo pides."
 
 #: src/studio/settings.rs
 msgid "This version"
@@ -6676,7 +6904,7 @@ msgstr "Privado: su página y sus enlaces están desactivados"
 msgid "Saving…"
 msgstr "Guardando…"
 
-#: src/studio/share.rs src/studio/update.rs
+#: src/studio/share.rs
 msgid "Update"
 msgstr "Actualizar"
 
@@ -6813,16 +7041,34 @@ msgid "Smallest detail to keep"
 msgstr "Detalle más pequeño que conservar"
 
 #: src/studio/simplify.rs
-msgid "Trims"
-msgstr "Cortes"
+msgid "Sew across gaps up to this long with running stitches instead of cutting the thread, between objects or the parts of one. These stitches show: they light up on the canvas as you drag. (Travel that's out of sight, under a fill or what's sewn on top, is made anyway.)"
+msgstr "Borda huecos de hasta esta longitud con puntadas rectas en lugar de cortar el hilo, entre objetos o entre las partes de uno. Estas puntadas se ven: se iluminan en el lienzo mientras arrastras. (Los desplazamientos que no se ven, bajo un relleno o lo que se borda encima, se hacen de todos modos)."
 
 #: src/studio/simplify.rs
-msgid "Sew across gaps up to this long instead of cutting the thread (the Document panel's Connect). These stitches show on the fabric."
-msgstr "Borda huecos de hasta esta longitud en lugar de cortar el hilo (Conectar, del panel Documento). Estas puntadas se ven en la tela."
+msgid "Connect gaps"
+msgstr "Conectar huecos"
 
 #: src/studio/simplify.rs
-msgid "Longest gap to sew across"
-msgstr "Hueco más largo que bordar"
+msgid "Blend"
+msgstr "Fundir"
+
+#: src/studio/simplify.rs
+msgid "Sew across gaps up to this long where the thread is close in color to what it crosses: the same thread, a lighter or darker one, or cloth of its own color. The plainer it would show, the less far it goes (light red on red a bit over half this; white on black not at all). Judged against Preview on for bare cloth, so set that to the cloth's color."
+msgstr "Borda huecos de hasta esta longitud donde el hilo tiene un color parecido a lo que cruza: el mismo hilo, uno más claro o más oscuro, o tela de su mismo color. Cuanto más se notaría, menos distancia cubre (rojo claro sobre rojo, algo más de la mitad; blanco sobre negro, nada). Se juzga con Vista previa sobre para la tela sin bordar, así que ajústalo al color de la tela."
+
+#: src/studio/simplify.rs
+msgid "Blend gaps"
+msgstr "Fundir huecos"
+
+#: src/studio/simplify.rs
+msgid "No gaps where the thread blends in"
+msgstr "No hay huecos donde el hilo se funda"
+
+#: src/studio/simplify.rs
+msgid "{n} more cut saved where the thread blends in"
+msgid_plural "{n} more cuts saved where the thread blends in"
+msgstr[0] "{n} corte más ahorrado donde el hilo se funde"
+msgstr[1] "{n} cortes más ahorrados donde el hilo se funde"
 
 #: src/studio/simplify.rs
 msgid "Sew each thread together"
@@ -6911,6 +7157,10 @@ msgstr "Simplificado"
 #: src/studio/simplify.rs
 msgid "Thread changes"
 msgstr "Cambios de hilo"
+
+#: src/studio/simplify.rs
+msgid "Trims"
+msgstr "Cortes"
 
 #: src/studio/simplify.rs
 msgid "Sewing time"
@@ -7005,6 +7255,18 @@ msgstr "El agente está ocupado: detenlo antes con /stop, o espera."
 #: src/studio/slash.rs
 msgid "The design has no problems to fix."
 msgstr "El diseño no tiene problemas que corregir."
+
+#: src/studio/stitch_bar.rs
+msgid "Stitch position"
+msgstr "Posición de la puntada"
+
+#: src/studio/stitch_bar.rs
+msgid "Place the fabric"
+msgstr "Colocar la tela"
+
+#: src/studio/stitch_bar.rs
+msgid "Trim the fabric"
+msgstr "Recortar la tela"
 
 #: src/studio/support.rs
 msgid "Your message is on its way to ZigZag's support."
@@ -7398,24 +7660,6 @@ msgstr[0] "Seleccionar el {n} objeto bordado con este hilo"
 msgstr[1] "Seleccionar los {n} objetos bordados con este hilo"
 
 #: src/studio/threads.rs
-msgid "By Color"
-msgstr "Por color"
-
-#: src/studio/threads.rs
-msgid "Fewer thread changes, without breaking layering"
-msgstr "Menos cambios de hilo, sin romper las capas"
-
-#: src/studio/threads.rs
-msgid "Fewer threads, small details and trims (Object › Simplify Design…)"
-msgstr "Menos hilos, detalles pequeños y cortes (Objeto › Simplificar diseño…)"
-
-#: src/studio/threads.rs
-msgid "{n} change"
-msgid_plural "{n} changes"
-msgstr[0] "{n} cambio"
-msgstr[1] "{n} cambios"
-
-#: src/studio/threads.rs
 msgid "Select objects first, then click a thread to use it."
 msgstr "Primero selecciona objetos y luego haz clic en un hilo para usarlo."
 
@@ -7512,6 +7756,10 @@ msgid "Tracing…"
 msgstr "Calcando…"
 
 #: src/studio/trace_ui.rs
+msgid "+{n}"
+msgstr "+{n}"
+
+#: src/studio/trace_ui.rs
 msgid "Colors"
 msgstr "Colores"
 
@@ -7596,16 +7844,52 @@ msgid "The latest release on GitHub isn't one ZigZag can update to."
 msgstr "La última versión en GitHub no es una a la que ZigZag pueda actualizarse."
 
 #: src/studio/update.rs
+msgid "The update didn't pass its own check on this Mac, so it wasn't installed ({error}). Nothing was changed."
+msgstr "La actualización no superó su propia comprobación en este Mac, así que no se ha instalado ({error}). No se ha cambiado nada."
+
+#: src/studio/update.rs
+msgid "This release needs macOS {need} or later, and this Mac has {have}, so it wasn't installed. Nothing was changed."
+msgstr "Esta versión necesita macOS {need} o posterior, y este Mac tiene {have}, así que no se ha instalado. No se ha cambiado nada."
+
+#: src/studio/update.rs
+msgid "The update's signature isn't valid, so it wasn't installed ({error})."
+msgstr "La firma de la actualización no es válida, así que no se ha instalado ({error})."
+
+#: src/studio/update.rs
+msgid "The update isn't signed by ZigZag's developer, so it wasn't installed."
+msgstr "La actualización no está firmada por el desarrollador de ZigZag, así que no se ha instalado."
+
+#: src/studio/update.rs
+msgid "ZigZag couldn't tell where it's installed."
+msgstr "ZigZag no sabe dónde está instalado."
+
+#: src/studio/update.rs
+msgid "The version before this one isn't kept on this Mac any more."
+msgstr "La versión anterior a esta ya no se conserva en este Mac."
+
+#: src/studio/update.rs
+msgid "The version kept on this Mac couldn't be checked, so it wasn't put back."
+msgstr "La versión conservada en este Mac no se pudo comprobar, así que no se ha restaurado."
+
+#: src/studio/update.rs
+msgid "ZigZag couldn't move itself aside ({error}), so it can't replace itself."
+msgstr "ZigZag no pudo apartarse ({error}), así que no puede reemplazarse."
+
+#: src/studio/update.rs
+msgid "Couldn't put the earlier version in place ({error}). Nothing was changed."
+msgstr "No se pudo poner la versión anterior en su sitio ({error}). No se ha cambiado nada."
+
+#: src/studio/update.rs
+msgid "Couldn't put the earlier version in place ({error}), and this ZigZag is now at {old}. Move it back to {app}."
+msgstr "No se pudo poner la versión anterior en su sitio ({error}), y este ZigZag está ahora en {old}. Devuélvelo a {app}."
+
+#: src/studio/update.rs
 msgid "This release doesn't have a download ZigZag can install by itself."
 msgstr "Esta versión no tiene una descarga que ZigZag pueda instalar por sí mismo."
 
 #: src/studio/update.rs
 msgid "ZigZag is running from where it was downloaded, not from Applications, so it can't replace itself. Move it to Applications first, or download it from GitHub instead."
 msgstr "ZigZag se está ejecutando desde donde se descargó, no desde Aplicaciones, así que no puede reemplazarse. Muévelo antes a Aplicaciones, o descárgalo desde GitHub."
-
-#: src/studio/update.rs
-msgid "ZigZag couldn't tell where it's installed."
-msgstr "ZigZag no sabe dónde está instalado."
 
 #: src/studio/update.rs
 msgid "This copy of ZigZag wasn't signed by its developer (it was built from source), so it can't check that an update is the real thing."
@@ -7648,14 +7932,6 @@ msgid "Couldn't open the download ({error})."
 msgstr "No se pudo abrir la descarga ({error})."
 
 #: src/studio/update.rs
-msgid "The update's signature isn't valid, so it wasn't installed ({error})."
-msgstr "La firma de la actualización no es válida, así que no se ha instalado ({error})."
-
-#: src/studio/update.rs
-msgid "The update isn't signed by ZigZag's developer, so it wasn't installed."
-msgstr "La actualización no está firmada por el desarrollador de ZigZag, así que no se ha instalado."
-
-#: src/studio/update.rs
 msgid "The download isn't ZigZag {version}, so it wasn't installed."
 msgstr "La descarga no es ZigZag {version}, así que no se ha instalado."
 
@@ -7664,8 +7940,8 @@ msgid "Couldn't copy the update into place ({error})."
 msgstr "No se pudo copiar la actualización en su sitio ({error})."
 
 #: src/studio/update.rs
-msgid "ZigZag couldn't move itself aside ({error}), so it can't replace itself."
-msgstr "ZigZag no pudo apartarse ({error}), así que no puede reemplazarse."
+msgid "The update that was ready isn't there any more."
+msgstr "La actualización que estaba lista ya no está."
 
 #: src/studio/update.rs
 msgid "Couldn't put the update in place ({error}). Nothing was changed."
@@ -7688,16 +7964,116 @@ msgid "{got} of {total} MB"
 msgstr "{got} de {total} MB"
 
 #: src/studio/update.rs
-msgid "Updating…"
-msgstr "Actualizando…"
+msgid "Update to {version}"
+msgstr "Actualizar a {version}"
 
 #: src/studio/update.rs
-msgid "ZigZag {version} is available (you have {current})"
-msgstr "ZigZag {version} está disponible (tienes {current})"
+msgid "Downloads it and checks it's ZigZag's. Nothing changes until you relaunch."
+msgstr "La descarga y comprueba que es de ZigZag. Nada cambia hasta que reabras."
 
 #: src/studio/update.rs
-msgid "Update ZigZag"
-msgstr "Actualizar ZigZag"
+msgid "Opens the release on GitHub in your browser"
+msgstr "Abre la versión en GitHub en el navegador"
+
+#: src/studio/update.rs
+msgid "Downloading {percent}%"
+msgstr "Descargando {percent} %"
+
+#: src/studio/update.rs
+msgid "Downloading the update. ZigZag stays as it is until you relaunch."
+msgstr "Descargando la actualización. ZigZag sigue como está hasta que reabras."
+
+#: src/studio/update.rs
+msgid "Checking…"
+msgstr "Comprobando…"
+
+#: src/studio/update.rs
+msgid "Checking the update is ZigZag's and runs on this Mac"
+msgstr "Comprueba que la actualización es de ZigZag y funciona en este Mac"
+
+#: src/studio/update.rs
+msgid "Relaunch to Update"
+msgstr "Reabrir para actualizar"
+
+#: src/studio/update.rs
+msgid "Puts the update in place and reopens ZigZag. Your open documents come back."
+msgstr "Pone la actualización en su lugar y reabre ZigZag. Tus documentos abiertos vuelven."
+
+#: src/studio/update.rs
+msgid "Quit to Finish Updating"
+msgstr "Salir para terminar de actualizar"
+
+#: src/studio/update.rs
+msgid "The update is in place: quit ZigZag and open it again"
+msgstr "La actualización está en su lugar: sal de ZigZag y vuelve a abrirlo"
+
+#: src/studio/update.rs
+msgid "Update Failed"
+msgstr "Falló la actualización"
+
+#: src/studio/update.rs
+msgid "Says what went wrong, and tries again"
+msgstr "Dice qué salió mal y lo intenta de nuevo"
+
+#: src/studio/update.rs
+msgid "Update menu"
+msgstr "Menú de actualización"
+
+#: src/studio/update.rs
+msgid "ZigZag {version} (you have {current}): what's new, and more"
+msgstr "ZigZag {version} (tienes {current}): novedades y más"
+
+#: src/studio/update.rs
+msgid "What's New in {version}…"
+msgstr "Novedades de {version}…"
+
+#: src/studio/update.rs
+msgid "Manual Download"
+msgstr "Descarga manual"
+
+#: src/studio/update.rs
+msgid "Cancel Download"
+msgstr "Cancelar descarga"
+
+#: src/studio/update.rs
+msgid "Go Back to {version}"
+msgstr "Volver a {version}"
+
+#: src/studio/update.rs
+msgid "Skip This Version"
+msgstr "Omitir esta versión"
+
+#: src/studio/update.rs
+msgid "Updated to {version}"
+msgstr "Actualizado a {version}"
+
+#: src/studio/update.rs
+msgid "Dismiss"
+msgstr "Cerrar"
+
+#: src/studio/update.rs
+msgid "See what's new in this version"
+msgstr "Ver las novedades de esta versión"
+
+#: src/studio/update.rs
+msgid "What's new in ZigZag {version}"
+msgstr "Novedades de ZigZag {version}"
+
+#: src/studio/update.rs
+msgid "This version's changes are in the release notes."
+msgstr "Los cambios de esta versión están en las notas de versión."
+
+#: src/studio/update.rs
+msgid "All Release Notes"
+msgstr "Todas las notas de versión"
+
+#: src/studio/update.rs
+msgid "Opens ZigZag's releases on GitHub in your browser"
+msgstr "Abre las versiones de ZigZag en GitHub en tu navegador"
+
+#: src/studio/update.rs
+msgid "Puts the version you had before back in place of this one and opens it. Your open documents come back."
+msgstr "Pone la versión que tenías antes en lugar de esta y la abre. Tus documentos abiertos vuelven."
 
 #: src/studio/update.rs
 msgid "Looking for updates…"
@@ -7714,6 +8090,22 @@ msgstr "ZigZag está actualizado"
 #: src/studio/update.rs
 msgid "{version} is the newest version."
 msgstr "{version} es la versión más reciente."
+
+#: src/studio/update.rs
+msgid "Going back to ZigZag {version}…"
+msgstr "Volviendo a ZigZag {version}…"
+
+#: src/studio/update.rs
+msgid "Checking it and putting it in place. ZigZag will reopen."
+msgstr "Comprobándolo y poniéndolo en su sitio. ZigZag se volverá a abrir."
+
+#: src/studio/update.rs
+msgid "ZigZag {version} didn't open"
+msgstr "ZigZag {version} no se abrió"
+
+#: src/studio/update.rs
+msgid "So ZigZag {version} was put back, and nothing of yours was changed. The update won't be offered again by itself; ZigZag › Check for Updates still has it."
+msgstr "Así que se ha restaurado ZigZag {version}, y no se ha cambiado nada tuyo. La actualización no se volverá a ofrecer por sí sola; sigue en ZigZag › Buscar actualizaciones."
 
 #: src/studio/update.rs
 msgid "ZigZag {version} is available"
@@ -7736,12 +8128,16 @@ msgid "Download"
 msgstr "Descargar"
 
 #: src/studio/update.rs
-msgid "Opens the release on GitHub in your browser"
-msgstr "Abre la versión en GitHub en el navegador"
-
-#: src/studio/update.rs
 msgid "Later"
 msgstr "Más tarde"
+
+#: src/studio/update.rs
+msgid "ZigZag {version} is ready"
+msgstr "ZigZag {version} está listo"
+
+#: src/studio/update.rs
+msgid "You have {version}. The update is downloaded and checked."
+msgstr "Tienes {version}. La actualización está descargada y comprobada."
 
 #: src/studio/update.rs
 msgid "Downloading ZigZag {version}…"
@@ -7752,12 +8148,16 @@ msgid "Installing ZigZag {version}…"
 msgstr "Instalando ZigZag {version}…"
 
 #: src/studio/update.rs
-msgid "Checking it and putting it in place. ZigZag will reopen."
-msgstr "Comprobándolo y poniéndolo en su sitio. ZigZag se volverá a abrir."
-
-#: src/studio/update.rs
 msgid "Reopening ZigZag…"
 msgstr "Volviendo a abrir ZigZag…"
+
+#: src/studio/update.rs
+msgid "ZigZag {version} is in place"
+msgstr "ZigZag {version} está en su lugar"
+
+#: src/studio/update.rs
+msgid "ZigZag couldn't reopen itself. Quit it and open it again to finish: your open documents come back."
+msgstr "ZigZag no pudo reabrirse solo. Sal y vuelve a abrirlo para terminar: tus documentos abiertos vuelven."
 
 #: src/studio/update.rs
 msgid "ZigZag {version} wasn't installed"
@@ -8076,8 +8476,20 @@ msgid "Looking on this network"
 msgstr "Buscando en esta red"
 
 #: src/studio/wlan.rs
-msgid "No machine found"
-msgstr "No se ha encontrado ninguna máquina"
+msgid "The machine to send to. Click to choose another"
+msgstr "La máquina a la que se envía. Haz clic para elegir otra"
+
+#: src/studio/wlan.rs
+msgid "0 of {n} found"
+msgstr "0 de {n} encontradas"
+
+#: src/studio/wlan.rs
+msgid "Not found"
+msgstr "No encontrada"
+
+#: src/studio/wlan.rs
+msgid "Every address on this computer's network was asked whether it's a machine that takes designs. A network searched a moment ago answers at once."
+msgstr "Se preguntó a cada dirección de la red de este ordenador si es una máquina que acepta diseños. Una red buscada hace un momento responde al instante."
 
 #: src/studio/wlan.rs
 msgid "e.g. 192.168.1.50"

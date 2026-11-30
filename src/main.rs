@@ -37,7 +37,7 @@ enum Cmd {
         #[arg(long)]
         objects: bool,
         /// Place another file in the design, as File › Place does: a
-        /// machine file (PES, PEC, DST, EXP, JEF or VP3) at the size it was
+        /// machine file (PES, PEC, DST, EXP, JEF, VP3 or CSE) at the size it was
         /// digitized, or an SVG or image. Centered in the hoop, or FILE@X,Y
         /// for a center X mm right of and Y mm below the hoop's. Repeat for
         /// more; each is sewn after the ones before.

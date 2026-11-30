@@ -77,9 +77,15 @@ pub(crate) fn picture(
         return None;
     }
     let last = covers.iter().map(|c| at[c.0]).max()?;
+    let mut in_carried = vec![false; shapes.len()];
+    for &j in carried {
+        if let Some(slot) = in_carried.get_mut(j) {
+            *slot = true;
+        }
+    }
     // The fills sewn before it that reach under it, first sewn first.
     let mut under: Vec<usize> = (0..shapes.len())
-        .filter(|i| !carried.contains(i) && at[*i] < last)
+        .filter(|&i| !in_carried[i] && at[i] < last)
         .filter(|&i| {
             let s = &shapes[i];
             matches!(s.geometry, Geometry::Fill { .. })

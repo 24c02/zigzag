@@ -339,6 +339,10 @@ fn pec_encode(f: &mut Vec<u8>, cmds: &[Cmd]) {
     let mut color_two = true;
     let mut jumping = true;
     let mut init = true;
+    // The thread's been cut since the last stitch: the move that follows
+    // is a trim's. (One that's not, an object's `join=jump`, is a plain
+    // jump: the thread's carried, for snipping by hand.)
+    let mut cut = false;
     let (mut xx, mut yy) = (0i64, 0i64);
     for c in cmds {
         let dx = c.x.round() as i64 - xx;
@@ -354,12 +358,13 @@ fn pec_encode(f: &mut Vec<u8>, cmds: &[Cmd]) {
                     }
                     jumping = false;
                 }
+                cut = false;
                 pec_value(f, dx, false, 0);
                 pec_value(f, dy, false, 0);
             }
             Op::Jump => {
                 jumping = true;
-                let flag = if init { JUMP_CODE } else { TRIM_CODE };
+                let flag = if init || !cut { JUMP_CODE } else { TRIM_CODE };
                 pec_value(f, dx, true, flag);
                 pec_value(f, dy, true, flag);
             }
@@ -372,7 +377,7 @@ fn pec_encode(f: &mut Vec<u8>, cmds: &[Cmd]) {
                 f.extend_from_slice(&[0xFE, 0xB0, if color_two { 2 } else { 1 }]);
                 color_two = !color_two;
             }
-            Op::Trim => {}
+            Op::Trim => cut = true,
             Op::End => {
                 f.push(0xFF);
                 break;

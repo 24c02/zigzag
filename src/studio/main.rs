@@ -75,6 +75,7 @@ mod support;
 mod simplify;
 mod slash;
 mod snap;
+mod stitch_bar;
 mod swatches;
 mod sync;
 mod tabs;
@@ -133,6 +134,12 @@ const USAGE: &str = "usage: zigzag-studio [design.svg | zigzag://open?url=… ..
 With ZigZag running already, the files open as tabs in its window instead.";
 
 fn main() -> eframe::Result {
+    // An updater asking whether this copy runs at all, before it's put in
+    // the place of one that does (see `update::self_check`). Before
+    // anything that touches the settings folder or a running ZigZag.
+    if std::env::args_os().nth(1).is_some_and(|a| a == update::SELF_CHECK) {
+        std::process::exit(update::self_check());
+    }
     gpu::bench::start();
     attach_console();
     // A failure that stops ZigZag leaves a log to report (see `crash`).

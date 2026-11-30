@@ -70,10 +70,14 @@ impl Document {
         let Some(spec) = self.lettering(index) else {
             return Vec::new();
         };
-        let Some(tree) = &self.tree else {
+        self.glyph_boxes_for(index, &spec)
+    }
+
+    fn glyph_boxes_for(&self, index: usize, spec: &super::TextSpec) -> Vec<GlyphBox> {
+        let id = &self.shapes[index].id;
+        let Some(tree) = self.text_trees.get(id).or(self.tree.as_ref()) else {
             return Vec::new();
         };
-        let id = &self.shapes[index].id;
         let Some(text) = find_text(tree.root(), id) else {
             return Vec::new();
         };
@@ -84,91 +88,90 @@ impl Document {
         let mut pos = 0usize;
         let mut out = Vec::new();
         for span in text.layouted() {
-            for g in &span.positioned_glyphs {
-                // Font metrics: the advance of this glyph and the font's
-                // ascent/descent, in font units.
-                let Some((adv, asc, desc)) = db
-                    .with_face_data(g.font, |data, idx| {
-                        let mut face = ttf_parser::Face::parse(data, idx).ok()?;
-                        // A variable font at the span's weight (and other
-                        // axes), as usvg drew it: a bolder weight is wider.
-                        // (Its optical size first, as usvg sets it, so an
-                        // `opsz` the text names wins.)
-                        let auto_opsz = (span.font_optical_sizing == usvg::FontOpticalSizing::Auto)
-                            .then(|| (*b"opsz", span.font_size.get()));
-                        for (tag, value) in auto_opsz
-                            .into_iter()
-                            .chain(span.variations.iter().map(|v| (v.tag, v.value)))
-                        {
-                            let _ = face.set_variation(ttf_parser::Tag::from_bytes(&tag), value);
-                        }
-                        let gid = ttf_parser::GlyphId(u16::try_from(g.id.0).ok()?);
-                        Some((
-                            face.glyph_hor_advance(gid).unwrap_or(0) as f32,
-                            face.ascender() as f32,
-                            face.descender() as f32,
-                        ))
-                    })
-                    .flatten()
-                else {
-                    continue;
-                };
-                // transform() maps font units (y down) to the text's space;
-                // the glyph's own units_per_em scale is inside it.
-                let ts = base.pre_concat(g.transform());
-                let map = |x: f32, y: f32| {
-                    let (x, y) = (x as f64, y as f64);
-                    let nx = ts.sx as f64 * x + ts.kx as f64 * y + ts.tx as f64;
-                    let ny = ts.ky as f64 * x + ts.sy as f64 * y + ts.ty as f64;
-                    P::new(nx * PX_TO_UNITS, ny * PX_TO_UNITS) - offset
-                };
-                let left = (map(0.0, -asc), map(0.0, -desc));
-                let right = (map(adv, -asc), map(adv, -desc));
-                // Which characters this glyph shows: the cluster text, found
-                // from where the last one left off (whitespace the layout
-                // collapsed is skipped over).
-                let cluster: Vec<char> = g.text.chars().collect();
-                let n = cluster.len().max(1);
-                let mut at = pos;
-                let found = loop {
-                    if at + cluster.len() > chars.len() {
-                        break None;
+            let auto_opsz = (span.font_optical_sizing == usvg::FontOpticalSizing::Auto)
+                .then(|| (*b"opsz", span.font_size.get()));
+            for run in span.positioned_glyphs.chunk_by(|a, b| a.font == b.font) {
+                let font_id = run[0].font;
+                let _ = db.with_face_data(font_id, |data, idx| {
+                    let Ok(mut face) = ttf_parser::Face::parse(data, idx) else {
+                        return;
+                    };
+                    // A variable font at the span's weight (and other
+                    // axes), as usvg drew it: a bolder weight is wider.
+                    // (Its optical size first, as usvg sets it, so an
+                    // `opsz` the text names wins.)
+                    for (tag, value) in auto_opsz
+                        .into_iter()
+                        .chain(span.variations.iter().map(|v| (v.tag, v.value)))
+                    {
+                        let _ = face.set_variation(ttf_parser::Tag::from_bytes(&tag), value);
                     }
-                    if !cluster.is_empty() && chars[at..at + cluster.len()] == cluster[..] {
-                        break Some(at);
+                    let asc = face.ascender() as f32;
+                    let desc = face.descender() as f32;
+                    for g in run {
+                        let Ok(gid_u16) = u16::try_from(g.id.0) else {
+                            continue;
+                        };
+                        let adv = face
+                            .glyph_hor_advance(ttf_parser::GlyphId(gid_u16))
+                            .unwrap_or(0) as f32;
+                        // transform() maps font units (y down) to the text's space;
+                        // the glyph's own units_per_em scale is inside it.
+                        let ts = base.pre_concat(g.transform());
+                        let map = |x: f32, y: f32| {
+                            let (x, y) = (x as f64, y as f64);
+                            let nx = ts.sx as f64 * x + ts.kx as f64 * y + ts.tx as f64;
+                            let ny = ts.ky as f64 * x + ts.sy as f64 * y + ts.ty as f64;
+                            P::new(nx * PX_TO_UNITS, ny * PX_TO_UNITS) - offset
+                        };
+                        let left = (map(0.0, -asc), map(0.0, -desc));
+                        let right = (map(adv, -asc), map(adv, -desc));
+                        // Which characters this glyph shows: the cluster text, found
+                        // from where the last one left off (whitespace the layout
+                        // collapsed is skipped over).
+                        let cluster: Vec<char> = g.text.chars().collect();
+                        let n = cluster.len().max(1);
+                        let mut at = pos;
+                        let found = loop {
+                            if at + cluster.len() > chars.len() {
+                                break None;
+                            }
+                            if !cluster.is_empty() && chars[at..at + cluster.len()] == cluster[..] {
+                                break Some(at);
+                            }
+                            if at < chars.len() && (chars[at].is_whitespace() || chars[at] == '\n')
+                            {
+                                at += 1;
+                                continue;
+                            }
+                            break None;
+                        };
+                        let start = found.unwrap_or(pos);
+                        let end = (start + n).min(chars.len().max(start + 1));
+                        pos = end;
+                        out.push(GlyphBox {
+                            chars: start..end,
+                            left,
+                            right,
+                        });
                     }
-                    if at < chars.len() && (chars[at].is_whitespace() || chars[at] == '\n') {
-                        at += 1;
-                        continue;
-                    }
-                    break None;
-                };
-                let start = found.unwrap_or(pos);
-                let end = (start + n).min(chars.len().max(start + 1));
-                pos = end;
-                out.push(GlyphBox {
-                    chars: start..end,
-                    left,
-                    right,
                 });
             }
         }
         out
     }
 
-    /// Caret lines for every position of lettering object `index`, from
-    /// before the first character to after the last. Positions with no
-    /// glyph of their own (a newline, a collapsed space) take the end of
-    /// the letter before them.
-    pub fn carets(&self, index: usize) -> Carets {
+    /// Caret lines and glyph boxes for lettering object `index`, computed in
+    /// one pass over the laid-out glyphs.
+    pub fn carets_and_boxes(&self, index: usize) -> (Carets, Vec<GlyphBox>) {
         let Some(spec) = self.lettering(index) else {
-            return Carets::default();
+            return (Carets::default(), Vec::new());
         };
-        let n = spec.text.chars().count();
-        let boxes = self.glyph_boxes(index);
+        let boxes = self.glyph_boxes_for(index, &spec);
         if boxes.is_empty() {
-            return Carets::default();
+            return (Carets::default(), boxes);
         }
+        let n = spec.text.chars().count();
         let mut at: Vec<Option<(P, P)>> = vec![None; n + 1];
         for b in &boxes {
             if b.chars.start <= n && at[b.chars.start].is_none() {
@@ -193,9 +196,20 @@ impl Document {
                 None => *c = next,
             }
         }
-        Carets {
-            at: at.into_iter().flatten().collect(),
-        }
+        (
+            Carets {
+                at: at.into_iter().flatten().collect(),
+            },
+            boxes,
+        )
+    }
+
+    /// Caret lines for every position of lettering object `index`, from
+    /// before the first character to after the last. Positions with no
+    /// glyph of their own (a newline, a collapsed space) take the end of
+    /// the letter before them.
+    pub fn carets(&self, index: usize) -> Carets {
+        self.carets_and_boxes(index).0
     }
 }
 
@@ -266,5 +280,8 @@ mod tests {
         // The outer carets tilt: not vertical.
         let (a, b) = c.at[0];
         assert!((a.x - b.x).abs() > 5.0, "{a:?} {b:?}");
+        let (c2, b2) = d.carets_and_boxes(i);
+        assert_eq!(c2.at, c.at);
+        assert_eq!(b2, d.glyph_boxes(i));
     }
 }

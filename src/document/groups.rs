@@ -21,23 +21,29 @@ use std::ops::Range;
 
 /// What an element takes from the groups it's in when it doesn't say
 /// itself, and what each is when nothing says.
-const INHERITED: [(&str, &str); 8] = [
+const INHERITED: [(&str, &str); 12] = [
     ("fill", "#000000"),
+    ("fill-opacity", "1"),
     ("stroke", "none"),
+    ("stroke-opacity", "1"),
     ("stroke-width", "1"),
     ("stroke-linecap", "butt"),
     ("stroke-linejoin", "miter"),
     ("stroke-miterlimit", "4"),
     ("stroke-dasharray", "none"),
     ("fill-rule", "nonzero"),
+    ("color", "#000000"),
+    ("visibility", "visible"),
 ];
 
 /// `name` as `n` itself says it: an attribute, or in its `style`.
 fn own(n: roxmltree::Node, name: &str) -> Option<String> {
     let styled = n.attribute("style").and_then(|s| {
-        s.split(';').find_map(|d| {
+        s.split(';').rev().find_map(|d| {
             let (k, v) = d.split_once(':')?;
-            (k.trim() == name).then(|| v.trim().to_string())
+            k.trim()
+                .eq_ignore_ascii_case(name)
+                .then(|| v.trim().to_string())
         })
     });
     styled.or_else(|| n.attribute(name).map(str::to_string))
@@ -234,13 +240,8 @@ impl Document {
             edits.push((at, format!("{open}{moved}{close}")));
             (edits, left)
         };
-        let (mut edits, left) = edits;
-        // (From the end of the file back, so the places before stay put;
-        // what's put in at a place before what's taken out from it.)
-        edits.sort_by_key(|(r, _)| (std::cmp::Reverse(r.start), std::cmp::Reverse(r.end)));
-        for (r, t) in edits {
-            self.xml.replace_range(r, &t);
-        }
+        let (edits, left) = edits;
+        self.xml = super::apply_edits(&self.xml, edits);
         self.drop_emptied(&left)?;
         self.read_again()?;
         Ok(true)
@@ -278,39 +279,91 @@ impl Document {
             bail!("a group's name needs a word that isn't a stitch setting");
         }
         self.sync()?;
-        let old = format!("id=\"{}\"", super::xml_escape(id));
-        if !self.xml.contains(&old) {
-            bail!("there's no group {id}");
-        }
-        let base = words.join("_");
-        let (mut new, mut k) = (base.clone(), 2);
-        while self.xml.contains(&format!("id=\"{new}\"")) {
-            new = format!("{base}_#{k}");
-            k += 1;
-        }
-        self.xml = self.xml.replacen(&old, &format!("id=\"{new}\""), 1);
+        let (new, edits) = {
+            let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+            let g = doc
+                .descendants()
+                .find(|n| is_group(*n) && n.attribute("id") == Some(id))
+                .ok_or_else(|| anyhow!("there's no group {id}"))?;
+            let all_ids: HashSet<&str> = doc
+                .descendants()
+                .filter_map(|n| n.attribute("id"))
+                .collect();
+            let base = words.join("_");
+            let (mut new, mut k) = (base.clone(), 2);
+            while new != id && all_ids.contains(new.as_str()) {
+                new = format!("{base}_#{k}");
+                k += 1;
+            }
+            let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+            if new != id {
+                let attr = g
+                    .attributes()
+                    .find(|a| a.name() == "id")
+                    .ok_or_else(|| anyhow!("group {id} has no id attribute"))?;
+                let escaped = super::xml_escape(&new);
+                edits.push((attr.range_value(), escaped.clone()));
+                for n in doc.descendants().filter(|n| n.is_element()) {
+                    for a in n.attributes().filter(|a| a.name() == "href") {
+                        if a.value().strip_prefix('#') == Some(id) {
+                            edits.push((a.range_value(), format!("#{escaped}")));
+                        }
+                    }
+                }
+            }
+            (new, edits)
+        };
+        self.xml = super::apply_edits(&self.xml, edits);
         self.xml = super::with_group_name(&self.xml, &new, name.trim())?;
         self.read_again()?;
         Ok(new)
     }
 
     /// Take the groups with these ids out of the file where nothing is left
-    /// in them (and then the groups that leaves empty).
+    /// in them (and then the groups that leaves empty), in one XML parse.
     fn drop_emptied(&mut self, ids: &[String]) -> Result<()> {
-        loop {
-            let gone = {
-                let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
-                let by_id = super::elements_by_id(&doc);
-                ids.iter()
-                    .filter_map(|id| by_id.get(id.as_str()))
-                    .find(|n| is_group(**n) && element_children(**n).next().is_none())
-                    .map(|n| with_line_end(&self.xml, n.range()))
-            };
-            match gone {
-                Some(r) => self.xml.replace_range(r, ""),
-                None => return Ok(()),
-            }
+        if ids.is_empty() {
+            return Ok(());
         }
+        let edits: Vec<(Range<usize>, String)> = {
+            let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+            let by_id = super::elements_by_id(&doc);
+            let mut seen = HashSet::new();
+            let cand: Vec<roxmltree::Node> = ids
+                .iter()
+                .filter(|id| seen.insert(id.as_str()))
+                .filter_map(|id| by_id.get(id.as_str()).copied())
+                .filter(|n| is_group(*n))
+                .collect();
+            let mut dropped: HashSet<roxmltree::NodeId> = HashSet::new();
+            loop {
+                let mut any = false;
+                for &n in &cand {
+                    if !dropped.contains(&n.id())
+                        && element_children(n).all(|c| dropped.contains(&c.id()))
+                    {
+                        dropped.insert(n.id());
+                        any = true;
+                    }
+                }
+                if !any {
+                    break;
+                }
+            }
+            cand.iter()
+                .filter(|n| {
+                    dropped.contains(&n.id())
+                        && !n
+                            .parent_element()
+                            .is_some_and(|p| dropped.contains(&p.id()))
+                })
+                .map(|n| (with_line_end(&self.xml, n.range()), String::new()))
+                .collect()
+        };
+        if !edits.is_empty() {
+            self.xml = super::apply_edits(&self.xml, edits);
+        }
+        Ok(())
     }
 
     /// Make a group of the objects at `indices`: inside the group they're
@@ -701,5 +754,83 @@ mod tests {
         assert!(d.rename_group("nowhere", "wing").is_err());
         assert_eq!(look(&d), was);
         assert_eq!(look(&reopened(&d)), was);
+    }
+
+    #[test]
+    fn own_uses_last_css_declaration_case_insensitively() {
+        let xml = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect id="r" fill="#111111" style="fill:#222222; FILL: #333333; stroke:#444444;"/></svg>"##;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let rect = doc
+            .descendants()
+            .find(|n| n.attribute("id") == Some("r"))
+            .unwrap();
+        assert_eq!(own(rect, "fill").as_deref(), Some("#333333"));
+        assert_eq!(own(rect, "stroke").as_deref(), Some("#444444"));
+    }
+
+    #[test]
+    fn rename_group_ignores_comments_and_text_and_rewrites_href() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="40mm" viewBox="0 0 80 40">
+          <!-- id="set" in comment -->
+          <text id="note" x="2" y="10" font-size="6" fill="#000000">id="set"</text>
+          <g id="set" fill="#c00000">
+            <rect id="a" x="1" y="1" width="6" height="4"/>
+            <rect id="b" x="10" y="1" width="6" height="4"/>
+          </g>
+          <use id="u" href="#set" x="20"/>
+        </svg>"##;
+        let mut d = Document::from_svg(svg, "t", None).unwrap();
+        let new = d.rename_group("set", "Wing").unwrap();
+        assert_eq!(new, "Wing");
+        let out = d.to_svg().unwrap();
+        assert!(out.contains(r#"<!-- id="set" in comment -->"#), "{out}");
+        assert!(out.contains(r#">id="set"</text>"#), "{out}");
+        assert!(out.contains(r#"<g id="Wing""#), "{out}");
+        assert!(out.contains(r##"href="#Wing""##), "{out}");
+    }
+
+    #[test]
+    fn ungroup_does_not_copy_opacity_or_display_onto_children() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="40mm" viewBox="0 0 80 40">
+          <g id="grp" fill="#c00000" fill-opacity="0.5" opacity="0.5" display="inline">
+            <rect id="a" x="1" y="1" width="10" height="10"/>
+            <rect id="b" x="20" y="1" width="10" height="10"/>
+          </g>
+        </svg>"##;
+        let mut d = Document::from_svg(svg, "t", None).unwrap();
+        let all: Vec<usize> = (0..d.shapes.len()).collect();
+        assert_eq!(d.ungroup(&all).unwrap(), 2);
+        let out = d.to_svg().unwrap();
+        let parsed = roxmltree::Document::parse(&out).unwrap();
+        let a = parsed
+            .descendants()
+            .find(|n| n.is_element() && n.tag_name().name() == "rect")
+            .unwrap();
+        assert_eq!(a.attribute("fill-opacity"), Some("0.5"));
+        assert_eq!(a.attribute("opacity"), None);
+        assert_eq!(a.attribute("display"), None);
+    }
+
+    #[test]
+    fn drop_emptied_batches_nested_empty_groups() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="40mm" viewBox="0 0 40 40">
+          <g id="outer">
+            <g id="mid">
+              <g id="inner">
+                <rect id="a" x="1" y="1" width="5" height="5" fill="#c00"/>
+                <rect id="b" x="10" y="1" width="5" height="5" fill="#00c"/>
+              </g>
+            </g>
+          </g>
+          <rect id="keep" x="20" y="20" width="5" height="5" fill="#0a0"/>
+        </svg>"##;
+        let mut d = Document::from_svg(svg, "t", None).unwrap();
+        let ab: Vec<usize> = ["a", "b"].iter().flat_map(|n| at(&d, n)).collect();
+        assert!(d.regroup(&ab, None).unwrap());
+        let out = d.to_svg().unwrap();
+        for gone in ["outer", "mid", "inner"] {
+            assert!(!out.contains(&format!("id=\"{gone}\"")), "{gone} stayed: {out}");
+        }
+        assert_eq!(d.shapes.len(), 3);
     }
 }

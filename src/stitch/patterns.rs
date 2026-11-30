@@ -227,15 +227,27 @@ pub fn ripple(
 /// the shape, sewn as rows of half-crosses out and back (as hand
 /// cross-stitch is), one row of cells at a time.
 pub fn cross_stitch(rings: &[Polyline], rule: FillRule, cell: f64) -> Vec<Polyline> {
+    if !cell.is_finite() || cell <= 0.0 {
+        return Vec::new();
+    }
     let (lo, hi) = bounds(rings);
-    if !lo.x.is_finite() {
+    if !lo.x.is_finite() || !lo.y.is_finite() || !hi.x.is_finite() || !hi.y.is_finite() {
         return Vec::new();
     }
     // Cells on a global grid, so neighbouring shapes line up.
-    let c0 = (lo.x / cell).floor() as i64;
-    let c1 = (hi.x / cell).ceil() as i64;
-    let r0 = (lo.y / cell).floor() as i64;
-    let r1 = (hi.y / cell).ceil() as i64;
+    let c0 = (lo.x / cell).floor();
+    let c1 = (hi.x / cell).ceil();
+    let r0 = (lo.y / cell).floor();
+    let r1 = (hi.y / cell).ceil();
+    if !c0.is_finite() || !c1.is_finite() || !r0.is_finite() || !r1.is_finite() {
+        return Vec::new();
+    }
+    let cols = (c1 - c0).max(0.0);
+    let rows = (r1 - r0).max(0.0);
+    if cols > 1_000_000.0 || rows > 1_000_000.0 || cols * rows > 1_000_000.0 {
+        return Vec::new();
+    }
+    let (c0, c1, r0, r1) = (c0 as i64, c1 as i64, r0 as i64, r1 as i64);
     let mut out = Vec::new();
     for r in r0..r1 {
         let y0 = r as f64 * cell;
@@ -379,6 +391,7 @@ pub fn tartan(
                     // (As the cells are: on the canvas's grid.)
                     origin: P::default(),
                     pattern: None,
+                    fade: 0.0,
                 };
                 let rows: Vec<Polyline> = tatami(&clipped, FillRule::EvenOdd, &fp)
                     .into_iter()
@@ -448,6 +461,11 @@ mod tests {
             assert_eq!(r.len(), 16);
         }
         assert!(all_inside(&rows, 100.0));
+        // Invalid or huge grids return empty without OOM or hang.
+        assert!(cross_stitch(&rings, FillRule::NonZero, 0.0).is_empty());
+        assert!(cross_stitch(&rings, FillRule::NonZero, -5.0).is_empty());
+        assert!(cross_stitch(&rings, FillRule::NonZero, f64::NAN).is_empty());
+        assert!(cross_stitch(&sq(1e6), FillRule::NonZero, 1.0).is_empty());
     }
 
     #[test]

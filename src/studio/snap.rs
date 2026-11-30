@@ -191,7 +191,11 @@ impl Targets {
             }
         }
         // One target per place (an object's anchors are often shared).
-        points.dedup_by(|a, b| a.0.dist(b.0) < 1e-6);
+        let mut seen = std::collections::HashSet::with_capacity(points.len());
+        points.retain(|(p, _)| {
+            let key = ((p.x * 1e6).round() as i64, (p.y * 1e6).round() as i64);
+            seen.insert(key)
+        });
         Targets {
             key,
             points,
@@ -241,36 +245,47 @@ impl Targets {
             });
         }
         // Where two outlines cross.
-        let near: Vec<&Seg> = self
+        let near: Vec<(&Seg, P, f64)> = self
             .segs
             .iter()
-            .filter(|s| s.near(p, tol) && s.nearest(p).1 <= tol)
+            .filter(|s| s.near(p, tol))
+            .filter_map(|s| {
+                let (q, d) = s.nearest(p);
+                (d <= tol).then_some((s, q, d))
+            })
             .take(24)
             .collect();
-        let lines: Vec<Vec<P>> = near.iter().map(|s| s.polyline()).collect();
-        let mut cross: Option<P> = None;
-        for i in 0..lines.len() {
-            for j in i + 1..lines.len() {
-                if let Some(q) = crossing(&lines[i], &lines[j], p, tol)
-                    && cross.is_none_or(|c| q.dist(p) < c.dist(p))
-                {
-                    cross = Some(q);
+        if near.len() >= 2 {
+            let lines: Vec<Vec<P>> = near.iter().map(|(s, _, _)| s.polyline()).collect();
+            let mut cross: Option<P> = None;
+            for i in 0..lines.len() {
+                let si = near[i].0;
+                for j in i + 1..lines.len() {
+                    let sj = near[j].0;
+                    if si.hi.x < sj.lo.x
+                        || sj.hi.x < si.lo.x
+                        || si.hi.y < sj.lo.y
+                        || sj.hi.y < si.lo.y
+                    {
+                        continue;
+                    }
+                    if let Some(q) = crossing(&lines[i], &lines[j], p, tol)
+                        && cross.is_none_or(|c| q.dist(p) < c.dist(p))
+                    {
+                        cross = Some(q);
+                    }
                 }
             }
-        }
-        if let Some(q) = cross {
-            return Some(Snapped {
-                p: q,
-                label: Some("intersect"),
-                lines: vec![],
-            });
+            if let Some(q) = cross {
+                return Some(Snapped {
+                    p: q,
+                    label: Some("intersect"),
+                    lines: vec![],
+                });
+            }
         }
         // On an outline.
-        if let Some((q, _)) = near
-            .iter()
-            .map(|s| s.nearest(p))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-        {
+        if let Some(&(_, q, _)) = near.iter().min_by(|a, b| a.2.total_cmp(&b.2)) {
             return Some(Snapped {
                 p: q,
                 label: Some("path"),

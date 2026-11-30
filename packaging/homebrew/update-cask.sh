@@ -61,6 +61,9 @@ RUBY
 
   app "ZigZag.app"
 
+  # The version before the last in-app update, kept to go back to.
+  uninstall delete: "#{appdir}/.ZigZag-previous"
+
   zap trash: "~/Library/Application Support/ZigZag"
 end
 RUBY

@@ -1,6 +1,6 @@
 [package]
 name = "zigzag"
-version = "0.1.14"
+version = "0.1.15"
 edition = "2024"
 rust-version = "1.95"
 description = "Fast SVG-to-embroidery pipeline (PES, DST, Brother PEN) with direct Brother Skitch (PP1) upload"
@@ -54,6 +54,8 @@ sys-locale = { version = "0.3", optional = true }
 rfd = { version = "0.17", optional = true }
 i_overlay = { version = "9", default-features = false }
 roxmltree = { version = "0.21", default-features = false }
+# Unpacking a Coloreel CSE (a zip). Already here by way of the PNG reader.
+miniz_oxide = "0.8"
 resvg = { version = "0.50", default-features = false }
 serde_json = "1.0.154"
 base64 = "0.23.1"

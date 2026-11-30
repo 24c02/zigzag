@@ -6,7 +6,9 @@
 
 use crate::app::Studio;
 use eframe::egui::{self, Vec2};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use zigzag::trace::Image;
 use zigzag::{i18n::tr, tr};
 
@@ -37,11 +39,69 @@ pub fn as_png(bytes: &[u8]) -> Option<Vec<u8>> {
     png_of(&crate::trace_ui::thumbnail(&img, Vec2::splat(MOST / 2.0)))
 }
 
+/// Frames a cached chat thumbnail may go unused before it's evicted.
+const THUMB_KEEP_FRAMES: u64 = 600;
+/// How often the thumbnail cache sweeps stale entries (in frames).
+const THUMB_SWEEP_INTERVAL: u64 = 120;
+
+struct ThumbEntry {
+    texture: Option<egui::TextureHandle>,
+    last_frame: u64,
+}
+
+#[derive(Default)]
+struct ThumbCache {
+    entries: HashMap<PathBuf, ThumbEntry>,
+    last_sweep: u64,
+}
+
+impl ThumbCache {
+    fn sweep_if_due(&mut self, frame: u64) {
+        if frame.saturating_sub(self.last_sweep) >= THUMB_SWEEP_INTERVAL {
+            self.last_sweep = frame;
+            self.entries
+                .retain(|_, e| frame.saturating_sub(e.last_frame) <= THUMB_KEEP_FRAMES);
+        }
+    }
+
+    fn get(&mut self, path: &Path, frame: u64) -> Option<Option<egui::TextureHandle>> {
+        self.sweep_if_due(frame);
+        let entry = self.entries.get_mut(path)?;
+        entry.last_frame = frame;
+        Some(entry.texture.clone())
+    }
+
+    fn insert(&mut self, path: PathBuf, texture: Option<egui::TextureHandle>, frame: u64) {
+        self.entries.insert(
+            path,
+            ThumbEntry {
+                texture,
+                last_frame: frame,
+            },
+        );
+    }
+}
+
+fn thumb_cache(ctx: &egui::Context) -> Arc<Mutex<ThumbCache>> {
+    let id = egui::Id::unique("agent-image-cache");
+    if let Some(c) = ctx.data(|d| d.get_temp::<Arc<Mutex<ThumbCache>>>(id)) {
+        return c;
+    }
+    let c = Arc::new(Mutex::new(ThumbCache::default()));
+    ctx.data_mut(|d| d.insert_temp(id, Arc::clone(&c)));
+    c
+}
+
 /// Kept image `path`'s thumbnail, made once and kept in egui's memory.
 pub fn thumb(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
-    let id = egui::Id::unique(("agent-image", path));
-    if let Some(t) = ctx.data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)) {
-        return t;
+    let frame = ctx.cumulative_frame_nr();
+    let cache = thumb_cache(ctx);
+    if let Some(hit) = cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(path, frame)
+    {
+        return hit;
     }
     let t = std::fs::read(path)
         .ok()
@@ -53,7 +113,10 @@ pub fn thumb(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
                 egui::TextureOptions::LINEAR,
             )
         });
-    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(path.to_path_buf(), t.clone(), frame);
     t
 }
 
@@ -192,5 +255,30 @@ mod tests {
         assert!(w <= MOST as u32 && h <= MOST as u32, "{w}×{h}");
         assert!((w as f32 / h as f32 - 3.0).abs() < 0.05, "same shape");
         assert!(as_png(b"not an image").is_none());
+    }
+
+    #[test]
+    fn thumb_cache_keeps_all_visible_images_and_evicts_unused_after_600_frames() {
+        let mut cache = ThumbCache::default();
+        let paths: Vec<PathBuf> = (0..40)
+            .map(|i| PathBuf::from(format!("/tmp/attach-test-{i}.png")))
+            .collect();
+        // 40 images all used on the same frame must all stay cached (no 32-entry thrash).
+        for p in &paths {
+            assert!(cache.get(p, 10).is_none());
+            cache.insert(p.clone(), None, 10);
+        }
+        assert_eq!(cache.entries.len(), 40);
+        for p in &paths {
+            assert!(cache.get(p, 10).is_some(), "must stay cached on same frame");
+        }
+        // Still within 600 frames: keep all 40 even when swept.
+        assert!(cache.get(&paths[0], 610).is_some());
+        assert_eq!(cache.entries.len(), 40);
+        // Past 600 frames unused (731 - 10 = 721 > 600, and 731 - 610 = 121 >= 120):
+        // paths[0] was touched at 610 (age 121 <= 600), the other 39 are evicted.
+        assert!(cache.get(&paths[0], 731).is_some());
+        assert_eq!(cache.entries.len(), 1);
+        assert!(cache.entries.contains_key(&paths[0]));
     }
 }

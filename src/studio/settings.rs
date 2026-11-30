@@ -126,6 +126,12 @@ pub struct Prefs {
     pub agent_history: bool,
     /// Look for a newer ZigZag when it opens (and once a day).
     pub auto_update: bool,
+    /// Download an update that's found, and check it, so it's ready to
+    /// go in (with `auto_update`).
+    pub auto_download: bool,
+    /// The version of ZigZag that last opened here: another one opening
+    /// says it's been updated (empty: none has said).
+    pub seen_version: String,
     /// The font text was last set in: what new text starts in.
     pub last_font: Option<String>,
     /// The thread chart colors are named from (Brother or Janome).
@@ -165,6 +171,8 @@ impl Default for Prefs {
             agent_prompts: true,
             agent_history: true,
             auto_update: true,
+            auto_download: true,
+            seen_version: String::new(),
             last_font: None,
             thread_chart: Default::default(),
             share_defaults: None,
@@ -274,6 +282,12 @@ impl Prefs {
         if let Some(on) = v["agent_history"].as_bool() {
             p.agent_history = on;
         }
+        if let Some(s) = v["seen_version"].as_str() {
+            p.seen_version = s.to_string();
+        }
+        if let Some(on) = v["auto_download"].as_bool() {
+            p.auto_download = on;
+        }
         if let Some(on) = v["auto_update"].as_bool() {
             p.auto_update = on;
         }
@@ -316,6 +330,8 @@ impl Prefs {
             "thread_chart": self.thread_chart.id(),
             "share_defaults": self.share_defaults,
             "auto_update": self.auto_update,
+            "auto_download": self.auto_download,
+            "seen_version": self.seen_version,
             "last_font": self.last_font,
             "advanced": self.advanced,
             "show_jumps": self.show_jumps,
@@ -539,7 +555,12 @@ fn machine_row(
             let tint = egui::Color32::WHITE.gamma_multiply((open - 0.6) / 0.4);
             ui.painter().with_clip_rect(pill).galley(at, word, tint);
         }
-        ui.ctx().request_repaint();
+        if open < 1.0 || !showing {
+            ui.ctx().request_repaint();
+        } else if let Some(s) = since {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64((1.4 - s).max(0.01)));
+        }
     }
     if default || row_over {
         let c = circle.center();
@@ -972,7 +993,7 @@ impl Studio {
                         .max_height(CATALOGUE_H)
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
-                            if let Some(id) = self.brand_menus(ui, "settings", None) {
+                            if let Some(id) = self.brand_menus(ui, "settings", None, false) {
                                 adding = Some(Some(id));
                             }
                         });
@@ -1550,6 +1571,13 @@ impl Studio {
             row(ui, tr("Automatic"), |ui, _| {
                 ui.checkbox(&mut prefs.auto_update, tr("Look for updates when ZigZag opens"))
                     .on_hover_text(tr("Asks GitHub for ZigZag's latest release, when it opens and once a day. Nothing about you or your designs is sent."));
+            });
+            row(ui, "", |ui, _| {
+                ui.add_enabled(
+                    prefs.auto_update,
+                    egui::Checkbox::new(&mut prefs.auto_download, tr("Download updates so they're ready")),
+                )
+                .on_hover_text(tr("Downloads an update that's found and checks it, without asking. Nothing changes until you choose Relaunch to Update. Off: the toolbar offers the update, and downloads it when you ask."));
             });
             row(ui, tr("This version"), |ui, lid| {
                 value(ui, env!("CARGO_PKG_VERSION")).labelled_by(lid);

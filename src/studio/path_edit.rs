@@ -9,6 +9,7 @@
 use crate::app::{Studio, Tool};
 use crate::layout::DragMods;
 use eframe::egui::{self, Color32, Key, Pos2, Rect, Stroke, Vec2};
+use std::rc::Rc;
 use zigzag::bezier::{self, AnchorRef, BezPath, LiveCorners};
 use zigzag::geom::P;
 use zigzag::svg::Geometry;
@@ -19,7 +20,7 @@ pub struct PathEdit {
     /// Outlines read from the document, by object uid: (the document
     /// revision read at, the path, or None when it can't be edited point by
     /// point). Reading one re-parses the SVG, so it's done once per change.
-    outlines: std::collections::HashMap<usize, (u64, Option<BezPath>)>,
+    outlines: std::collections::HashMap<usize, (u64, Option<Rc<BezPath>>)>,
     /// The object whose points `selected` refers to.
     pub(crate) points_of: Option<usize>,
     /// Selected anchors of that outline. With the Selection tool, the
@@ -160,10 +161,22 @@ fn handle_pos(path: &BezPath, (s, k): AnchorRef, out: bool) -> P {
 }
 
 impl Studio {
+    /// Whether the selected object can be edited point by point (without
+    /// cloning its outline).
+    pub fn has_editable_path(&mut self) -> bool {
+        if self.path_edit.drag.is_some() {
+            return true;
+        }
+        let Some(i) = self.sel_index() else {
+            return false;
+        };
+        self.outline_of(i).is_some()
+    }
+
     /// The selected object's outline, if it can be edited point by point.
-    pub fn editable_path(&mut self) -> Option<BezPath> {
+    pub fn editable_path(&mut self) -> Option<Rc<BezPath>> {
         if let Some(d) = &self.path_edit.drag {
-            return Some(d.path.clone());
+            return Some(Rc::new(d.path.clone()));
         }
         let i = self.sel_index()?;
         let uid = self.doc.shapes[i].uid;
@@ -177,7 +190,7 @@ impl Studio {
                 .selected
                 .retain(|&(s, k)| p.get(s).is_some_and(|sp| k < sp.anchors.len()));
         }
-        self.refresh_corners(i, path.as_ref());
+        self.refresh_corners(i, path.as_deref());
         path
     }
 
@@ -311,7 +324,7 @@ impl Studio {
 
     /// Object `i`'s outline as editable points (cached until the document
     /// changes).
-    pub fn outline_of(&mut self, i: usize) -> Option<BezPath> {
+    pub fn outline_of(&mut self, i: usize) -> Option<Rc<BezPath>> {
         let uid = self.doc.shapes.get(i)?.uid;
         let rev = self.doc.rev();
         if let Some((r, p)) = self.path_edit.outlines.get(&uid)
@@ -319,7 +332,7 @@ impl Studio {
         {
             return p.clone();
         }
-        let path = self.doc.edit_path(i).ok();
+        let path = self.doc.edit_path(i).ok().map(Rc::new);
         // Outlines of an older document go.
         self.path_edit.outlines.retain(|_, (r, _)| *r == rev);
         self.path_edit.outlines.insert(uid, (rev, path.clone()));
@@ -481,7 +494,7 @@ impl Studio {
     /// selected points', or all of them. The Selection tool rounds every
     /// corner of the shape, unless some were picked by clicking their
     /// widgets: then just those, or just this one when it isn't among them.
-    fn begin_corner_drag(&mut self, path: BezPath, at: AnchorRef, q: P) {
+    fn begin_corner_drag(&mut self, path: Rc<BezPath>, at: AnchorRef, q: P) {
         let widgets = self.corner_widgets();
         let Some(c) = widgets
             .iter()
@@ -516,7 +529,7 @@ impl Studio {
         } else {
             widgets.iter().map(|(c, _)| c.at_ref).collect()
         };
-        self.begin_point_drag(path, q, Grab::Corner, None);
+        self.begin_point_drag((*path).clone(), q, Grab::Corner, None);
         if let Some(d) = &mut self.path_edit.drag {
             d.corner = Some(c);
             d.corners = set;
@@ -898,10 +911,10 @@ impl Studio {
                 .or(resp.interact_pointer_pos())
                 .unwrap_or(rect.center());
             let q = self.view.to_design(rect, start);
-            match self.direct_hit(path.as_ref(), q, tol) {
+            match self.direct_hit(path.as_deref(), q, tol) {
                 Hit::Corner(at) => self.begin_corner_drag(path.clone().unwrap(), at, q),
                 Hit::Handle(at, out) => {
-                    let path = path.clone().unwrap();
+                    let path = (**path.as_ref().unwrap()).clone();
                     let smooth = path[at.0].anchors[at.1].is_smooth();
                     self.begin_point_drag(path, q, Grab::Handle { at, out, smooth }, None);
                 }
@@ -912,10 +925,26 @@ impl Studio {
                         }
                         self.path_edit.selected.push(a);
                     }
-                    self.begin_point_drag(path.clone().unwrap(), q, Grab::Anchors, Some(a));
+                    self.begin_point_drag(
+                        (**path.as_ref().unwrap()).clone(),
+                        q,
+                        Grab::Anchors,
+                        Some(a),
+                    );
                 }
                 Hit::Segment(s, a, t) => {
-                    self.press_segment(path.clone().unwrap(), (s, a, t), q, mods);
+                    self.press_segment((**path.as_ref().unwrap()).clone(), (s, a, t), q, mods);
+                }
+                // Shift on another object, its fill or its outline: it
+                // joins the selection (VectorCraft's `shift_press`,
+                // Illustrator), and the drag moves them all. One that's
+                // selected already stays so for the drag: it's a click
+                // that lets go of it.
+                Hit::Object(i) if mods.shift => {
+                    if !self.sel_indices().contains(&i) {
+                        self.add_to_selection(i);
+                    }
+                    self.begin_drag(None, q);
                 }
                 Hit::Object(i) => match self.outline_hit(i, q, tol) {
                     // On another path's outline: that path, its points
@@ -925,17 +954,19 @@ impl Studio {
                         self.set_selection(&[i]);
                         self.path_edit.points_of = Some(self.doc.shapes[i].uid);
                         self.path_edit.selected = vec![a];
-                        self.begin_point_drag(path, q, Grab::Anchors, Some(a));
+                        self.begin_point_drag((*path).clone(), q, Grab::Anchors, Some(a));
                     }
                     Some((path, Hit::Segment(s, a, t))) => {
                         self.set_selection(&[i]);
                         self.path_edit.points_of = Some(self.doc.shapes[i].uid);
                         self.path_edit.selected.clear();
-                        self.press_segment(path, (s, a, t), q, mods);
+                        self.press_segment((*path).clone(), (s, a, t), q, mods);
                     }
-                    // Its fill: the whole object moves.
+                    // Its fill: the whole object moves, and with it the
+                    // others selected, when it's one of several (as a
+                    // drag on one of a selection moves the selection).
                     _ => {
-                        if self.sel_index() != Some(i) {
+                        if !self.sel_indices().contains(&i) {
                             self.set_selection(&[i]);
                             self.path_edit.selected.clear();
                         }
@@ -966,7 +997,7 @@ impl Studio {
             && let Some(pos) = resp.interact_pointer_pos()
         {
             let q = self.view.to_design(rect, pos);
-            match self.direct_hit(path.as_ref(), q, tol) {
+            match self.direct_hit(path.as_deref(), q, tol) {
                 Hit::Anchor(a) => {
                     if mods.shift {
                         if let Some(k) = self.path_edit.selected.iter().position(|x| *x == a) {
@@ -1000,6 +1031,14 @@ impl Studio {
                 }
                 Hit::Handle(..) => {}
                 Hit::Segment(..) => self.path_edit.selected.clear(),
+                // Shift-click an object: into the selection, or out of it.
+                Hit::Object(i) if mods.shift => {
+                    if self.sel_indices().contains(&i) {
+                        self.toggle_selected(i);
+                    } else {
+                        self.add_to_selection(i);
+                    }
+                }
                 Hit::Object(i) => {
                     // On its outline: the point clicked, or the segment's two.
                     let picked = match self.outline_hit(i, q, tol) {
@@ -1024,12 +1063,22 @@ impl Studio {
             self.path_edit.drag.is_none()
                 && self.drag.is_none()
                 && matches!(
-                    self.direct_hit(path.as_ref(), self.view.to_design(rect, h), tol),
+                    self.direct_hit(path.as_deref(), self.view.to_design(rect, h), tol),
                     Hit::Anchor(_) | Hit::Handle(..) | Hit::Corner(_)
                 )
         });
         let _ = ctx;
         self.want_cursor(crate::cursors::Glyph::Hollow(on_point));
+    }
+
+    /// Object `i` selected too. The one whose points show stays the one it
+    /// was (its picked points with it); with nothing selected, it's this.
+    fn add_to_selection(&mut self, i: usize) {
+        let mut sel = self.sel_indices();
+        if !sel.contains(&i) {
+            sel.push(i);
+            self.set_selection(&sel);
+        }
     }
 
     /// A press on a segment of the selected path: a curved one bends (Option
@@ -1062,7 +1111,7 @@ impl Studio {
 
     /// Whether `q` is on object `i`'s outline (not just inside it): the
     /// point or segment there, with the outline.
-    fn outline_hit(&mut self, i: usize, q: P, tol: f64) -> Option<(BezPath, Hit)> {
+    fn outline_hit(&mut self, i: usize, q: P, tol: f64) -> Option<(Rc<BezPath>, Hit)> {
         let path = self.outline_of(i)?;
         if let Some(a) = bezier::hit_anchor(&path, q, tol) {
             return Some((path, Hit::Anchor(a)));
@@ -1091,28 +1140,33 @@ impl Studio {
                 .or(resp.interact_pointer_pos())
                 .unwrap_or(rect.center());
             let q = self.view.to_design(rect, start);
-            match self.direct_hit(path.as_ref(), q, tol) {
+            match self.direct_hit(path.as_deref(), q, tol) {
                 Hit::Handle(at, out) => {
                     let grab = Grab::Handle {
                         at,
                         out,
                         smooth: false,
                     };
-                    self.begin_point_drag(path.clone().unwrap(), q, grab, None);
+                    self.begin_point_drag((**path.as_ref().unwrap()).clone(), q, grab, None);
                 }
                 Hit::Anchor(a) if mods.shift => {
                     self.path_edit.selected = vec![a];
-                    self.begin_point_drag(path.clone().unwrap(), q, Grab::Anchors, Some(a));
+                    self.begin_point_drag(
+                        (**path.as_ref().unwrap()).clone(),
+                        q,
+                        Grab::Anchors,
+                        Some(a),
+                    );
                 }
                 Hit::Anchor(a) => {
-                    let path = path.clone().unwrap();
+                    let path = (**path.as_ref().unwrap()).clone();
                     // From the point itself, whatever spot on it was pressed.
                     let at = path[a.0].anchors[a.1].p;
                     self.begin_point_drag(path, at, Grab::Pull { at: a }, None);
                 }
                 Hit::Segment(s, a, t) => {
                     self.begin_point_drag(
-                        path.clone().unwrap(),
+                        (**path.as_ref().unwrap()).clone(),
                         q,
                         Grab::Segment { s, a, t },
                         None,
@@ -1142,9 +1196,9 @@ impl Studio {
             && let Some(pos) = resp.interact_pointer_pos()
         {
             let q = self.view.to_design(rect, pos);
-            match self.direct_hit(path.as_ref(), q, tol) {
+            match self.direct_hit(path.as_deref(), q, tol) {
                 Hit::Anchor((s, k)) => {
-                    let mut path = path.clone().unwrap();
+                    let mut path = (**path.as_ref().unwrap()).clone();
                     let a = &mut path[s].anchors[k];
                     if a.has_handles() {
                         a.h_in = a.p;
@@ -1156,7 +1210,7 @@ impl Studio {
                 }
                 Hit::Handle((s, k), out) => {
                     // A click on a handle's end takes just that handle in.
-                    let mut path = path.clone().unwrap();
+                    let mut path = (**path.as_ref().unwrap()).clone();
                     let a = &mut path[s].anchors[k];
                     if out {
                         a.h_out = a.p;
@@ -1227,7 +1281,7 @@ impl Studio {
                 _ => {}
             }
         }
-        let Some(mut path) = path else {
+        let Some(path) = path else {
             self.status = if self.sel_index().is_some() {
                 tr("This object has no points to edit.").into()
             } else if add {
@@ -1237,6 +1291,7 @@ impl Studio {
             };
             return;
         };
+        let mut path = (*path).clone();
         if add {
             if let Some((s, a, t)) = bezier::hit_segment(&path, q, tol) {
                 let r = bezier::split(&mut path, s, a, t);
@@ -1279,11 +1334,11 @@ impl Studio {
                     out,
                     smooth: false,
                 };
-                self.begin_point_drag(path, q, grab, None);
+                self.begin_point_drag((*path).clone(), q, grab, None);
                 true
             }
             Hit::Segment(s, a, t) => {
-                self.begin_point_drag(path, q, Grab::Segment { s, a, t }, None);
+                self.begin_point_drag((*path).clone(), q, Grab::Segment { s, a, t }, None);
                 true
             }
             _ => false,
@@ -1341,7 +1396,7 @@ impl Studio {
             if shown > MOST {
                 return;
             }
-            for sp in &path {
+            for sp in path.iter() {
                 for a in &sp.anchors {
                     let c = self.view.to_screen(rect, a.p);
                     if rect.contains(c) {
@@ -1366,7 +1421,7 @@ impl Studio {
         };
         let to = |p: P| self.view.to_screen(rect, p);
         // Each subpath as one line, a curve sampled by its size on screen.
-        for sp in &path {
+        for sp in path.iter() {
             let mut pts: Vec<Pos2> = Vec::new();
             for (a, b) in sp.segments() {
                 let c = sp.cubic(a, b);
@@ -1466,6 +1521,8 @@ impl Studio {
         if self.tool != Tool::Direct
             || ctx.egui_wants_keyboard_input()
             || self.path_edit.selected.is_empty()
+            // (The stitch-out bar with the keyboard: the arrows are its.)
+            || crate::stitch_bar::has_keys(ctx)
         {
             return false;
         }
@@ -1493,10 +1550,11 @@ impl Studio {
             self.path_edit.selected.clear();
             return true;
         }
-        let Some(mut path) = self.editable_path() else {
+        let Some(path) = self.editable_path() else {
             return false;
         };
         if del {
+            let mut path = (*path).clone();
             let n = self.path_edit.selected.len();
             bezier::delete(&mut path, &self.path_edit.selected);
             self.path_edit.selected.clear();
@@ -1504,6 +1562,7 @@ impl Studio {
             return true;
         }
         if nudge.len() > 0.0 {
+            let mut path = (*path).clone();
             for &(s, k) in &self.path_edit.selected {
                 let a = &mut path[s].anchors[k];
                 a.p = a.p + nudge;
@@ -1520,10 +1579,11 @@ impl Studio {
     /// point, delete it, or with Option turn it corner ↔ smooth. True when
     /// the click was used that way.
     pub fn pen_edits_selected(&mut self, q: P, tol: f64, alt: bool) -> bool {
-        let Some(mut path) = self.editable_path() else {
+        let Some(path) = self.editable_path() else {
             return false;
         };
         if let Some((s, k)) = bezier::hit_anchor(&path, q, tol) {
+            let mut path = (*path).clone();
             if alt {
                 let a = &mut path[s].anchors[k];
                 if a.has_handles() {
@@ -1541,6 +1601,7 @@ impl Studio {
             return true;
         }
         if !alt && let Some((s, a, t)) = bezier::hit_segment(&path, q, tol) {
+            let mut path = (*path).clone();
             let r = bezier::split(&mut path, s, a, t);
             self.path_edit.selected = vec![r];
             self.commit_path(path, tr("Added a point."));
@@ -2941,6 +3002,77 @@ mod tests {
         let moved = shape_bounds(&h.state().doc.shapes[0]);
         assert!((moved.width() - before.width()).abs() < 1e-6);
         assert!(moved.min.x > before.min.x + 1.0);
+    }
+
+    #[test]
+    fn direct_selection_shift_picks_several_objects_and_a_drag_moves_them_together() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100"><rect id="a" x="10" y="10" width="20" height="20" fill="#c00"/><rect id="b" x="40" y="10" width="20" height="20" fill="#0a0"/><rect id="c" x="70" y="10" width="20" height="20" fill="#00c"/></svg>"##;
+        let doc = Document::from_svg(svg, "three", None).unwrap();
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1400.0, 1000.0))
+            .build_ui_state(
+                |ui, s: &mut Studio| s.frame(ui),
+                Studio::with_file(None, None),
+            );
+        h.state_mut().set_document(doc);
+        h.run_steps(3);
+        h.state_mut().prefs.smart_guides = false;
+        h.state_mut().request_fit();
+        h.run_steps(3);
+        h.state_mut().set_tool(Tool::Direct);
+        h.state_mut().set_selection(&[]);
+        h.run_steps(2);
+        let mid = |h: &Harness<'_, Studio>, i: usize| {
+            screen(h, shape_bounds(&h.state().doc.shapes[i]).center())
+        };
+        let shift = |h: &mut Harness<'_, Studio>, on: bool| {
+            let m = if on { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE };
+            h.event(egui::Event::ModifiersChanged(m));
+            h.run_steps(1);
+        };
+        // A click picks one; Shift-click another picks it as well, the
+        // first still the one whose points show.
+        let at = mid(&h, 0);
+        click(&mut h, at);
+        assert_eq!(h.state().sel_indices(), vec![0]);
+        shift(&mut h, true);
+        let at = mid(&h, 1);
+        click(&mut h, at);
+        assert_eq!(h.state().sel_indices(), vec![0, 1]);
+        assert_eq!(h.state().sel_index(), Some(0));
+        // Shift-click it again lets go of it; and once more, back.
+        click(&mut h, at);
+        assert_eq!(h.state().sel_indices(), vec![0]);
+        click(&mut h, at);
+        assert_eq!(h.state().sel_indices(), vec![0, 1]);
+        shift(&mut h, false);
+        // A drag on either moves both, and not the third.
+        let was: Vec<_> = (0..3).map(|i| shape_bounds(&h.state().doc.shapes[i])).collect();
+        let at = mid(&h, 1);
+        drag(&mut h, at, at + Vec2::new(0.0, 60.0));
+        let now: Vec<_> = (0..3).map(|i| shape_bounds(&h.state().doc.shapes[i])).collect();
+        let down = now[1].min.y - was[1].min.y;
+        assert!(down > 1.0, "{down}");
+        assert!((now[0].min.y - was[0].min.y - down).abs() < 1e-6, "both by the same");
+        assert!((now[2].min.y - was[2].min.y).abs() < 1e-6, "the third stayed");
+        assert_eq!(h.state().sel_indices(), vec![0, 1], "still both");
+        assert_eq!(h.state().undo.len(), 1, "one step to undo");
+        // Shift-drag one that isn't selected: it joins, and all three move.
+        shift(&mut h, true);
+        let at = mid(&h, 2);
+        drag(&mut h, at, at + Vec2::new(0.0, 40.0));
+        shift(&mut h, false);
+        assert_eq!(h.state().sel_indices(), vec![0, 1, 2]);
+        let then: Vec<_> = (0..3).map(|i| shape_bounds(&h.state().doc.shapes[i])).collect();
+        let more = then[2].min.y - now[2].min.y;
+        assert!(more > 1.0, "{more}");
+        // (To what a file keeps of a coordinate.)
+        assert!((then[0].min.y - now[0].min.y - more).abs() < 1e-3);
+        assert!((then[1].min.y - now[1].min.y - more).abs() < 1e-3);
+        // A plain click on one picks it alone again.
+        let at = mid(&h, 2);
+        click(&mut h, at);
+        assert_eq!(h.state().sel_indices(), vec![2]);
     }
 
     #[test]

@@ -22,7 +22,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -63,6 +63,7 @@ pub struct Inbox {
     rx: mpsc::Receiver<Request>,
     wake: Arc<Mutex<Option<Box<dyn Fn() + Send>>>>,
     closing: Arc<AtomicBool>,
+    pending: Arc<AtomicUsize>,
 }
 
 impl Inbox {
@@ -73,9 +74,18 @@ impl Inbox {
         }
     }
 
+    /// Whether any requests have arrived and are waiting to be taken.
+    pub fn has_pending(&self) -> bool {
+        self.pending.load(Ordering::Acquire) > 0
+    }
+
     /// The requests that arrived since last time.
     pub fn take(&self) -> Vec<Request> {
-        self.rx.try_iter().collect()
+        let out: Vec<Request> = self.rx.try_iter().collect();
+        if !out.is_empty() {
+            self.pending.fetch_sub(out.len(), Ordering::AcqRel);
+        }
+        out
     }
 
     /// The window is going: a later launch waits for it to be gone and
@@ -151,12 +161,13 @@ fn listen(dir: &Path, lock: std::fs::File) -> std::io::Result<Inbox> {
     let (tx, rx) = mpsc::channel();
     let wake: Arc<Mutex<Option<Box<dyn Fn() + Send>>>> = Arc::default();
     let closing = Arc::new(AtomicBool::new(false));
-    let (w, c) = (wake.clone(), closing.clone());
+    let pending = Arc::new(AtomicUsize::new(0));
+    let (w, c, p) = (wake.clone(), closing.clone(), pending.clone());
     std::thread::Builder::new()
         .name("zigzag-instance".into())
         .spawn(move || {
             for conn in listener.incoming().flatten() {
-                let _ = answer(conn, &token, &tx, &w, &c);
+                let _ = answer(conn, &token, &tx, &w, &c, &p);
             }
         })?;
     Ok(Inbox {
@@ -164,6 +175,7 @@ fn listen(dir: &Path, lock: std::fs::File) -> std::io::Result<Inbox> {
         rx,
         wake,
         closing,
+        pending,
     })
 }
 
@@ -175,6 +187,7 @@ fn answer(
     tx: &mpsc::Sender<Request>,
     wake: &Mutex<Option<Box<dyn Fn() + Send>>>,
     closing: &AtomicBool,
+    pending: &AtomicUsize,
 ) -> std::io::Result<()> {
     conn.set_read_timeout(Some(Duration::from_secs(2)))?;
     let mut line = String::new();
@@ -203,7 +216,9 @@ fn answer(
             .flatten()
             .collect(),
     };
+    pending.fetch_add(1, Ordering::AcqRel);
     if tx.send(request).is_err() {
+        pending.fetch_sub(1, Ordering::AcqRel);
         return (&conn).write_all(b"closing\n");
     }
     if let Ok(w) = wake.lock()

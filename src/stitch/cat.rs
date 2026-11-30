@@ -118,15 +118,18 @@ fn delaunay(pts: &[P]) -> Vec<[usize; 3]> {
     let sup = [n, n + 1, n + 2];
     let (c, r2) = circle(sup, &all);
     tris.push((sup, c, r2));
+    let mut bad: Vec<usize> = Vec::new();
+    let mut edges: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut rim: Vec<(usize, usize)> = Vec::new();
     for i in 0..n {
         let p = all[i];
-        let mut bad = Vec::new();
+        bad.clear();
         for (k, (_, c, r2)) in tris.iter().enumerate() {
             if c.dist(p).powi(2) < *r2 * (1.0 + 1e-9) {
                 bad.push(k);
             }
         }
-        let mut edges: HashMap<(usize, usize), usize> = HashMap::new();
+        edges.clear();
         for &k in &bad {
             let t = tris[k].0;
             for e in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
@@ -134,7 +137,7 @@ fn delaunay(pts: &[P]) -> Vec<[usize; 3]> {
             }
         }
         // (The cavity's rim: the bad triangles' sides not shared.)
-        let mut rim = Vec::new();
+        rim.clear();
         for &k in &bad {
             let t = tris[k].0;
             for e in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
@@ -146,7 +149,7 @@ fn delaunay(pts: &[P]) -> Vec<[usize; 3]> {
         for &k in bad.iter().rev() {
             tris.swap_remove(k);
         }
-        for (a, b) in rim {
+        for &(a, b) in &rim {
             let t = [a, b, i];
             let (c, r2) = circle(t, &all);
             tris.push((t, c, r2));

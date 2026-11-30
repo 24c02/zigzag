@@ -192,23 +192,20 @@ impl Document {
         by_id: &HashMap<&str, roxmltree::Node>,
         ids: &[String],
     ) -> Result<HashMap<String, Affine>> {
-        let mut inserts = Vec::new();
+        let mut inserts = Vec::with_capacity(ids.len());
         for (k, id) in ids.iter().enumerate() {
             let n = by_id
                 .get(id.as_str())
                 .ok_or_else(|| anyhow!("element {id} not found"))?;
+            let at = n.range().start;
             inserts.push((
-                n.range().start,
+                at..at,
                 format!(r#"<path id="tl-probe-{k}" d="M0 0 L1 0 L0 1 Z" fill="black"/>"#),
             ));
         }
-        let mut probe = self.xml.clone();
-        inserts.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        for (at, text) in inserts {
-            probe.insert_str(at, &text);
-        }
+        let probe = super::apply_edits(&self.xml, inserts);
         let tree = svg::parse_tree(probe.as_bytes())?;
-        let mut out = HashMap::new();
+        let mut out = HashMap::with_capacity(ids.len());
         for (k, id) in ids.iter().enumerate() {
             let node = tree
                 .node_by_id(&format!("tl-probe-{k}"))
@@ -306,10 +303,7 @@ impl Document {
         }
         drop(by_id);
         drop(doc);
-        edits.sort_by_key(|e| std::cmp::Reverse(e.0.start));
-        for (r, t) in edits {
-            self.xml.replace_range(r, &t);
-        }
+        self.xml = super::apply_edits(&self.xml, edits);
         let map = self.uid_map(&HashMap::new());
         self.import(&map)?;
         let angles: HashMap<usize, f64> = angles.into_iter().collect();

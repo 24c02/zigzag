@@ -13,7 +13,7 @@ use crate::widgets::*;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use zigzag::checks::Level;
 use zigzag::design;
-use zigzag::params::{FABRICS, Kind, Params, defaults, underlay};
+use zigzag::params::{FABRICS, Join, Kind, Params, defaults, underlay};
 use zigzag::i18n::{tr, trc};
 use zigzag::svg::Geometry;
 use zigzag::{tr, trn};
@@ -28,10 +28,104 @@ pub enum PanelId {
     Document,
     /// The in-app agent (Claude Code or Codex): its conversation and prompt.
     Agent,
+    /// The Layers list as it's sewn: color blocks in the sewing order and
+    /// the objects each sews (Tajima's Sequence View, Wilcom's
+    /// Color-Object List). A tab beside Layers until it's dragged away.
+    Sequence,
 }
 
 /// How many panels there are.
-pub const N: usize = 7;
+pub const N: usize = 8;
+
+/// What the plan does after each object (by uid), so every row that sews
+/// has something to say for its end: the thread cut, sewn on to the next
+/// object, changed for another, or the design finished.
+#[derive(Default)]
+pub struct PlannedAfter {
+    cut: std::collections::HashSet<usize>,
+    sewn: std::collections::HashSet<usize>,
+    /// The last of a color block: the thread it changes to.
+    change: std::collections::HashMap<usize, [u8; 3]>,
+    /// The last object sewn.
+    end: Option<usize>,
+    /// The object sewn next, where the thread's cut between the two
+    /// (uid to uid): its Trim Before is the same cut, shown on this row.
+    cut_by: std::collections::HashMap<usize, usize>,
+}
+
+/// A color block kept in the order it's listed, for when a cut, a stop or
+/// a join is set on one of its objects: see `Studio::block_pin`.
+pub(crate) struct BlockPin {
+    /// The document's objects in the order they're to be in.
+    order: Vec<usize>,
+    /// The ones kept where they're listed (`keep=1`).
+    keep: Vec<usize>,
+    /// The objects as listed (uids), until the plan of it is here.
+    pub(crate) uids: Vec<usize>,
+}
+
+impl BlockPin {
+    /// Done to the document (in the edit's own undo step).
+    pub(crate) fn apply(&self, d: &mut zigzag::document::Document) {
+        if self.order.len() != d.shapes.len() {
+            return;
+        }
+        for &j in &self.keep {
+            d.shapes[j].params.keep = Some(true);
+        }
+        if !self.order.iter().copied().eq(0..self.order.len()) {
+            let mut old: Vec<Option<zigzag::svg::Shape>> =
+                std::mem::take(&mut d.shapes).into_iter().map(Some).collect();
+            d.shapes = self.order.iter().filter_map(|&j| old[j].take()).collect();
+        }
+    }
+
+    /// Where the object that was at `i` is afterwards.
+    pub(crate) fn index_of(&self, i: usize) -> usize {
+        self.order.iter().position(|&j| j == i).unwrap_or(i)
+    }
+}
+
+/// What the thread does between two objects, for showing on the canvas
+/// (design units): cut (where), or sewn on (the way it goes).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Link {
+    Cut(zigzag::geom::P),
+    Way(Vec<zigzag::geom::P>),
+}
+
+/// A color block's bar in the Sequence panel.
+#[derive(Clone, Copy)]
+struct Bar {
+    /// The machine's color blocks it sews, counted from 1: the first and
+    /// the last (the same, but for an object that sews several threads).
+    /// None: nothing in it sews.
+    at: Option<(usize, usize)>,
+    /// Its thread (the first, of several).
+    color: Option<[u8; 3]>,
+    /// The machine stops before it: the same thread as the block before.
+    stop: bool,
+    /// Hidden, all of it: named for its thread still, struck through.
+    hid: bool,
+    /// Where a layer dropped above it and below it goes: before which
+    /// object (its first, and the first of the bar after it).
+    first: usize,
+    after: usize,
+}
+
+/// A color block of the Sequence view and the objects listed under it.
+#[derive(Clone)]
+pub(crate) struct SeqRun {
+    pub color: Option<[u8; 3]>,
+    pub members: Vec<usize>,
+    /// The machine's color blocks it sews: see [`Bar::at`].
+    pub at: Option<(usize, usize)>,
+    pub stop: bool,
+    /// A block that's hidden (nothing of it sews): the thread its objects
+    /// are in, shown on its bar. It keeps its place in the list, and its
+    /// eye to show it again.
+    pub hid: Option<[u8; 3]>,
+}
 
 enum ObjRow {
     Group {
@@ -46,13 +140,54 @@ enum ObjRow {
         open: bool,
         /// The group it's in (none: it's at the top).
         within: Option<String>,
+        /// In the Sequence panel, a color block's bar rather than a
+        /// group's row: its number in the sewing order, its thread (none
+        /// while nothing in it sews), and where a layer dropped above it
+        /// and below it goes: before which object (its first, and the
+        /// first of the block after it; as many as there are objects:
+        /// last of all).
+        block: Option<Bar>,
     },
     Item {
         i: usize,
         depth: usize,
         /// The group it's in (none: it's at the top).
         within: Option<String>,
+        /// In the Sequence panel, where a layer dropped on the row's top
+        /// half and on its bottom half goes: before which object (this
+        /// one, and the one listed after it). The rows are in the order
+        /// sewn, which among layers of one thread needn't be the
+        /// document's.
+        drop: Option<(usize, usize)>,
     },
+    /// A letter of a text whose row is open, listed under it in the order
+    /// sewn: not an object (it can't be selected or moved), a place to
+    /// see and say what the thread does on leaving it for the next.
+    Letter {
+        /// The text.
+        i: usize,
+        depth: usize,
+        visit: LetterVisit,
+    },
+}
+
+/// One stretch of a text's sewing that's in one letter: which glyph (its
+/// place in the text), what to call it, and how the thread leaves it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LetterVisit {
+    pub glyph: usize,
+    pub label: String,
+    pub after: LetterAfter,
+}
+
+/// How the plan has the thread leave a letter for the next one sewn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum LetterAfter {
+    Cut,
+    Sewn,
+    Jump,
+    /// The last of the text sewn: what follows is the text's to say.
+    End,
 }
 
 pub const ALL: [PanelId; N] = [
@@ -63,6 +198,7 @@ pub const ALL: [PanelId; N] = [
     PanelId::Threads,
     PanelId::Document,
     PanelId::Agent,
+    PanelId::Sequence,
 ];
 
 /// Where a panel lives.
@@ -112,6 +248,12 @@ pub const FLOAT_W: f32 = 300.0;
 /// A layer's name in its row, inside `rect`: a name too long for it ends
 /// in "…" rather than being cut off mid-letter.
 fn row_name(painter: &egui::Painter, rect: Rect, name: &str, color: Color32) {
+    row_name_as(painter, rect, name, color, false);
+}
+
+/// A row's name, struck through for what's hidden (a block of the
+/// Sequence that isn't sewn).
+fn row_name_as(painter: &egui::Painter, rect: Rect, name: &str, color: Color32, struck: bool) {
     if rect.width() <= 0.0 {
         return;
     }
@@ -120,6 +262,11 @@ fn row_name(painter: &egui::Painter, rect: Rect, name: &str, color: Color32) {
         egui::FontId::proportional(13.0),
         color,
     );
+    if struck {
+        for s in &mut job.sections {
+            s.format.strikethrough = Stroke::new(1.0, color);
+        }
+    }
     job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
     let galley = painter.layout_job(job);
     let at = Pos2::new(rect.left(), rect.center().y - galley.size().y / 2.0);
@@ -178,6 +325,10 @@ pub fn paint_grabber(ui: &egui::Ui, x: f32, ys: egui::Rangef, handle: egui::Id) 
     painter.rect_filled(pill, size.x / 2.0, color);
 }
 
+/// The room a row's command place takes (Show Trims and Stops), and so how
+/// much wider a panel is made for them.
+pub const COMMANDS_W: f32 = 20.0;
+
 /// A floating (or flyout) panel's width: the Agent's conversation is wider.
 pub fn float_w(p: PanelId) -> f32 {
     match p {
@@ -232,9 +383,28 @@ pub(crate) fn menu_toggle(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui
 #[derive(Default)]
 pub struct DockUi {
     pub flyout: Option<PanelId>,
+    /// Window › Reset Panels was chosen: the docks go back to the widths
+    /// they start at when next drawn.
+    pub reset_widths: bool,
+    /// What ZigZag does after each object of its own accord, and the
+    /// plan that's of: see `Studio::planned_after`.
+    planned_after: Option<(u64, std::rc::Rc<PlannedAfter>)>,
+    /// Objects (uids) an agent's batch set a cut, a stop or a join on,
+    /// and the order listed when the first was: `Studio::apply_agent_pins`.
+    pub(crate) agent_pins: Vec<usize>,
+    pub(crate) agent_pin_listed: Option<(Vec<usize>, Vec<usize>)>,
     /// A panel's menu held open for a screenshot (capture mode's
     /// `ZIGZAG_CAPTURE_SHOW=agent-menu`).
     pub peek_menu: Option<PanelId>,
+    /// The first row's After menu held open for a screenshot (capture
+    /// mode's `ZIGZAG_CAPTURE_SHOW=row-command`).
+    pub peek_command: bool,
+    /// Every text's letters listed, for a screenshot (capture mode's
+    /// `ZIGZAG_CAPTURE_SHOW=letters`).
+    pub peek_letters: bool,
+    /// A row's command place is pointed at (or its bar is open): what
+    /// the thread does there, to light up on the canvas this frame.
+    pub link_shown: Option<Link>,
     drag: Option<PanelDrag>,
     /// Panels drawn this frame: (where, which, whole panel rect).
     drawn: Vec<(Place, PanelId, Rect)>,
@@ -258,9 +428,9 @@ pub struct DockUi {
     stitch_fill_h: Option<f32>,
     /// What the Layers panel's body has besides its list (its buttons, its
     /// padding), as last drawn.
-    layers_overhead: f32,
+    layers_overhead: [f32; 2],
     /// How tall all the Layers list's rows are together.
-    layers_rows_h: f32,
+    layers_rows_h: [f32; 2],
     /// How tall each panel's body would be with nothing holding it in
     /// (by lead), as last drawn: the most its edge is dragged to.
     natural: [f32; N],
@@ -290,6 +460,23 @@ pub struct DockUi {
     /// Layers being dragged to another place in the sewing order: the
     /// objects (by uid), and what the copy at the pointer says.
     pub(crate) layer_drag: Option<(Vec<usize>, String, Option<String>)>,
+    /// The Sequence panel's color blocks that are closed (each known by
+    /// the uid of the first object it sews).
+    pub(crate) closed_blocks: std::collections::HashSet<String>,
+    /// Texts (uids) whose letters are listed under them.
+    pub(crate) open_texts: std::collections::HashSet<usize>,
+    /// Each open text's letters as sewn, and the plan that's of (see
+    /// `Studio::letter_visits`).
+    letters: std::collections::HashMap<usize, (u64, std::rc::Rc<Vec<LetterVisit>>)>,
+    /// Its color blocks, as worked out for the frame being drawn.
+    seq_runs: Vec<SeqRun>,
+    /// Its objects in the order last listed from a plan of the document
+    /// as it was then (by uid): what's listed while a plan is behind.
+    pub(crate) sequence_listed: Vec<usize>,
+    /// The Layers list being drawn or acted on is the Sequence panel's.
+    pub(crate) in_sequence: bool,
+    /// The layers being dragged are the Sequence panel's rows.
+    drag_in_sequence: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -321,6 +508,7 @@ impl PanelId {
             PanelId::Threads => Icon::Swatches,
             PanelId::Document => Icon::Page,
             PanelId::Agent => Icon::Sparkle,
+            PanelId::Sequence => Icon::Layers,
         }
     }
 
@@ -344,6 +532,7 @@ impl PanelId {
             PanelId::Threads => "Threads",
             PanelId::Document => "Document",
             PanelId::Agent => "Agent",
+            PanelId::Sequence => "Sequence",
         }
     }
     pub(crate) fn index(self) -> usize {
@@ -365,6 +554,13 @@ pub struct DockState {
     /// as the Threads panel does and embroidery software's object lists.
     /// Off by default: what's on top is at the top, as in Illustrator.
     pub layers_sewing_order: bool,
+    /// Every Sequence row shows what the thread does after its object
+    /// all the time (the panel's menu, or a click on its count of
+    /// trims). Off: what the person set, and the rest for the row that's
+    /// pointed at or selected.
+    pub sequence_commands: bool,
+    /// The same for the Layers panel's rows.
+    pub layers_commands: bool,
     /// The Stitch panel keeps its stitch types to one row, the rest
     /// behind "…" (its menu's Auto-Adjust); off, they all show, wrapping.
     pub stitch_types_collapse: bool,
@@ -440,6 +636,9 @@ impl Default for DockState {
         // whole dock (its own tests open it).
         let mut hidden = [false; N];
         hidden[PanelId::Agent.index()] = cfg!(test);
+        // The Sequence panel is a tab beside Layers.
+        let mut tab_of = [None; N];
+        tab_of[PanelId::Sequence.index()] = Some(PanelId::Objects);
         DockState {
             left: true,
             right: true,
@@ -447,6 +646,8 @@ impl Default for DockState {
             collapsed: [false; N],
             show_palette: false,
             layers_sewing_order: false,
+            sequence_commands: false,
+            layers_commands: false,
             stitch_types_collapse: true,
             stitch_order: Vec::new(),
             agent_auto_hide: true,
@@ -455,8 +656,15 @@ impl Default for DockState {
             order: ALL.to_vec(),
             float_at: [IN_THE_CORNER; N],
             iconic: [false, false],
-            tab_of: [None; N],
-            active: [None; N],
+            tab_of,
+            // (The Sequence in front of Layers to begin with: the list
+            // embroidery software opens on, the order things are sewn in.
+            // A layout that's been saved keeps the tab it had.)
+            active: {
+                let mut active = [None; N];
+                active[PanelId::Objects.index()] = Some(PanelId::Sequence);
+                active
+            },
             task_bar: true,
             agent_share: 0.55,
             agent_float_h: AGENT_FLOAT_H,
@@ -575,6 +783,8 @@ impl DockState {
         d.right = v["right"].as_bool().unwrap_or(true);
         d.show_palette = v["show_palette"].as_bool().unwrap_or(false);
         d.layers_sewing_order = v["layers_sewing_order"].as_bool().unwrap_or(false);
+        d.sequence_commands = v["sequence_trims_always"].as_bool().unwrap_or(false);
+        d.layers_commands = v["layers_trims_always"].as_bool().unwrap_or(false);
         d.stitch_types_collapse = v["stitch_types_collapse"].as_bool().unwrap_or(true);
         d.stitch_order = v["stitch_order"]
             .as_array()
@@ -645,6 +855,16 @@ impl DockState {
             d.tab_of[k] = by_title(e["tab_of"].as_str()).filter(|l| l != id);
             d.active[k] = by_title(e["active"].as_str());
         }
+        // A layout saved before the Sequence panel: it's a tab of Layers.
+        if v["panels"].get("Sequence").is_none() {
+            let (seq, layers) = (PanelId::Sequence.index(), PanelId::Objects);
+            let lead = d.lead_of(layers);
+            d.tab_of[seq] = Some(lead);
+            // (Where its lead is, as a tab is: in its dock, or its window.)
+            d.place[seq] = d.place[lead.index()];
+            d.float_at[seq] = d.float_at[lead.index()];
+            d.hidden[seq] = d.hidden[layers.index()];
+        }
         // A lead can't itself be a tab of another: flatten.
         for k in 0..ALL.len() {
             if let Some(l) = d.tab_of[k]
@@ -687,6 +907,8 @@ impl DockState {
             "right": self.right,
             "show_palette": self.show_palette,
             "layers_sewing_order": self.layers_sewing_order,
+            "sequence_trims_always": self.sequence_commands,
+            "layers_trims_always": self.layers_commands,
             "stitch_types_collapse": self.stitch_types_collapse,
             "stitch_order": self.stitch_order.iter().map(|k| kind_name(*k)).collect::<Vec<_>>(),
             "agent_auto_hide": self.agent_auto_hide,
@@ -825,10 +1047,14 @@ impl DockState {
         let (show_palette, units) = (self.show_palette, self.units);
         let (layers_sewing_order, agent_auto_hide) = (self.layers_sewing_order, self.agent_auto_hide);
         let stitch_types_collapse = self.stitch_types_collapse;
+        let sequence_commands = self.sequence_commands;
+        let layers_commands = self.layers_commands;
         *self = DockState {
             path,
             show_palette,
             layers_sewing_order,
+            sequence_commands,
+            layers_commands,
             stitch_types_collapse,
             agent_auto_hide,
             units,
@@ -1369,6 +1595,49 @@ impl Studio {
                     {
                         ui.close();
                     }
+                    self.commands_toggle(ui, id);
+                    ui.separator();
+                }
+                if id == PanelId::Sequence {
+                    self.commands_toggle(ui, id);
+                    ui.separator();
+                    self.sequence_menu_items(ui);
+                    ui.separator();
+                    if ui
+                        .button(tr("Group Colors"))
+                        .on_hover_text(tr("Fewer thread changes, without breaking layering"))
+                        .clicked()
+                    {
+                        self.group_colors();
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui
+                        .button(tr("Collapse All"))
+                        .on_hover_text(tr("The color blocks alone"))
+                        .clicked()
+                    {
+                        self.sequence_fold(true);
+                        ui.close();
+                    }
+                    if ui.button(tr("Expand All")).clicked() {
+                        self.sequence_fold(false);
+                        ui.close();
+                    }
+                    ui.separator();
+                    // (Layers put in their place by hand: back to the
+                    // shortest way round.)
+                    let kept = self.doc.shapes.iter().any(|s| s.params.keep.is_some());
+                    if ui
+                        .add_enabled(kept, egui::Button::new(tr("Reset Sequence Order")))
+                        .on_hover_text(tr(
+                            "Sew layers of one thread the shortest way round again, where you've put them in an order of your own.",
+                        ))
+                        .clicked()
+                    {
+                        self.sequence_reset();
+                        ui.close();
+                    }
                     ui.separator();
                 }
                 if id == PanelId::Stitch {
@@ -1383,6 +1652,15 @@ impl Studio {
                     ui.separator();
                 }
                 if id == PanelId::Threads {
+                    if ui
+                        .button(tr("Group Colors"))
+                        .on_hover_text(tr("Fewer thread changes, without breaking layering"))
+                        .clicked()
+                    {
+                        self.group_colors();
+                        ui.close();
+                    }
+                    ui.separator();
                     if menu_toggle(ui, &mut self.dock.show_palette, tr("Show Palette")).clicked() {
                         ui.close();
                     }
@@ -1580,6 +1858,238 @@ impl Studio {
             || (self.dock_ui.drag.is_some() && self.dock_ui.offered[side.side()]))
     }
 
+    /// The color blocks of the objects `of` kept in the order `listed`
+    /// (every object, as the Sequence lists them). An object with a cut,
+    /// a stop or a join said of it is no longer moved to shorten the
+    /// thread's way (see `design::shorten_travel`), which would sew its
+    /// block in another order, and put another object after it than the
+    /// one the command was meant for. So its block is kept in the order
+    /// listed (`keep=1`), as when it's put in order by hand; the other
+    /// blocks stay in the document's order.
+    pub(crate) fn block_pin(&self, listed: &[usize], of: &[usize]) -> BlockPin {
+        let uids = listed.iter().map(|&j| self.doc.shapes[j].uid).collect();
+        // (Cap order sews by where things are on the cap, not by the
+        // order they're in: there's no order of the document's to keep,
+        // and putting it in the order sewn would restack its layers.)
+        if self.doc.settings.hat_order {
+            return BlockPin { order: Vec::new(), keep: Vec::new(), uids };
+        }
+        let mut order: Vec<usize> = Vec::with_capacity(listed.len());
+        let mut keep: Vec<usize> = Vec::new();
+        for (_, mut run) in self.color_runs(listed) {
+            if run.len() > 1 && run.iter().any(|j| of.contains(j)) {
+                keep.extend(&run);
+            } else {
+                run.sort_unstable();
+            }
+            order.extend(run);
+        }
+        BlockPin { order, keep, uids }
+    }
+
+    /// The pins asked for by an agent's steps (`set_object` with a cut,
+    /// a stop or a join), made at the end of its batch: the order as it
+    /// was listed when the first was set, so a step's objects stay where
+    /// the agent saw them. In the batch's undo step.
+    pub(crate) fn apply_agent_pins(&mut self) {
+        let pins = std::mem::take(&mut self.dock_ui.agent_pins);
+        let Some((was, doc_was)) = self.dock_ui.agent_pin_listed.take() else {
+            return;
+        };
+        let at: std::collections::HashMap<usize, usize> =
+            self.doc.shapes.iter().enumerate().map(|(i, s)| (s.uid, i)).collect();
+        // Moved about by the batch itself (the objects that were there,
+        // no longer in the order they were in): the order it left them
+        // in is the one it means, and that's what's kept. Else the order
+        // listed when the first was set.
+        let now: Vec<usize> = doc_was.iter().filter_map(|u| at.get(u).copied()).collect();
+        let moved = now.windows(2).any(|w| w[0] > w[1]);
+        let mut listed: Vec<usize> = if moved {
+            (0..self.doc.shapes.len()).collect()
+        } else {
+            was.iter().filter_map(|u| at.get(u).copied()).collect()
+        };
+        let mut seen = vec![false; self.doc.shapes.len()];
+        for &i in &listed {
+            seen[i] = true;
+        }
+        listed.extend((0..seen.len()).filter(|&i| !seen[i]));
+        let of: Vec<usize> = pins.iter().filter_map(|u| at.get(u).copied()).collect();
+        if of.is_empty() {
+            return;
+        }
+        let pin = self.block_pin(&listed, &of);
+        if self.structural(|d| { pin.apply(d); Ok(()) }).is_ok() {
+            self.dock_ui.sequence_listed = pin.uids;
+        }
+    }
+
+    /// What the thread does after object `i` (or, `after` false, before
+    /// it) in the plan: cut there, or on to the next (from the one
+    /// before) by stitches or a jump. None at a block's end (its start),
+    /// and for an object that sews nothing.
+    pub(crate) fn link_at(&self, i: usize, after: bool) -> Option<Link> {
+        let d = &self.design;
+        if !self.sequence_planned() {
+            return None;
+        }
+        // Where its stitches end (begin): block, run, and its place among
+        // the run's spans.
+        let mut at: Option<(usize, usize, usize)> = None;
+        'find: for (b, runs) in d.stitch_shapes.iter().enumerate() {
+            for (r, spans) in runs.iter().enumerate() {
+                for (k, s) in spans.iter().enumerate() {
+                    if s.1 == i {
+                        at = Some((b, r, k));
+                        if !after {
+                            break 'find;
+                        }
+                    }
+                }
+            }
+        }
+        let (b, r, k) = at?;
+        let runs = &d.blocks.get(b)?.runs;
+        let spans = &d.stitch_shapes[b][r];
+        let pts = &runs.get(r)?.pts;
+        // In one run with its neighbour: sewn on. The way taken, where
+        // the plan noted one (travel is the later object's); else the
+        // stitch across.
+        let sewn = |join: usize| -> Option<Link> {
+            let from = join.checked_sub(1)?;
+            let to = d
+                .travels
+                .iter()
+                .find(|t| t.block == b && t.run == r && t.from.abs_diff(from) <= 1)
+                .map_or(join, |t| t.to.max(join));
+            Some(Link::Way(pts.get(from..=to.min(pts.len() - 1))?.to_vec()))
+        };
+        // Run to run: a cut. (Uncut, a jump: not lit, since the yellow
+        // of a connection says it can be taken in hand and reshaped, and
+        // a jump can't; its dashed line is on the canvas as it is.)
+        let between = |from: &zigzag::design::Run, to: &zigzag::design::Run| -> Option<Link> {
+            to.trim_before.then_some(Link::Cut(*from.pts.last()?))
+        };
+        if after {
+            match spans.get(k + 1) {
+                Some(next) => sewn(next.0),
+                None => between(&runs[r], runs.get(r + 1)?),
+            }
+        } else if k > 0 {
+            sewn(spans[k].0)
+        } else {
+            between(runs.get(r.checked_sub(1)?)?, &runs[r])
+        }
+    }
+
+    /// What ZigZag does of its own accord after each object, by the
+    /// objects' uids: cuts the thread ([`Self::planned_cuts`]), or sews
+    /// it on to the next (the connections the canvas shows: travel
+    /// longer than a hop). Worked out once for each plan (not each
+    /// frame); while a plan is behind the document, the last one's, so
+    /// the marks don't blink off as the list is edited.
+    fn planned_after(&mut self) -> std::rc::Rc<PlannedAfter> {
+        let fresh = self.dock_ui.planned_after.as_ref().is_some_and(|c| c.0 == self.replans);
+        if !fresh && (self.sequence_planned() || self.dock_ui.planned_after.is_none()) {
+            let mut made = PlannedAfter::default();
+            if self.sequence_planned() {
+                // Where each object's stitches end: the block, the run
+                // and its place among the run's spans. What comes next
+                // there says what the thread does after it.
+                let d = &self.design;
+                let mut last: std::collections::HashMap<usize, (usize, usize, usize)> =
+                    std::collections::HashMap::new();
+                for (b, runs) in d.stitch_shapes.iter().enumerate() {
+                    for (r, spans) in runs.iter().enumerate() {
+                        for (k, s) in spans.iter().enumerate() {
+                            last.insert(s.1, (b, r, k));
+                        }
+                    }
+                }
+                for (i, (b, r, k)) in last {
+                    let (Some(s), Some(block)) = (self.doc.shapes.get(i), d.blocks.get(b)) else {
+                        continue;
+                    };
+                    if d.stitch_shapes[b][r].get(k + 1).is_some() {
+                        made.sewn.insert(s.uid);
+                    } else if let Some(next) = block.runs.get(r + 1) {
+                        // (Uncut: a jump, which only a join asks for, and
+                        // that shows as the object's own.)
+                        if next.trim_before {
+                            made.cut.insert(s.uid);
+                            let to = d.stitch_shapes[b]
+                                .get(r + 1)
+                                .and_then(|spans| spans.first())
+                                .and_then(|span| self.doc.shapes.get(span.1));
+                            if let Some(to) = to {
+                                made.cut_by.insert(s.uid, to.uid);
+                            }
+                        }
+                    } else if let Some(next) = d.blocks.get(b + 1) {
+                        made.change.insert(s.uid, next.color);
+                    } else {
+                        made.end = Some(s.uid);
+                    }
+                }
+            }
+            self.dock_ui.planned_after = Some((self.replans, std::rc::Rc::new(made)));
+        }
+        self.dock_ui.planned_after.as_ref().map(|c| c.1.clone()).unwrap_or_default()
+    }
+
+    /// The objects ZigZag cuts the thread after without being told to (by
+    /// index): the plan's trims within a color block, between one object
+    /// and the next. (Not a cut inside one object, a letter's pieces say;
+    /// nor one that's set on either object, which shows as set; nor the
+    /// end of a block, which its bar shows.)
+    #[cfg(test)]
+    pub(crate) fn planned_cuts(&self) -> Vec<bool> {
+        let mut cuts = vec![false; self.doc.shapes.len()];
+        let d = &self.design;
+        for (block, shapes) in d.blocks.iter().zip(&d.stitch_shapes) {
+            for (r, run) in block.runs.iter().enumerate().skip(1) {
+                if !run.trim_before {
+                    continue;
+                }
+                let from = shapes.get(r - 1).and_then(|s| s.last()).map(|s| s.1);
+                let to = shapes.get(r).and_then(|s| s.first()).map(|s| s.1);
+                let (Some(from), Some(to)) = (from, to) else { continue };
+                let (Some(a), Some(b)) = (self.doc.shapes.get(from), self.doc.shapes.get(to)) else {
+                    continue;
+                };
+                if from != to && a.params.trim != Some(true) && b.params.trim_before != Some(true) {
+                    cuts[from] = true;
+                }
+            }
+        }
+        cuts
+    }
+
+    /// The extra width a floating Layers or Sequence panel has for its
+    /// rows' place for a cut, a stop or a join.
+    fn commands_room(&self, id: PanelId) -> f32 {
+        if matches!(id, PanelId::Objects | PanelId::Sequence) { COMMANDS_W } else { 0.0 }
+    }
+
+    /// Always Show Trims, in the Layers and the Sequence panels' menus
+    /// (each its own).
+    fn commands_toggle(&mut self, ui: &mut egui::Ui, id: PanelId) {
+        let on = if id == PanelId::Sequence {
+            &mut self.dock.sequence_commands
+        } else {
+            &mut self.dock.layers_commands
+        };
+        if menu_toggle(ui, on, tr("Always Show Trims"))
+            .on_hover_text(tr(
+                "Show on every row, all the time, what the thread does after its object: cut, sewn on, jumped, stopped. Off: the ones you set, and the rest for the row you point at or select.",
+            ))
+            .clicked()
+        {
+            self.dock.save();
+            ui.close();
+        }
+    }
+
     pub fn dock_iconic(&self, side: Place) -> bool {
         self.dock.iconic[side.side()]
     }
@@ -1607,7 +2117,9 @@ impl Studio {
         let docked =
             place != Place::Float && !self.dock_ui.in_window && self.dock_ui.pinned_h.is_none();
         let set = self.dock.heights[lead.index()].filter(|_| docked);
-        let list = id == PanelId::Objects;
+        // (The Sequence panel is the Layers list as it's sewn: a list too,
+        // as tall as the same edge was dragged to when they share a panel.)
+        let list = matches!(id, PanelId::Objects | PanelId::Sequence);
         // The Stitch panel keeps one height whatever is selected: what's
         // in it changes with the stitch type (a satin has twice a fill's
         // settings), and a panel that grew and shrank with it would move
@@ -1661,8 +2173,12 @@ impl Studio {
                 crate::profile::mark("d:document");
             }
             PanelId::Objects => {
-                self.panel(ui, id, |s, ui| s.objects_body(ui));
+                self.panel(ui, id, |s, ui| s.objects_body(ui, false));
                 crate::profile::mark("d:objects");
+            }
+            PanelId::Sequence => {
+                self.panel(ui, id, |s, ui| s.objects_body(ui, true));
+                crate::profile::mark("d:sequence");
             }
             PanelId::Agent => {
                 self.panel(ui, id, |s, ui| s.agent_body(ui));
@@ -1732,7 +2248,7 @@ impl Studio {
         let body_h = r.height() - HEADER_H;
         // (A list is as tall as it's made; anything else, no taller than
         // what's in it.)
-        let list = front == PanelId::Objects;
+        let list = matches!(front, PanelId::Objects | PanelId::Sequence);
         if set.is_none() || list {
             self.dock_ui.natural[k] = body_h;
         }
@@ -1783,7 +2299,9 @@ impl Studio {
                 // a list has, with all of what's in it now to snap to.)
                 self.dock.heights[k] = if list || front == PanelId::Stitch {
                     let full = if list {
-                        self.dock_ui.layers_rows_h + self.dock_ui.layers_overhead
+                        // (Of the list in front: Layers', or the Sequence's.)
+                        let of = usize::from(front == PanelId::Sequence);
+                        self.dock_ui.layers_rows_h[of] + self.dock_ui.layers_overhead[of]
                     } else {
                         self.dock_ui.natural[k] + PANEL_EDGE
                     };
@@ -2024,7 +2542,7 @@ impl Studio {
                         .inner_margin(egui::Margin::ZERO)
                         .corner_radius(8)
                         .show(ui, |ui| {
-                            ui.set_width(float_w(id));
+                            ui.set_width(float_w(id) + self.commands_room(id));
                             ui.spacing_mut().item_spacing.y = 0.0;
                             // Its body scrolls under its header, short of
                             // the window's top (it's placed by its bottom). (Not the Agent's: its
@@ -2113,7 +2631,7 @@ impl Studio {
                     .inner_margin(egui::Margin::ZERO)
                     .corner_radius(8)
                     .show(ui, |ui| {
-                        ui.set_width(float_w(id));
+                        ui.set_width(float_w(id) + self.commands_room(id));
                         // All the height it may take, not just last frame's
                         // (an area's room is the size it was): it shrinks to
                         // what's in it, and grows when that does, as a panel
@@ -2387,6 +2905,9 @@ impl Studio {
     /// (see `svg::layer_ids`), and a group of one object is listed as the
     /// object.
     fn object_rows(&self) -> Vec<ObjRow> {
+        if self.dock_ui.in_sequence {
+            return self.sequence_rows();
+        }
         let n = self.doc.shapes.len();
         let mut members: std::collections::HashMap<&str, Vec<usize>> =
             std::collections::HashMap::new();
@@ -2430,6 +2951,7 @@ impl Studio {
                         part: Vec::new(),
                         open: is_open,
                         within: stack.last().cloned(),
+                        block: None,
                     });
                 } else {
                     open.push(None);
@@ -2448,16 +2970,674 @@ impl Studio {
                     i,
                     depth: stack.len(),
                     within: stack.last().cloned(),
+                    drop: None,
                 });
+                self.push_letters(&mut rows, i, stack.len() + 1);
             }
         }
         rows
     }
 
-    fn objects_body(&mut self, ui: &mut egui::Ui) {
+    /// The letters of text `i`, if its row is open, as rows under it.
+    fn push_letters(&self, rows: &mut Vec<ObjRow>, i: usize, depth: usize) {
+        let Some(uid) = self.doc.shapes.get(i).map(|s| s.uid) else {
+            return;
+        };
+        if !self.dock_ui.open_texts.contains(&uid) {
+            return;
+        }
+        if let Some((_, visits)) = self.dock_ui.letters.get(&uid) {
+            rows.extend(visits.iter().map(|v| ObjRow::Letter { i, depth, visit: v.clone() }));
+        }
+    }
+
+    /// The letters of each open text in the order they're sewn, with how
+    /// the thread leaves each: worked out once for each plan (it reads
+    /// every stitch of the text), for the texts that are open.
+    fn refresh_letters(&mut self) {
+        // (For a screenshot: every text's letters listed.)
+        if std::mem::take(&mut self.dock_ui.peek_letters) {
+            for i in 0..self.doc.shapes.len() {
+                if self.doc.is_lettering(i) {
+                    self.dock_ui.open_texts.insert(self.doc.shapes[i].uid);
+                }
+            }
+        }
+        let open: Vec<usize> = self.dock_ui.open_texts.iter().copied().collect();
+        if open.is_empty() {
+            self.dock_ui.letters.clear();
+            return;
+        }
+        self.dock_ui.letters.retain(|uid, _| open.contains(uid));
+        if !self.sequence_planned() {
+            return;
+        }
+        for uid in open {
+            if self.dock_ui.letters.get(&uid).is_some_and(|l| l.0 == self.replans) {
+                continue;
+            }
+            let Some(i) = self.doc.shapes.iter().position(|s| s.uid == uid) else {
+                self.dock_ui.open_texts.remove(&uid);
+                continue;
+            };
+            let visits = self.letter_visits(i);
+            self.dock_ui.letters.insert(uid, (self.replans, std::rc::Rc::new(visits)));
+        }
+    }
+
+    /// Text `i`'s sewing, letter by letter: each stretch of its stitches
+    /// that's in one glyph, in the order sewn, and whether the thread is
+    /// cut, sewn on or carried from it to the next. (A stitch or two in
+    /// another letter's space on the way past isn't a stretch.)
+    pub(crate) fn letter_visits(&self, i: usize) -> Vec<LetterVisit> {
+        let marks = self.doc.letter_places(i, &[]);
+        if marks.is_empty() {
+            return Vec::new();
+        }
+        let text: Vec<char> = self.doc.lettering(i).map(|s| s.text.chars().collect()).unwrap_or_default();
+        let boxes = self.doc.glyph_boxes(i);
+        let label = |g: usize| -> String {
+            boxes
+                .get(g)
+                .and_then(|b| text.get(b.chars.clone()))
+                .map(|c| c.iter().collect::<String>())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| format!("{}", g + 1))
+        };
+        let d = &self.design;
+        let mut out: Vec<LetterVisit> = Vec::new();
+        // The glyph being sewn, and how many stitches of it so far.
+        let mut cur: Option<(usize, usize)> = None;
+        let close = |cur: &mut Option<(usize, usize)>, after: LetterAfter, out: &mut Vec<LetterVisit>| {
+            if let Some((g, _)) = cur.take() {
+                match out.last_mut() {
+                    // (Back in the letter it was in: the same stretch.)
+                    Some(last) if last.glyph == g && last.after == LetterAfter::Sewn => last.after = after,
+                    _ => out.push(LetterVisit { glyph: g, label: label(g), after }),
+                }
+            }
+        };
+        for (b, runs) in d.stitch_shapes.iter().enumerate() {
+            for (r, spans) in runs.iter().enumerate() {
+                let Some(run) = d.blocks.get(b).and_then(|blk| blk.runs.get(r)) else {
+                    continue;
+                };
+                // (Begun without the text's stitches before it in this
+                // block: the run's own cut, or its jump.)
+                if cur.is_some() && spans.first().is_some_and(|s| s.1 == i) {
+                    let how = if run.trim_before { LetterAfter::Cut } else { LetterAfter::Jump };
+                    close(&mut cur, how, &mut out);
+                }
+                for (k, &(from, shape)) in spans.iter().enumerate() {
+                    if shape != i {
+                        continue;
+                    }
+                    let to = spans.get(k + 1).map_or(run.pts.len(), |s| s.0).min(run.pts.len());
+                    for &q in run.pts.get(from..to).unwrap_or(&[]) {
+                        let Some(g) = zigzag::design::letter_at(&marks, q) else {
+                            continue;
+                        };
+                        match &mut cur {
+                            Some((at, n)) if *at == g => *n += 1,
+                            // (Passing through: not a stretch of its own.)
+                            Some((at, n)) if *n < 3 => (*at, *n) = (g, 1),
+                            Some(_) => {
+                                close(&mut cur, LetterAfter::Sewn, &mut out);
+                                cur = Some((g, 1));
+                            }
+                            None => cur = Some((g, 1)),
+                        }
+                    }
+                }
+            }
+        }
+        close(&mut cur, LetterAfter::End, &mut out);
+        out
+    }
+
+    /// The Layers list lists what's sewn first at the top: the Sequence
+    /// view, or the panel menu's List in Sewing Order.
+    pub(crate) fn layers_sewn(&self) -> bool {
+        self.dock_ui.in_sequence || self.dock.layers_sewing_order
+    }
+
+    /// The plan shown is of the document as it is, and says where every
+    /// object is sewn. (A big design is planned off this thread: an edit
+    /// shows before its plan does, and until then the plan's places are of
+    /// the document as it was.)
+    fn sequence_planned(&self) -> bool {
+        let n = self.doc.shapes.len();
+        let d = &self.design;
+        let mut seen = vec![false; n];
+        self.plan_is_current()
+            && d.block_shapes.len() == d.blocks.len()
+            && d.sew_order.len() == n
+            && d.sew_order
+                .iter()
+                .all(|&i| i < n && !std::mem::replace(&mut seen[i], true))
+    }
+
+    /// The objects in the order the Sequence view lists them: the order
+    /// they're sewn, which is the plan's (among objects of one thread
+    /// that don't overlap, the shortest way round them, not the
+    /// document's). While the plan is behind the document: as they were
+    /// last listed (or put, by a move here), by the objects themselves,
+    /// with any added since after them.
+    pub(crate) fn sequence_order(&self) -> Vec<usize> {
+        if self.sequence_planned() {
+            return self.design.sew_order.clone();
+        }
+        let n = self.doc.shapes.len();
+        let at: std::collections::HashMap<usize, usize> = self
+            .doc
+            .shapes
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.uid, i))
+            .collect();
+        let mut seen = vec![false; n];
+        let mut order: Vec<usize> = Vec::with_capacity(n);
+        for uid in &self.dock_ui.sequence_listed {
+            if let Some(&i) = at.get(uid)
+                && !std::mem::replace(&mut seen[i], true)
+            {
+                order.push(i);
+            }
+        }
+        order.extend((0..n).filter(|&i| !seen[i]));
+        order
+    }
+
+    /// The Sequence view's color blocks, in the order sewn: the machine's
+    /// own (the plan's), so a bar's number is the one the machine shows.
+    /// Objects sewn in one of its blocks are under one bar; an object
+    /// that sews several threads (a multicolor satin, a tartan, an
+    /// appliqué's steps) has a bar to itself, numbered for all of them;
+    /// one that sews nothing (hidden, off, or wholly under what's sewn on
+    /// top) is listed in the block it falls in. While the plan is behind
+    /// the document: cut where the objects' own threads change, and
+    /// numbered as listed.
+    pub(crate) fn sequence_runs(&self) -> Vec<SeqRun> {
+        let order = self.sequence_order();
+        if !self.sequence_planned() {
+            let mut k = 0;
+            let mut last: Option<[u8; 3]> = None;
+            return self
+                .color_runs_hid(&order)
+                .into_iter()
+                .map(|(color, members, hid)| {
+                    let stop = color.is_some() && color == last;
+                    last = color.or(last);
+                    let at = color.map(|_| {
+                        k += 1;
+                        (k, k)
+                    });
+                    SeqRun { color, members, at, stop, hid }
+                })
+                .collect();
+        }
+        let d = &self.design;
+        // Each object's machine blocks: the first and the last (from 0).
+        let mut span: Vec<Option<(usize, usize)>> = vec![None; self.doc.shapes.len()];
+        for (k, shapes) in d.block_shapes.iter().enumerate() {
+            for &i in shapes {
+                if let Some(s) = span.get_mut(i) {
+                    *s = Some(s.map_or((k, k), |(a, _)| (a, k)));
+                }
+            }
+        }
+        let run = |i: usize, s: Option<(usize, usize)>| SeqRun {
+            color: s.map(|(a, _)| d.blocks[a].color),
+            members: vec![i],
+            at: s.map(|(a, b)| (a + 1, b + 1)),
+            // (The same thread as the block before: the machine stops.)
+            stop: s.is_some_and(|(a, _)| a > 0 && d.blocks[a - 1].color == d.blocks[a].color),
+            hid: None,
+        };
+        let mut runs: Vec<SeqRun> = Vec::new();
+        for &i in &order {
+            let s = span[i];
+            // Hidden: with its thread's block while that's listed just
+            // before it; else under a bar of its own (not one of another
+            // thread's, where a block hidden whole would be lost).
+            let own = self.doc.shapes[i].color;
+            let hidden = s.is_none() && self.doc.shapes[i].params.hidden();
+            match (runs.last_mut(), s) {
+                (Some(r), None) if hidden && r.color != Some(own) && r.hid != Some(own) => {
+                    runs.push(SeqRun { hid: Some(own), ..run(i, None) })
+                }
+                (None, None) if hidden => runs.push(SeqRun { hid: Some(own), ..run(i, None) }),
+                (Some(r), None) => r.members.push(i),
+                // (The first to sew of a block begun by ones that don't;
+                // not of a hidden block, which is another's.)
+                (Some(r), Some(_)) if r.at.is_none() && r.hid.is_none() => {
+                    let first = run(i, s);
+                    r.members.push(i);
+                    (r.color, r.at, r.stop) = (first.color, first.at, first.stop);
+                }
+                (Some(r), Some((a, b))) if a == b && r.at == Some((a + 1, a + 1)) => {
+                    r.members.push(i)
+                }
+                _ => runs.push(run(i, s)),
+            }
+        }
+        runs
+    }
+
+    /// The Sequence view's color blocks: each one's thread (none while
+    /// nothing in it sews) and its objects. See [`Self::sequence_runs`].
+    fn sequence_blocks(&self) -> Vec<(Option<[u8; 3]>, Vec<usize>)> {
+        self.sequence_runs()
+            .into_iter()
+            .map(|r| (r.color, r.members))
+            .collect()
+    }
+
+    /// Objects in an order they'd be sewn in, cut where their thread
+    /// changes and where the machine stops (after an object that says so:
+    /// the same thread again is a block of its own, as it is at the
+    /// machine). By the objects' own threads, not a plan: for an order
+    /// that isn't planned yet.
+    fn color_runs(&self, order: &[usize]) -> Vec<(Option<[u8; 3]>, Vec<usize>)> {
+        self.color_runs_hid(order).into_iter().map(|(c, v, _)| (c, v)).collect()
+    }
+
+    /// [`Self::color_runs`], and for a block that's hidden whole the
+    /// thread it's in (see [`SeqRun::hid`]): it's a block of its own, as
+    /// it is in the plan's list, so hiding one doesn't shuffle the list
+    /// while the plan catches up.
+    #[allow(clippy::type_complexity)]
+    fn color_runs_hid(
+        &self,
+        order: &[usize],
+    ) -> Vec<(Option<[u8; 3]>, Vec<usize>, Option<[u8; 3]>)> {
+        let mut blocks: Vec<(Option<[u8; 3]>, Vec<usize>, Option<[u8; 3]>)> = Vec::new();
+        // The object before stops the machine.
+        let mut stopped = false;
+        for &i in order {
+            let s = &self.doc.shapes[i];
+            let hidden = s.params.hidden();
+            let sews = !hidden && s.params.kind != Some(Kind::Skip);
+            let after_stop = stopped && sews;
+            if sews {
+                stopped = s.params.stop == Some(true);
+            }
+            let joins = |c: &Option<[u8; 3]>, hid: &Option<[u8; 3]>| {
+                if sews {
+                    !after_stop && hid.is_none() && (c.is_none() || *c == Some(s.color))
+                } else if hidden {
+                    *hid == Some(s.color) || (hid.is_none() && *c == Some(s.color))
+                } else {
+                    true
+                }
+            };
+            match blocks.last_mut() {
+                Some((c, v, hid)) if joins(c, hid) => {
+                    if sews {
+                        *c = Some(s.color);
+                    }
+                    v.push(i);
+                }
+                _ => blocks.push((sews.then_some(s.color), vec![i], hidden.then_some(s.color))),
+            }
+        }
+        blocks
+    }
+
+    /// The Sequence view's rows: a bar for each color block, and under it
+    /// (while it's open) the objects it sews. (From the blocks worked out
+    /// for this frame: see [`Self::objects_body`].)
+    fn sequence_rows(&self) -> Vec<ObjRow> {
+        let n = self.doc.shapes.len();
+        let runs = &self.dock_ui.seq_runs;
+        let mut rows = Vec::new();
+        for (k, run) in runs.iter().enumerate() {
+            let members = &run.members;
+            let id = self.doc.shapes[members[0]].uid.to_string();
+            let open = !self.dock_ui.closed_blocks.contains(&id);
+            // What's listed after the block: the next one's first object.
+            let after = runs.get(k + 1).map_or(n, |r| r.members[0]);
+            rows.push(ObjRow::Group {
+                id,
+                depth: 0,
+                members: members.clone(),
+                part: members.clone(),
+                open,
+                within: None,
+                block: Some(Bar {
+                    at: run.at,
+                    color: run.color.or(run.hid),
+                    stop: run.stop,
+                    hid: run.hid.is_some(),
+                    first: members[0],
+                    after,
+                }),
+            });
+            if open {
+                for (j, &i) in members.iter().enumerate() {
+                    let below = members.get(j + 1).copied().unwrap_or(after);
+                    rows.push(ObjRow::Item {
+                        i,
+                        depth: 1,
+                        within: None,
+                        drop: Some((i, below)),
+                    });
+                    self.push_letters(&mut rows, i, 2);
+                }
+            }
+        }
+        rows
+    }
+
+    /// A bar's name: the machine's number for its block and its thread
+    /// (for an object that sews several, the numbers and the threads).
+    fn bar_name(&self, bar: &Bar) -> String {
+        let thread = |c: [u8; 3]| {
+            let (_, name, number) = crate::threads::named(self.view_tools.brand, c);
+            crate::threads::label(name, number)
+        };
+        let (Some((a, b)), Some(c)) = (bar.at, bar.color) else {
+            // (A hidden block is its thread's still.)
+            return match bar.color.filter(|_| bar.hid) {
+                Some(c) => thread(c),
+                None => tr("Not sewn").to_string(),
+            };
+        };
+        if b > a
+            && let Some(blocks) = self.design.blocks.get(a - 1..b)
+        {
+            let mut names: Vec<String> = blocks.iter().map(|k| thread(k.color)).collect();
+            names.dedup();
+            return format!("{a}–{b}  {}", names.join(" + "));
+        }
+        let name = thread(c);
+        if bar.stop {
+            format!("{a}  {}", tr!("{thread} · stop", thread = name))
+        } else {
+            format!("{a}  {name}")
+        }
+    }
+
+    /// Move the objects at `moving` to just before the one at `before` in
+    /// the Sequence view (as many as there are objects: last of all), in
+    /// the order they're listed. The list is the order sewn, so the
+    /// document follows it where they land: the objects of their thread
+    /// there are put in the order listed and kept so (`keep=1`), where
+    /// the plan would otherwise sew them the shortest way round. A whole
+    /// block moved keeps the order it had. One undo step; whether
+    /// anything moved.
+    pub(crate) fn sequence_move(&mut self, moving: &[usize], before: usize) -> bool {
+        let n = self.doc.shapes.len();
+        let blocks = self.sequence_blocks();
+        let listed: Vec<usize> = blocks.iter().flat_map(|(_, v)| v.iter().copied()).collect();
+        let moved: Vec<usize> = listed
+            .iter()
+            .copied()
+            .filter(|i| moving.contains(i))
+            .collect();
+        if moved.is_empty() {
+            return false;
+        }
+        // (Before one of those moving: before what's listed after them.)
+        let before = match listed.iter().position(|&i| i == before) {
+            Some(at) => listed[at..]
+                .iter()
+                .copied()
+                .find(|i| !moved.contains(i))
+                .unwrap_or(n),
+            None => n,
+        };
+        let mut now: Vec<usize> = Vec::with_capacity(n);
+        for &i in &listed {
+            if i == before {
+                now.extend(&moved);
+            }
+            if !moved.contains(&i) {
+                now.push(i);
+            }
+        }
+        if before >= n {
+            now.extend(&moved);
+        }
+        self.sequence_apply(&blocks, now, &moved)
+    }
+
+    /// Sew the objects in the order `now` (the Sequence view's blocks
+    /// being `blocks`), `moved` being the ones put somewhere else: see
+    /// [`Self::sequence_move`]. One undo step; whether anything moved.
+    fn sequence_apply(
+        &mut self,
+        blocks: &[(Option<[u8; 3]>, Vec<usize>)],
+        now: Vec<usize>,
+        moved: &[usize],
+    ) -> bool {
+        let n = self.doc.shapes.len();
+        if now.len() != n || blocks.iter().flat_map(|(_, v)| v).eq(now.iter()) {
+            return false;
+        }
+        // (What the move changes is told by the objects' own threads, as
+        // the blocks there'll be are: the order isn't planned yet.)
+        let listed: Vec<usize> = blocks.iter().flat_map(|(_, v)| v.iter().copied()).collect();
+        let was = self.color_runs(&listed);
+        // As listed from now, until the plan of it is here.
+        let listed: Vec<usize> = now.iter().map(|&i| self.doc.shapes[i].uid).collect();
+        // The blocks there'll be. One the move reordered or added to is
+        // kept as listed; the others stay in the document's order (and
+        // the plan's, among themselves).
+        let mut order: Vec<usize> = Vec::with_capacity(n);
+        let mut keep: Vec<usize> = Vec::new();
+        for (_, mut run) in self.color_runs(&now) {
+            let changed = run.len() > 1
+                && run.iter().any(|i| moved.contains(i))
+                && !was.iter().any(|(_, v)| *v == run);
+            if changed {
+                keep.extend(&run);
+            } else {
+                run.sort_unstable();
+            }
+            order.extend(run);
+        }
+        let label = match moved {
+            [i] => self.names.get(*i).cloned().unwrap_or_default(),
+            many => trn!("{n} layer", "{n} layers", n = many.len()),
+        };
+        let done = self.structural(|d| {
+            for &i in &keep {
+                d.shapes[i].params.keep = Some(true);
+            }
+            let mut old: Vec<Option<zigzag::svg::Shape>> = std::mem::take(&mut d.shapes)
+                .into_iter()
+                .map(Some)
+                .collect();
+            d.shapes = order.iter().filter_map(|&i| old[i].take()).collect();
+            Ok(())
+        });
+        if done.is_ok() {
+            self.dock_ui.sequence_listed = listed;
+            self.status = tr!("Moved {what} in the sewing order.", what = label);
+        }
+        done.is_ok()
+    }
+
+    /// The selection one color block earlier or later in the Sequence
+    /// view (Wilcom's Back and Forward 1 Color): before the block before
+    /// the first of it, or after the block after the last of it.
+    pub(crate) fn sequence_step_color(&mut self, delta: isize) {
+        let sel = self.sel_indices();
+        let blocks = self.sequence_blocks();
+        let of = |i: usize| blocks.iter().position(|(_, v)| v.contains(&i));
+        let mut at: Vec<usize> = sel.iter().filter_map(|&i| of(i)).collect();
+        at.sort_unstable();
+        let (Some(&first), Some(&last)) = (at.first(), at.last()) else {
+            return;
+        };
+        let before = if delta < 0 {
+            match first.checked_sub(1) {
+                Some(k) => blocks[k].1[0],
+                None => return,
+            }
+        } else {
+            if last + 1 >= blocks.len() {
+                return;
+            }
+            blocks
+                .get(last + 2)
+                .map_or(self.doc.shapes.len(), |(_, v)| v[0])
+        };
+        self.sequence_move(&sel, before);
+    }
+
+    /// Sew the selected objects one after another in the order they were
+    /// selected (Wilcom's Sequence by Selects), where the first of them
+    /// to be sewn is now.
+    pub(crate) fn sequence_by_selection(&mut self) {
+        let sel = self.sel_indices();
+        if sel.len() < 2 {
+            return;
+        }
+        let blocks = self.sequence_blocks();
+        let listed: Vec<usize> = blocks.iter().flat_map(|(_, v)| v.iter().copied()).collect();
+        let mut now: Vec<usize> = Vec::with_capacity(listed.len());
+        let mut placed = false;
+        for &i in &listed {
+            if !sel.contains(&i) {
+                now.push(i);
+            } else if !std::mem::replace(&mut placed, true) {
+                now.extend(&sel);
+            }
+        }
+        if !self.sequence_apply(&blocks, now, &sel) {
+            self.status = tr("Already sewn in the order selected.").to_string();
+        }
+    }
+
+    /// The Sequence view's color blocks all closed over their objects (the
+    /// colors alone, as Hatch's color list), or all open.
+    pub(crate) fn sequence_fold(&mut self, close: bool) {
+        self.dock_ui.closed_blocks.clear();
+        if close {
+            for (_, v) in self.sequence_blocks() {
+                let id = self.doc.shapes[v[0]].uid.to_string();
+                self.dock_ui.closed_blocks.insert(id);
+            }
+        }
+    }
+
+    /// The Sequence panel's commands (its menu, and under a row's).
+    fn sequence_menu_items(&mut self, ui: &mut egui::Ui) {
+        let n = self.sel_indices().len();
+        let fixed = self.doc.settings.hat_order;
+        let mut act = None;
+        ui.add_enabled_ui(n > 0 && !fixed, |ui| {
+            if ui
+                .button(tr("Back 1 Color"))
+                .on_hover_text(tr("Sew the selection one color block earlier"))
+                .clicked()
+            {
+                act = Some(0);
+            }
+            if ui
+                .button(tr("Forward 1 Color"))
+                .on_hover_text(tr("Sew the selection one color block later"))
+                .clicked()
+            {
+                act = Some(1);
+            }
+        });
+        ui.add_enabled_ui(n > 1 && !fixed, |ui| {
+            if ui
+                .button(tr("Sequence by Selection"))
+                .on_hover_text(tr(
+                    "Sew the selected layers one after another, in the order you selected them",
+                ))
+                .clicked()
+            {
+                act = Some(2);
+            }
+        });
+        match act {
+            Some(0) => self.sequence_step_color(-1),
+            Some(1) => self.sequence_step_color(1),
+            Some(2) => self.sequence_by_selection(),
+            _ => return,
+        }
+        ui.close();
+    }
+
+    /// The selected layer one place earlier or later in the Sequence view.
+    fn sequence_step(&mut self, delta: isize) {
+        let Some(i) = self.sel_index() else { return };
+        let n = self.doc.shapes.len();
+        let listed: Vec<usize> = self
+            .sequence_blocks()
+            .iter()
+            .flat_map(|(_, v)| v.iter().copied())
+            .collect();
+        let Some(k) = listed.iter().position(|&x| x == i) else {
+            return;
+        };
+        // Earlier: before the one before it. Later: before the one two on.
+        let before = if delta < 0 {
+            match k.checked_sub(1) {
+                Some(j) => listed[j],
+                None => return,
+            }
+        } else if k + 1 >= listed.len() {
+            return;
+        } else {
+            listed.get(k + 2).copied().unwrap_or(n)
+        };
+        self.sequence_move(&[i], before);
+    }
+
+    /// Back to the shortest way round: nothing is kept where it was put.
+    pub(crate) fn sequence_reset(&mut self) {
+        if !self.doc.shapes.iter().any(|s| s.params.keep.is_some()) {
+            return;
+        }
+        let _ = self.structural(|d| {
+            for s in &mut d.shapes {
+                s.params.keep = None;
+            }
+            Ok(())
+        });
+        self.status =
+            tr("Layers of one thread are sewn the shortest way round again.").to_string();
+    }
+
+    /// The Layers panel's list, or (`sequence`) the Sequence panel's.
+    fn objects_body(&mut self, ui: &mut egui::Ui, sequence: bool) {
+        self.dock_ui.in_sequence = sequence;
+        if sequence {
+            // The color blocks, once for the frame (its rows and what's
+            // counted under them), and the order they list the objects
+            // in, for while a plan is behind.
+            let runs = self.sequence_runs();
+            if self.sequence_planned() {
+                self.dock_ui.sequence_listed = runs
+                    .iter()
+                    .flat_map(|r| &r.members)
+                    .map(|&i| self.doc.shapes[i].uid)
+                    .collect();
+            }
+            self.dock_ui.seq_runs = runs;
+        }
+        self.objects_list(ui);
+        self.dock_ui.in_sequence = false;
+    }
+
+    fn objects_list(&mut self, ui: &mut egui::Ui) {
         let p = pal_ui(ui);
         let body_top = ui.cursor().top();
+        // The stack as drawn, or (the Sequence panel) the sequence as
+        // sewn. Cap order sews in an order of its own: nothing to drag to.
+        let sequence = self.dock_ui.in_sequence;
+        let fixed = sequence && self.doc.settings.hat_order;
+        self.refresh_letters();
         let rows = self.object_rows();
+        // A letter's row: what's said of the thread after it.
+        let mut letter_cmd: Option<(usize, usize, Option<zigzag::params::Link>)> = None;
+        let mut open_text: Option<usize> = None;
         // The list fills its dock when it's alone there; sharing, it's as
         // tall as its rows, up to a third of the dock (then it scrolls).
         let list_h = match self.dock_ui.current {
@@ -2465,7 +3645,9 @@ impl Studio {
             Some(side) if self.dock_iconic(side) => 320.0,
             // (As tall as its edge was dragged to, less its buttons.)
             Some(_) if self.dock_ui.set_h.is_some() => {
-                (self.dock_ui.set_h.unwrap_or(0.0) - self.dock_ui.layers_overhead).max(26.0)
+                (self.dock_ui.set_h.unwrap_or(0.0)
+                    - self.dock_ui.layers_overhead[usize::from(sequence)])
+                .max(26.0)
             }
             Some(side) => {
                 let h = self.dock_ui.column_h[side.side()];
@@ -2528,17 +3710,56 @@ impl Studio {
         // (The layers, what they're called, and the group whose row it is
         // when it's a group's.)
         let mut drag_start: Option<(Vec<usize>, String, Option<String>)> = None;
+        // A command chosen from a Sequence row: whose, and which.
+        let mut command: Option<(usize, RowCommand)> = None;
+        let mut peek = true;
+        // Where ZigZag cuts the thread of its own accord, for the rows'
+        // dim marks (Show Commands).
+        let cuts = self.planned_after();
+        // A connection lit on the canvas (under the pointer, or in hand):
+        // lit here too, where it ends (before the object it leads to) and
+        // where it begins (after the one sewn before that).
+        let lit_to = self.route_hover.or(self.route_active);
+        let lit_from = lit_to.and_then(|uid| {
+            let i = self.doc.shapes.iter().position(|s| s.uid == uid)?;
+            let order = &self.design.sew_order;
+            let k = order.iter().position(|&j| j == i)?;
+            self.doc.shapes.get(*order.get(k.checked_sub(1)?)?).map(|s| s.uid)
+        });
+        let route_yellow = {
+            let [r, g, b] = crate::tools::ROUTE_RGB;
+            Color32::from_rgb(r, g, b)
+        };
+        // The widest count there is to show: the column the commands
+        // stand beside.
+        let count_w = {
+            let most = self.design.per_shape.iter().copied().max().unwrap_or(0);
+            let wide: String = fmt_int(most)
+                .chars()
+                .map(|c| if c.is_ascii_digit() { '8' } else { c })
+                .collect();
+            let w = |s: String| {
+                ui.painter()
+                    .layout_no_wrap(s, egui::FontId::proportional(11.0), Color32::WHITE)
+                    .size()
+                    .x
+            };
+            w(wide)
+        };
+        // A color block's swatch clicked: its objects, and where the
+        // thread picker opens.
+        let mut swatch_click: Option<(Vec<usize>, Pos2)> = None;
         // Which way up the list is: a row up is a layer later, unless it's
         // in sewing order (then it's a layer earlier).
-        let sewn = self.dock.layers_sewing_order;
+        let sewn = self.layers_sewn();
         // (A height that was set is the list's height wherever the panel is
         // in its dock: without the least height too, a list low in a dock
         // is cut to what's left of the dock below it.)
         let held = self.dock_ui.set_h.is_some();
         let list_top = ui.cursor().top();
-        self.dock_ui.layers_rows_h = rows.len() as f32 * ROW;
+        self.dock_ui.layers_rows_h[usize::from(sequence)] = rows.len() as f32 * ROW;
         egui::ScrollArea::vertical()
-            .id_salt("objects")
+            .id_salt(("objects", sequence))
             .max_height(list_h)
             .min_scrolled_height(if held { list_h } else { 64.0 })
             .auto_shrink([false, false])
@@ -2555,6 +3776,7 @@ impl Studio {
                     );
                 }
                 for row in &rows[range] {
+                    let drop_at: Option<(usize, usize)>;
                     let (i, depth, within) = match row {
                         ObjRow::Group {
                             id,
@@ -2563,6 +3785,7 @@ impl Studio {
                             part,
                             open: is_open,
                             within,
+                            block,
                         } => {
                             // The row is of the layers under it, and so is
                             // everything done with it (selected, hidden,
@@ -2570,6 +3793,12 @@ impl Studio {
                             // here, a group for each, since that's what the
                             // list shows. (`whole`: all of it, for the tip.)
                             let members = part;
+                            // A color block is called by its number and its
+                            // thread; a group by its name.
+                            let name = match block {
+                                Some(bar) => self.bar_name(bar),
+                                None => self.group_label(id),
+                            };
                             let indent = *depth as f32 * NEST + GUTTER;
                             let (rect, resp) = ui.allocate_exact_size(
                                 Vec2::new(ui.available_width(), ROW),
@@ -2586,8 +3815,11 @@ impl Studio {
                                 if members.iter().all(|m| all_sel.contains(m)) {
                                     moving.extend(all_sel.iter().filter(|m| !members.contains(m)));
                                 }
-                                drag_start =
-                                    Some((moving, self.group_label(id), Some(id.clone())));
+                                drag_start = Some((
+                                    moving,
+                                    name.clone(),
+                                    block.is_none().then(|| id.clone()),
+                                ));
                             }
                             // Dragged over: above the group, or below it
                             // (at the top of it, while it's open).
@@ -2615,7 +3847,17 @@ impl Studio {
                                 };
                                 let third = rect.height() / 3.0;
                                 let inside = Some(id.clone());
-                                drop = Some(if open && q.y >= rect.center().y {
+                                drop = Some(if let Some(Bar { first, after, .. }) = block {
+                                    // A color block: before it, at the top
+                                    // of it (open), or after it.
+                                    if q.y < rect.center().y {
+                                        line(*first, rect.top(), rect.left() + indent, &None)
+                                    } else if open {
+                                        line(*first, rect.bottom(), rect.left() + indent + NEST, &None)
+                                    } else {
+                                        line(*after, rect.bottom(), rect.left() + indent, &None)
+                                    }
+                                } else if open && q.y >= rect.center().y {
                                     line(above, rect.bottom(), rect.left() + indent + NEST, &inside)
                                 } else if open || q.y < rect.top() + third {
                                     line(above, rect.top(), rect.left() + indent, within)
@@ -2637,7 +3879,7 @@ impl Studio {
                                 &p,
                             );
                             let open = *is_open;
-                            let label = self.group_label(id);
+                            let label = name;
                             let all = members.iter().all(|m| all_sel.contains(m));
                             let some = members.iter().any(|m| all_sel.contains(m));
                             resp.widget_info(|| {
@@ -2678,22 +3920,82 @@ impl Studio {
                                 .map(|&m| &self.doc.shapes[m])
                                 .filter(|s| !s.params.hidden())
                                 .collect();
-                            self.dock_ui.thumbs.paint(
-                                painter,
-                                Rect::from_center_size(
+                            if let Some(Bar { at, color, .. }) = block {
+                                // The block's thread, as the Threads panel
+                                // shows it. A click on it changes it.
+                                let sw = Rect::from_center_size(
                                     Pos2::new(rect.left() + indent + 29.0, rect.center().y),
-                                    Vec2::splat(THUMB),
-                                ),
-                                // (A row of its own for each run.)
-                                crate::thumbs::Key::Group(
-                                    id.clone(),
-                                    part.first().map_or(0, |&m| self.doc.shapes[m].uid),
-                                ),
-                                &shown,
-                                cloth,
-                                thumb_stamp,
-                                thumb_hold,
-                            );
+                                    Vec2::splat(14.0),
+                                );
+                                if let Some(c) = color {
+                                    painter.rect_filled(sw, 3.0, crate::canvas::color32(*c));
+                                }
+                                let swr = ui
+                                    .interact(
+                                        sw.expand(2.0),
+                                        ui.make_persistent_id(("block-swatch", id)),
+                                        Sense::click(),
+                                    )
+                                    .on_hover_text(tr("Change this block's thread"));
+                                swr.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::Role::Button,
+                                        true,
+                                        tr!(
+                                            "Thread of block {n}",
+                                            n = at.map_or(String::new(), |(a, b)| {
+                                                if a == b {
+                                                    a.to_string()
+                                                } else {
+                                                    format!("{a}–{b}")
+                                                }
+                                            })
+                                        ),
+                                    )
+                                });
+                                ui.painter().rect_stroke(
+                                    sw,
+                                    3.0,
+                                    Stroke::new(
+                                        if swr.hovered() { 1.5 } else { 1.0 },
+                                        if swr.hovered() {
+                                            p.text
+                                        } else {
+                                            Color32::from_black_alpha(50)
+                                        },
+                                    ),
+                                    egui::StrokeKind::Middle,
+                                );
+                                if swr.clicked() {
+                                    // Just left of the dock, level with the row.
+                                    let w = crate::threads::PICKER_W + 2.0 * theme::space::M;
+                                    swatch_click = Some((
+                                        members.clone(),
+                                        Pos2::new(
+                                            list.left() - theme::space::M - theme::space::S - w,
+                                            rect.top() - theme::space::M,
+                                        ),
+                                    ));
+                                }
+                            } else {
+                                self.dock_ui.thumbs.paint(
+                                    painter,
+                                    Rect::from_center_size(
+                                        Pos2::new(rect.left() + indent + 29.0, rect.center().y),
+                                        Vec2::splat(THUMB),
+                                    ),
+                                    // (A row of its own for each run.)
+                                    crate::thumbs::Key::Group(
+                                        id.clone(),
+                                        part.first().map_or(0, |&m| self.doc.shapes[m].uid),
+                                    ),
+                                    &shown,
+                                    cloth,
+                                    thumb_stamp,
+                                    thumb_hold,
+                                );
+                            }
+                            let painter = ui.painter();
                             let stitches: usize = part
                                 .iter()
                                 .map(|&m| self.design.per_shape.get(m).copied().unwrap_or(0))
@@ -2718,7 +4020,8 @@ impl Studio {
                             // as Illustrator has "<Group>". How many layers,
                             // and how many of them are under this row, is
                             // in its tooltip.)
-                            row_name(painter, name_rect, &label, fg);
+                            let struck = block.is_some_and(|b| b.hid);
+                            row_name_as(painter, name_rect, &label, if struck { fg2 } else { fg }, struck);
                             let on_chevron = resp
                                 .interact_pointer_pos()
                                 .is_some_and(|q| q.x < rect.left() + indent + 18.0);
@@ -2727,14 +4030,26 @@ impl Studio {
                                     flag_click = Some((members.clone(), flag, others));
                                 }
                             } else if (resp.clicked() && on_chevron) || resp.double_clicked() {
-                                // (This row: not the group's other runs.)
-                                if let Some(&m) = members.first() {
+                                if block.is_some() {
+                                    if !self.dock_ui.closed_blocks.remove(id) {
+                                        self.dock_ui.closed_blocks.insert(id.clone());
+                                    }
+                                } else if let Some(&m) = members.first() {
+                                    // (This row: not the group's other runs.)
                                     self.toggle_run(id, m);
                                 }
                             } else if resp.clicked() || (resp.secondary_clicked() && !all) {
                                 group_click = Some(members.clone());
                             }
-                            resp.on_hover_text(if part.len() < whole.len() {
+                            resp.on_hover_text(if block.is_some() {
+                                trn!(
+                                    "{label}: {n} layer, {stitches} stitches. Click to select what this thread sews here.",
+                                    "{label}: {n} layers, {stitches} stitches. Click to select what this thread sews here.",
+                                    n = members.len(),
+                                    label = label,
+                                    stitches = fmt_int(stitches)
+                                )
+                            } else if part.len() < whole.len() {
                                 trn!(
                                     "{label}: {n} layer, {stitches} stitches. Click to select them. (In the file they're grouped with {more} more, listed apart: other layers are sewn between.)",
                                     "{label}: {n} layers, {stitches} stitches. Click to select them. (In the file they're grouped with {more} more, listed apart: other layers are sewn between.)",
@@ -2752,10 +4067,112 @@ impl Studio {
                                     stitches = fmt_int(stitches)
                                 )
                             })
-                            .context_menu(|ui| self.object_menu_items(ui));
+                            .context_menu(|ui| {
+                                self.object_menu_items(ui);
+                                if block.is_some() {
+                                    ui.separator();
+                                    self.sequence_menu_items(ui);
+                                }
+                            });
                             continue;
                         }
-                        ObjRow::Item { i, depth, within } => (*i, *depth, within),
+                        ObjRow::Item {
+                            i,
+                            depth,
+                            within,
+                            drop,
+                        } => {
+                            drop_at = *drop;
+                            (*i, *depth, within)
+                        }
+                        ObjRow::Letter { i, depth, visit } => {
+                            // Its name (the letter), and the place for what
+                            // the thread does after it, in the column the
+                            // objects' are in.
+                            let (i, depth) = (*i, *depth);
+                            let (rect, resp) = ui
+                                .allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::hover());
+                            let indent = depth as f32 * NEST + GUTTER;
+                            let painter = ui.painter();
+                            if resp.hovered() {
+                                painter.rect_filled(row_body(rect), 5.0, p.hover);
+                            }
+                            let said = self.doc.shapes.get(i).and_then(|s| {
+                                s.params.letters.as_ref()?.iter().find(|l| l.0 == visit.glyph).map(|l| l.1)
+                            });
+                            let slot = Rect::from_center_size(
+                                Pos2::new(rect.right() - 8.0 - count_w - 6.0 - 9.0, rect.center().y),
+                                Vec2::new(18.0, ROW - 4.0),
+                            );
+                            row_name(
+                                painter,
+                                Rect::from_min_max(
+                                    Pos2::new(rect.left() + indent + 30.0, rect.top()),
+                                    Pos2::new(slot.left() - 4.0, rect.bottom()),
+                                ),
+                                &visit.label,
+                                p.secondary,
+                            );
+                            // (The last of the text sewn: what's after it
+                            // is the text's own to say, on its row.)
+                            if visit.after != LetterAfter::End {
+                                use zigzag::params::Link;
+                                let uid = self.doc.shapes.get(i).map_or(0, |s| s.uid);
+                                let place = ui
+                                    .interact(
+                                        slot,
+                                        ui.scope_id().with(("letter", uid, visit.glyph, slot.top() as i32)),
+                                        Sense::click(),
+                                    )
+                                    .on_hover_text(match (said, visit.after) {
+                                        (Some(Link::Trim), _) => tr("The thread is cut after this letter"),
+                                        (Some(Link::Jump), _) => tr("The thread jumps to the next letter, uncut"),
+                                        (Some(Link::Run), _) => tr("The thread is sewn on to the next letter, uncut"),
+                                        (None, LetterAfter::Cut) => tr("ZigZag cuts the thread after this letter"),
+                                        (None, LetterAfter::Jump) => tr("The thread jumps to the next letter, uncut"),
+                                        (None, _) => tr("ZigZag sews the thread on to the next letter"),
+                                    });
+                                place.widget_info(|| {
+                                    egui::WidgetInfo::labeled(egui::Role::Button, true, tr("After this letter"))
+                                });
+                                if place.hovered() {
+                                    painter.rect_filled(slot.shrink2(Vec2::new(0.0, 1.0)), 5.0, p.hover);
+                                }
+                                let quiet = if place.hovered() { p.text } else { p.secondary };
+                                match (said, visit.after) {
+                                    (Some(Link::Trim), _) => paint_mark(painter, slot, Mark::Trim, p.accent),
+                                    (Some(Link::Jump), _) => paint_mark(painter, slot, Mark::Jump, p.accent),
+                                    (Some(Link::Run), _) => paint_mark(painter, slot, Mark::Run, p.accent),
+                                    (None, LetterAfter::Cut) => paint_mark(painter, slot, Mark::Trim, quiet),
+                                    (None, LetterAfter::Jump) => paint_mark(painter, slot, Mark::Jump, quiet),
+                                    (None, _) => paint_mark(painter, slot, Mark::Run, quiet),
+                                }
+                                egui::Popup::menu(&place)
+                                    .align(egui::RectAlign::BOTTOM)
+                                    .gap(2.0)
+                                    .frame(
+                                        egui::Frame::popup(ui.style())
+                                            .corner_radius(9)
+                                            .inner_margin(egui::Margin::same(4)),
+                                    )
+                                    .show(|ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                            for (how, mark, label) in [
+                                                (Link::Trim, Mark::Trim, tr("Trim After")),
+                                                (Link::Jump, Mark::Jump, tr("Jump to Next")),
+                                                (Link::Run, Mark::Run, tr("Run to Next")),
+                                            ] {
+                                                let on = said == Some(how);
+                                                if mark_button(ui, &p, mark, label, on) {
+                                                    letter_cmd = Some((i, visit.glyph, (!on).then_some(how)));
+                                                }
+                                            }
+                                        });
+                                    });
+                            }
+                            continue;
+                        }
                     };
                     let indent = depth as f32 * NEST + GUTTER;
                     let (kind, hidden, locked) = {
@@ -2775,7 +4192,11 @@ impl Studio {
                     let selected = all_sel.contains(&i);
                     // Dragged over: above this layer, or below it.
                     if let Some(q) = over.filter(|q| rect.contains(*q)) {
-                        let (above, below) = if sewn { (i, i + 1) } else { (i + 1, i) };
+                        let (above, below) = match drop_at {
+                            Some(at) => at,
+                            None if sewn => (i, i + 1),
+                            None => (i + 1, i),
+                        };
                         // (Beside it: in the group it's in.)
                         let (before, y) = if q.y < rect.center().y {
                             (above, rect.top())
@@ -2794,6 +4215,27 @@ impl Studio {
                     resp.widget_info(|| {
                         egui::WidgetInfo::selected(egui::Role::ListItem, true, selected, &label)
                     });
+                    // A text: an arrow to list its letters under it.
+                    // (Painted below, over the row's own background.)
+                    let mut letters_arrow: Option<(Rect, bool, bool)> = None;
+                    if self.doc.is_lettering(i) && !hidden {
+                        let uid = self.doc.shapes[i].uid;
+                        let open = self.dock_ui.open_texts.contains(&uid);
+                        let at = Rect::from_center_size(
+                            Pos2::new(rect.left() + indent + 10.0, rect.center().y),
+                            Vec2::splat(16.0),
+                        );
+                        let arrow = ui
+                            .interact(at, ui.scope_id().with(("letters of", uid)), Sense::click())
+                            .on_hover_text(tr("List its letters, to set the thread between them"));
+                        arrow.widget_info(|| {
+                            egui::WidgetInfo::selected(egui::Role::Button, true, open, tr("Letters"))
+                        });
+                        letters_arrow = Some((at, open, arrow.hovered()));
+                        if arrow.clicked() {
+                            open_text = Some(uid);
+                        }
+                    }
                     let painter = ui.painter();
                     let body = row_body(rect);
                     let gutter = gutter_flag(rect, resp.interact_pointer_pos());
@@ -2814,6 +4256,14 @@ impl Studio {
                     } else {
                         p.secondary
                     };
+                    if let Some((at, open, hot)) = letters_arrow {
+                        icons::paint(
+                            painter,
+                            Rect::from_center_size(at.center(), Vec2::splat(9.0)),
+                            if open { Icon::ChevronDown } else { Icon::ChevronRight },
+                            if hot { fg } else { fg2 },
+                        );
+                    }
                     // Its outline in its thread color (in a column with the
                     // groups' pictures, their arrows to the left of it),
                     // then its stitch type.
@@ -2857,10 +4307,235 @@ impl Studio {
                         fg2,
                     );
                     let warn = warned.contains(&i);
-                    let mut name_right = right - cw - 6.0;
+                    // (The commands in one column down the list, whatever
+                    // the counts beside them come to.)
+                    let mut name_right = right - cw.max(count_w) - 6.0;
+                    // What the thread does after this object (a cut, a
+                    // stop, on to the next), beside its count: what the
+                    // person set, always; the rest when the row's pointed
+                    // at or selected, or (the panel's menu) always too.
+                    // (Its room is the row's always, so a name doesn't
+                    // shift as the pointer passes.)
+                    let always = if self.dock_ui.in_sequence {
+                        self.dock.sequence_commands
+                    } else {
+                        self.dock.layers_commands
+                    };
+                    if !hidden && kind != Kind::Skip {
+                        let pr = &self.doc.shapes[i].params;
+                        let uid = self.doc.shapes[i].uid;
+                        let own = if pr.stop == Some(true) {
+                            Some(Mark::Stop)
+                        } else if pr.trim == Some(true) {
+                            Some(Mark::Trim)
+                        } else {
+                            // (Not cut: on to the next by a jump or a run.)
+                            pr.join.map(|j| match j {
+                                Join::Jump => Mark::Jump,
+                                Join::Run => Mark::Run,
+                            })
+                        };
+                        // A cut that's asked for before the object sewn
+                        // next (its Trim Before): the same cut, shown
+                        // here, where the thread is cut. Whose it is, is
+                        // that object's to say.
+                        let next_cut = cuts
+                            .cut_by
+                            .get(&uid)
+                            .and_then(|next| self.doc.shapes.iter().position(|s| s.uid == *next))
+                            .filter(|&j| self.doc.shapes[j].params.trim_before == Some(true))
+                            .filter(|_| own.is_none());
+                        let after = own.or(next_cut.map(|_| Mark::Trim));
+                        // Not asked for, and cut all the same: the plan's.
+                        let cut = after.is_none() && cuts.cut.contains(&uid);
+                        // Or sewn on to the next all the same.
+                        let sewn = after.is_none() && cuts.sewn.contains(&uid);
+                        // Or the last of its block (the thread changes),
+                        // or of the design.
+                        let change = cuts.change.get(&uid).copied().filter(|_| after.is_none());
+                        let last = after.is_none() && cuts.end == Some(uid);
+                        let block_end = cuts.change.contains_key(&uid) || cuts.end == Some(uid);
+                        let end_r = Rect::from_center_size(
+                            Pos2::new(name_right - 9.0, rect.center().y),
+                            Vec2::new(18.0, ROW - 4.0),
+                        );
+                        let end = ui
+                            .interact(end_r, ui.scope_id().with(("end command", uid)), Sense::click())
+                            .on_hover_text(match after {
+                                Some(Mark::Stop) => tr("The machine stops after this object"),
+                                Some(Mark::Jump) => tr("The thread jumps to the next object, uncut"),
+                                Some(Mark::Run) => tr("The thread is sewn on to the next object, uncut"),
+                                Some(_) => tr("The thread is cut after this object"),
+                                None if cut => tr("ZigZag cuts the thread after this object"),
+                                None if sewn => tr("ZigZag sews the thread on to the next object"),
+                                None if change.is_some() => tr("The thread changes after this object"),
+                                None if last => tr("The last object sewn"),
+                                None => tr("After this object: left to ZigZag"),
+                            });
+                        end.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, tr("After this object"))
+                        });
+                        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&end));
+                        // Pointed at (or being set): where that is, on
+                        // the canvas.
+                        if end.hovered() || open {
+                            self.dock_ui.link_shown = self.link_at(i, true);
+                        }
+                        let offered = resp.hovered() || end.hovered() || open;
+                        // Set by the person: blue. An agent's: as ZigZag's
+                        // own (it's the automatic choice made for them),
+                        // as quiet as the count beside it.
+                        let by_agent = match next_cut {
+                            Some(j) => self.doc.shapes[j].params.agent_set == Some(true),
+                            None => self.doc.shapes[i].params.agent_set == Some(true),
+                        };
+                        let set = if by_agent {
+                            fg2
+                        } else if selected {
+                            Color32::WHITE
+                        } else {
+                            p.accent
+                        };
+                        let faint = if selected {
+                            Color32::from_white_alpha(120)
+                        } else {
+                            p.tertiary
+                        };
+                        // (The canvas's connection, lit: where it begins.)
+                        let from_here = lit_from == Some(uid);
+                        if from_here {
+                            painter.rect_filled(
+                                end_r.shrink2(Vec2::new(0.0, 1.0)),
+                                5.0,
+                                route_yellow.gamma_multiply(0.28),
+                            );
+                        }
+                        // At rest a row shows only what the person set
+                        // (blue). What ZigZag decided, or an agent set, is
+                        // there when the row's pointed at or its object is
+                        // selected: a row's worth at a time, not a column
+                        // of marks down the list.
+                        let mine = !by_agent;
+                        let shown = offered || selected || always;
+                        // Under the pointer: lit, with its mark brighter,
+                        // to say it's to be clicked.
+                        if end.hovered() {
+                            painter.rect_filled(end_r.shrink2(Vec2::new(0.0, 1.0)), 5.0, p.hover);
+                        }
+                        let quiet = if end.hovered() { fg } else { fg2 };
+                        match after {
+                            Some(m) if mine || shown => paint_mark(painter, end_r, m, set),
+                            Some(_) => {}
+                            None if from_here => paint_mark(painter, end_r, Mark::Run, route_yellow),
+                            None if cut && shown => paint_mark(painter, end_r, Mark::Trim, quiet),
+                            None if sewn && shown => paint_mark(painter, end_r, Mark::Run, quiet),
+                            None if cut || sewn => {}
+                            // (The next thread, as a dot of its color.)
+                            None if change.is_some() && shown => {
+                                let c = change.unwrap_or_default();
+                                painter.circle_filled(end_r.center(), 4.0, crate::canvas::color32(c));
+                                painter.circle_stroke(end_r.center(), 4.0, Stroke::new(1.0, fg2));
+                            }
+                            None if last && shown => paint_mark(painter, end_r, Mark::End, quiet),
+                            None if change.is_some() || last => {}
+                            None if offered => {
+                                paint_mark(painter, end_r, Mark::After, if end.hovered() { fg } else { faint })
+                            }
+                            None => {}
+                        }
+                        if self.dock_ui.peek_command && std::mem::take(&mut peek) {
+                            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&end));
+                        }
+                        // What can be set, as a small bar under the place
+                        // (as the canvas's bar under a selection): each
+                        // named when pointed at, the one set lit, and a
+                        // click on that takes it off (nothing set: ZigZag
+                        // decides).
+                        let item = |ui: &mut egui::Ui, mark: Mark, label: &str, on: bool| {
+                            let (r, resp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
+                            resp.widget_info(|| {
+                                egui::WidgetInfo::selected(egui::Role::Button, true, on, label)
+                            });
+                            if on {
+                                ui.painter().rect_filled(r, 6.0, p.pressed);
+                            } else if resp.hovered() {
+                                ui.painter().rect_filled(r, 6.0, p.hover);
+                            }
+                            let ink = if on && !by_agent {
+                                p.accent
+                            } else if on || resp.hovered() {
+                                p.text
+                            } else {
+                                p.secondary
+                            };
+                            paint_mark(ui.painter(), r, mark, ink);
+                            resp.on_hover_text(label).clicked()
+                        };
+                        egui::Popup::menu(&end)
+                            .align(egui::RectAlign::BOTTOM)
+                            .gap(2.0)
+                            .frame(
+                                egui::Frame::popup(ui.style())
+                                    .corner_radius(9)
+                                    .inner_margin(egui::Margin::same(4)),
+                            )
+                            .show(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    // (A cut and a stop each their own, as
+                                    // in the Stitch panel: both set, both
+                                    // lit.)
+                                    let pr = &self.doc.shapes[i].params;
+                                    let (trim, stop) =
+                                        (pr.trim == Some(true), pr.stop == Some(true));
+                                    if item(ui, Mark::Trim, tr("Trim After"), trim || next_cut.is_some()) {
+                                        command = Some(match next_cut.filter(|_| !trim) {
+                                            // (The next object's Trim
+                                            // Before: taken off there.)
+                                            Some(j) => (j, RowCommand::Before(false)),
+                                            None => (i, RowCommand::Trim(!trim)),
+                                        });
+                                    }
+                                    // Or not cut, however far the next
+                                    // is: the needle carried there, or
+                                    // sewn there (one or neither, and
+                                    // not with a cut).
+                                    for (join, mark, label) in [
+                                        (Join::Jump, Mark::Jump, tr("Jump to Next")),
+                                        (Join::Run, Mark::Run, tr("Run to Next")),
+                                    ] {
+                                        let on = pr.join == Some(join);
+                                        // (The last of its thread: nothing
+                                        // to go on to. One that's set
+                                        // can still be taken off.)
+                                        if block_end && !on {
+                                            let (r, resp) = ui
+                                                .allocate_exact_size(Vec2::splat(26.0), Sense::hover());
+                                            resp.widget_info(|| {
+                                                egui::WidgetInfo::labeled(egui::Role::Button, false, label)
+                                            });
+                                            paint_mark(ui.painter(), r, mark, p.tertiary);
+                                            resp.on_hover_text(tr(
+                                                "The last object in this thread: there's nothing after it to connect to",
+                                            ));
+                                            continue;
+                                        }
+                                        if item(ui, mark, label, on) {
+                                            command =
+                                                Some((i, RowCommand::Join((!on).then_some(join))));
+                                        }
+                                    }
+                                    if item(ui, Mark::Stop, tr("Stop"), stop) {
+                                        command = Some((i, RowCommand::Stop(!stop)));
+                                    }
+                                });
+                            });
+                        name_right -= COMMANDS_W;
+                    }
                     if warn {
+                        // (Clear of the mark beside it.)
                         let wr = Rect::from_center_size(
-                            Pos2::new(name_right - 6.0, rect.center().y),
+                            Pos2::new(name_right - 10.0, rect.center().y),
                             Vec2::splat(11.0),
                         );
                         icons::paint(
@@ -2869,7 +4544,7 @@ impl Studio {
                             Icon::Warning,
                             if selected { Color32::WHITE } else { p.warning },
                         );
-                        name_right -= 16.0;
+                        name_right -= 20.0;
                     }
                     let name_rect = Rect::from_min_max(
                         Pos2::new(rect.left() + indent + 62.0, rect.top()),
@@ -2961,7 +4636,13 @@ impl Studio {
                             clicked = Some(i);
                         }
                     }
-                    resp.context_menu(|ui| self.object_menu_items(ui));
+                    resp.context_menu(|ui| {
+                        self.object_menu_items(ui);
+                        if sequence {
+                            ui.separator();
+                            self.sequence_menu_items(ui);
+                        }
+                    });
                 }
                 // (A little below the list counts: one as tall as its rows
                 // has nowhere under the last of them to drop on.)
@@ -3022,6 +4703,15 @@ impl Studio {
                 }
             });
         let list_drawn = ui.cursor().top() - list_top;
+        if fixed {
+            (drag_start, drop) = (None, None);
+        }
+        if let Some((members, at)) = swatch_click {
+            // The picker edits the selection: everything the block sews.
+            (group_click, clicked) = (None, None);
+            self.set_selection(&members);
+            self.open_picker(at, None);
+        }
         self.layer_drag(ui, drag_start, drop);
         if let Some(i) = clicked {
             if toggle {
@@ -3043,6 +4733,67 @@ impl Studio {
             };
             let on = !self.flagged(&of, flag);
             self.set_flag(&of, flag, on);
+        }
+        // A command from a row's bar: set on the object as the Stitch
+        // panel sets it, in one undo step. The list stays as it is: an
+        // object with a cut, a stop or a join said of it is no longer
+        // moved to shorten the thread's way (see `design::shorten_travel`),
+        // which would sew its block in another order, and put another
+        // object after it than the one the command was meant for. So its
+        // block is kept in the order listed (`keep=1`), as when it's put
+        // in order by hand.
+        if let Some(uid) = open_text
+            && !self.dock_ui.open_texts.remove(&uid)
+        {
+            self.dock_ui.open_texts.insert(uid);
+        }
+        // What a letter says of the thread after it: kept on its text.
+        if let Some((i, glyph, how)) = letter_cmd
+            && i < self.doc.shapes.len()
+        {
+            let _ = self.structural(|d| {
+                let mut said = d.shapes[i].params.letters.take().unwrap_or_default();
+                said.retain(|l| l.0 != glyph);
+                if let Some(how) = how {
+                    said.push((glyph, how));
+                    said.sort_by_key(|l| l.0);
+                }
+                d.shapes[i].params.letters = (!said.is_empty()).then_some(said);
+                Ok(())
+            });
+        }
+        if let Some((i, what)) = command
+            && i < self.doc.shapes.len()
+        {
+            let pin = self.block_pin(&self.sequence_order(), &[i]);
+            let done = self.structural(|d| {
+                let s = &mut d.shapes[i];
+                match what {
+                    // (Off, in a group that asks for it: said, so it's off.)
+                    RowCommand::Before(on) => s.params.trim_before = s.trim_before_setting(on),
+                    // (A cut, or on to the next uncut: not both.)
+                    RowCommand::Trim(on) => {
+                        s.params.trim = on.then_some(true);
+                        if on {
+                            s.params.join = None;
+                        }
+                    }
+                    RowCommand::Join(join) => {
+                        s.params.join = join;
+                        if join.is_some() {
+                            s.params.trim = None;
+                        }
+                    }
+                    RowCommand::Stop(on) => s.params.stop = on.then_some(true),
+                }
+                // (Set by hand now, whoever set them before.)
+                s.params.agent_set = None;
+                pin.apply(d);
+                Ok(())
+            });
+            if done.is_ok() {
+                self.dock_ui.sequence_listed = pin.uids;
+            }
         }
         if let Some(done) = renamed {
             self.renaming = None;
@@ -3087,25 +4838,77 @@ impl Studio {
                 ui.add_space(theme::space::S);
                 // Up the list is up the stack, sewn later; in sewing
                 // order it's sewn earlier.
-                let (up, down) = if self.dock.layers_sewing_order {
+                let (up, down) = if self.layers_sewn() {
                     ((tr("Sew earlier"), -1), (tr("Sew later"), 1))
                 } else {
                     ((tr("Sew later"), 1), (tr("Sew earlier"), -1))
                 };
+                let mut step = None;
                 if icon_button(ui, Icon::ArrowUp, up.0, false, theme::PANEL_ICON).clicked() {
-                    self.move_selected(up.1);
+                    step = Some(up.1);
                 }
                 if icon_button(ui, Icon::ArrowDown, down.0, false, theme::PANEL_ICON).clicked() {
-                    self.move_selected(down.1);
+                    step = Some(down.1);
+                }
+                match step {
+                    Some(d) if sequence && !fixed => self.sequence_step(d),
+                    Some(d) if !sequence => self.move_selected(d),
+                    _ => {}
                 }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let n = self.doc.shapes.len();
-                caption(ui, trn!("{n} layer", "{n} layers", n = n));
+                let layers = trn!("{n} layer", "{n} layers", n = n);
+                if fixed {
+                    caption(ui, tr("Cap order")).on_hover_text(tr(
+                        "Cap order decides the sequence (Document panel): nothing to drag to.",
+                    ));
+                } else if sequence {
+                    // (The Sequence panel counts what it lists: its color
+                    // blocks, and the trims (as the Threads panel had them).
+                    // (The machine's count, when the plan is of the
+                    // document as it is.)
+                    let k = if self.sequence_planned() {
+                        self.design.blocks.len()
+                    } else {
+                        self.dock_ui.seq_runs.iter().filter(|r| r.at.is_some()).count()
+                    };
+                    let blocks = trn!("{n} color block", "{n} color blocks", n = k);
+                    let trims = trn!("{n} trim", "{n} trims", n = self.design.trim_count());
+                    let changes = trn!(
+                        "{n} change",
+                        "{n} changes",
+                        n = self.design.blocks.len().saturating_sub(1)
+                    );
+                    // (The trims: a click keeps every row's showing, or
+                    // lets them go again. Right to left: last first.)
+                    let on = self.dock.sequence_commands;
+                    let text = egui::RichText::new(trims).size(11.0).color(if on {
+                        pal_ui(ui).text
+                    } else {
+                        pal_ui(ui).secondary
+                    });
+                    let toggle = ui
+                        .add(egui::Label::new(text).sense(Sense::click()))
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(if on {
+                            tr("Showing every row's trims and stops. Click to show them only for the row you point at.")
+                        } else {
+                            tr("Click to show every row's trims and stops all the time")
+                        });
+                    if toggle.clicked() {
+                        self.dock.sequence_commands = !on;
+                        self.dock.save();
+                    }
+                    caption(ui, format!("{} ·", blocks))
+                        .on_hover_text(format!("{} · {}", layers, changes));
+                } else {
+                    caption(ui, layers);
+                }
             });
         });
         // (Less the list as it was drawn, not as it was asked for.)
-        self.dock_ui.layers_overhead =
+        self.dock_ui.layers_overhead[usize::from(sequence)] =
             (ui.cursor().top() - body_top - list_drawn + theme::pad().sum().y).max(0.0);
     }
 
@@ -3129,6 +4932,11 @@ impl Studio {
                 .map(|s| s.uid)
                 .collect();
             self.dock_ui.layer_drag = Some((uids, label, group));
+            self.dock_ui.drag_in_sequence = self.dock_ui.in_sequence;
+        }
+        // (A drag in the other list, when both are showing, is its own.)
+        if self.dock_ui.drag_in_sequence != self.dock_ui.in_sequence {
+            return;
         }
         let Some((uids, label, dragged_group)) = self.dock_ui.layer_drag.clone() else {
             return;
@@ -3147,7 +4955,11 @@ impl Studio {
         }
         if released {
             self.dock_ui.layer_drag = None;
-            if let Some(d) = drop {
+            if let Some(d) = drop.as_ref().filter(|_| self.dock_ui.in_sequence) {
+                // (The Sequence panel: where they're sewn, and no more.)
+                let moving = self.uid_indices(&uids);
+                self.sequence_move(&moving, d.before);
+            } else if let Some(d) = drop {
                 let moving = self.uid_indices(&uids);
                 // Into another group than they're in (or out of theirs):
                 // that, and where they're sewn; else only where.
@@ -3260,7 +5072,7 @@ impl Studio {
         self.action_row(ui, A::FlipH, tr("Flip Horizontal"), RowIcon::Icon(Icon::FlipH));
         self.action_row(ui, A::FlipV, tr("Flip Vertical"), RowIcon::Icon(Icon::FlipV));
         // The arrows point where it goes in the Layers list.
-        let (last, first) = if self.dock.layers_sewing_order {
+        let (last, first) = if self.layers_sewn() {
             (Icon::ArrowDown, Icon::ArrowUp)
         } else {
             (Icon::ArrowUp, Icon::ArrowDown)
@@ -3317,7 +5129,7 @@ impl Studio {
             return;
         }
         let mut pick = None;
-        egui::ScrollArea::vertical()
+        let list = egui::ScrollArea::vertical()
             .id_salt("issues")
             .max_height(max_h)
             .auto_shrink([false, true])
@@ -3393,6 +5205,12 @@ impl Studio {
                     }
                 }
             });
+        // (A list is as tall as its issues were the frame before: when they
+        // change, or it's first shown, it's a frame short of them, the last
+        // line cut off at the foot. Drawn again at once, at its size.)
+        if list.content_size.y.min(max_h) > list.inner_rect.height() + 0.5 {
+            ui.ctx().request_repaint();
+        }
         if let Some(i) = pick {
             self.set_selection(&[i]);
         }
@@ -3580,6 +5398,42 @@ impl Studio {
                     0.01,
                     tr("Row spacing: smaller is denser"),
                 );
+                fm.row(tr("Fade"), |ui, lid| {
+                    // (Kept with its side: negative fades from the other.)
+                    let shown = pr.fade.unwrap_or(0.0);
+                    let mut v = shown.abs();
+                    ui.spacing_mut().slider_width = 100.0;
+                    let r = ui
+                        .add(
+                            egui::Slider::new(&mut v, 0.0..=100.0)
+                                .show_value(false)
+                                .step_by(1.0),
+                        )
+                        .labelled_by(lid)
+                        .on_hover_text(tr(
+                            "Opens the rows up across the shape, down to bare cloth at 100%",
+                        ));
+                    let d = ui.add(egui::DragValue::new(&mut v).range(0.0..=100.0).suffix("%"));
+                    if (r.changed() || d.changed()) && v != shown.abs() {
+                        // (None said outright, `fade=0`: in a group that
+                        // fades, it's how this one doesn't.)
+                        pr.fade = Some(if v <= 0.0 {
+                            0.0
+                        } else if shown < 0.0 {
+                            -v
+                        } else {
+                            v
+                        });
+                    }
+                    if shown != 0.0
+                        && ui
+                            .add(egui::Button::new(tr("Flip")).small())
+                            .on_hover_text(tr("Fade from the other side"))
+                            .clicked()
+                    {
+                        pr.fade = Some(-shown);
+                    }
+                });
                 if fm.advanced(pr.len.is_some()) {
                     value_row(
                         fm,
@@ -3604,7 +5458,8 @@ impl Studio {
                         tr("Extends rows at the edges to counter fabric pulling in"),
                     );
                 }
-                if fm.advanced(pr.underlay.is_some()) {
+                // (A fill that fades sews none: no box to say it does.)
+                if pr.fill_fade() == 0.0 && fm.advanced(pr.underlay.is_some()) {
                     fm.row(tr("Underlay"), |ui, _| {
                         underlay_box(
                             ui,
@@ -4209,10 +6064,14 @@ impl Studio {
     fn sewing_rows(&mut self, ui: &mut egui::Ui, i: usize) -> usize {
         use crate::view_tools::Marker;
         let advanced = self.prefs.advanced;
+        // (What's said of the thread about it, as it is: to tell a change.)
+        let said = |q: &Params| (q.trim, q.trim_before, q.stop, q.join);
+        let was = self.doc.shapes[i].params.clone();
         let pr = &mut self.doc.shapes[i].params;
         let set = pr.start.is_some()
             || pr.end.is_some()
             || pr.trim.is_some()
+            || pr.join.is_some()
             || pr.trim_before.is_some()
             || pr.stop.is_some();
         if !advanced && !set {
@@ -4264,21 +6123,29 @@ impl Studio {
                     pr.end = None;
                     pick = Some(None);
                 }
-                ui.add_space(theme::space::S);
+            });
+            // The thread cut before the object or after it, and the
+            // machine stopped after it.
+            fm.row(tr("Trim"), |ui, _| {
                 let mut before = pr.trim_before == Some(true);
-                if ui.checkbox(&mut before, tr("Trim Before"))
+                if ui.checkbox(&mut before, tr("Before"))
                     .on_hover_text(tr("Cut before this object if a thread is running; turn off to let the planner decide"))
                     .changed()
                 {
                     trim_before = Some(before);
+                    pr.agent_set = None;
                 }
                 let mut trim = pr.trim == Some(true);
                 if ui
-                    .checkbox(&mut trim, tr("Trim After"))
+                    .checkbox(&mut trim, tr("After"))
                     .on_hover_text(tr("Cut the thread after this object, even if the next one is close"))
                     .changed()
                 {
                     pr.trim = trim.then_some(true);
+                    pr.agent_set = None;
+                    if trim {
+                        pr.join = None;
+                    }
                 }
                 let mut stop = pr.stop == Some(true);
                 if ui
@@ -4287,6 +6154,37 @@ impl Studio {
                     .changed()
                 {
                     pr.stop = stop.then_some(true);
+                    pr.agent_set = None;
+                }
+            });
+            // Or not cut after it: on to the next object by a jump or a
+            // run, however far (Wilcom's connectors).
+            fm.row(tr("Connect"), |ui, lid| {
+                let was = pr.join;
+                egui::ComboBox::from_id_salt("join-next")
+                    .selected_text(match was {
+                        None => tr("As Planned"),
+                        Some(Join::Jump) => tr("Jump"),
+                        Some(Join::Run) => tr("Run"),
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut pr.join, None, tr("As Planned")).on_hover_text(tr(
+                            "ZigZag decides: sewn across a short gap or one that's hidden, cut otherwise",
+                        ));
+                        ui.selectable_value(&mut pr.join, Some(Join::Jump), tr("Jump")).on_hover_text(tr(
+                            "Never cut after this object: the needle is carried to the next one, leaving a loose thread (tied at both ends) to snip by hand",
+                        ));
+                        ui.selectable_value(&mut pr.join, Some(Join::Run), tr("Run")).on_hover_text(tr(
+                            "Never cut after this object: the thread is sewn straight to the next one. It shows unless something sewn later covers it",
+                        ));
+                    })
+                    .response
+                    .labelled_by(lid);
+                if pr.join != was {
+                    pr.agent_set = None;
+                    if pr.join.is_some() {
+                        pr.trim = None;
+                    }
                 }
             });
         });
@@ -4299,6 +6197,21 @@ impl Studio {
         if let Some(on) = trim_before {
             let shape = &mut self.doc.shapes[i];
             shape.params.trim_before = shape.trim_before_setting(on);
+        }
+        // A cut, a stop or a join changed here: made as a row's bar makes
+        // it, the object's block kept in the order listed (see
+        // `Self::block_pin`), in one undo step.
+        if said(&self.doc.shapes[i].params) != said(&was) {
+            let new = std::mem::replace(&mut self.doc.shapes[i].params, was);
+            let pin = self.block_pin(&self.sequence_order(), &[i]);
+            let done = self.structural(|d| {
+                d.shapes[i].params = new;
+                pin.apply(d);
+                Ok(())
+            });
+            if done.is_ok() {
+                self.dock_ui.sequence_listed = pin.uids;
+            }
         }
         if let Some(m) = pick {
             self.view_tools.marker_pick = m;
@@ -4315,120 +6228,6 @@ impl Studio {
             }
         }
         0
-    }
-
-    /// The threads in sewing order: one row per color block, a stop where
-    /// the same thread comes twice running. Click a row for its objects;
-    /// click its swatch to change that block's thread.
-    pub(crate) fn sequence_list(&mut self, ui: &mut egui::Ui) {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let p = pal_ui(ui);
-        if self.design.blocks.is_empty() {
-            caption(ui, tr("Nothing to sew yet."));
-            return;
-        }
-        let selected = self.sel_indices();
-        let mut pick = None;
-        let mut picker = None;
-        for (k, blk) in self.design.blocks.iter().enumerate() {
-            let n: usize = blk.runs.iter().map(|r| r.pts.len()).sum();
-            let stop = k > 0 && self.design.blocks[k - 1].color == blk.color;
-            let (rect, resp) = ui.allocate_exact_size(
-                Vec2::new(ui.available_width(), theme::ROW_H),
-                Sense::click(),
-            );
-            let objects = self.design.block_shapes.get(k).cloned().unwrap_or_default();
-            let on = !selected.is_empty()
-                && objects.len() == selected.len()
-                && objects.iter().all(|i| selected.contains(i));
-            if on {
-                ui.painter()
-                    .rect_filled(rect, 5.0, p.accent.gamma_multiply(0.18));
-            } else if resp.hovered() {
-                ui.painter().rect_filled(rect, 5.0, p.hover);
-            }
-            let sw = Rect::from_center_size(
-                Pos2::new(
-                    rect.left() + 20.0 + theme::LIST_SWATCH / 2.0,
-                    rect.center().y,
-                ),
-                Vec2::splat(theme::LIST_SWATCH),
-            );
-            let swr = ui.interact(
-                sw,
-                ui.make_persistent_id(("block-swatch", k)),
-                Sense::click(),
-            );
-            let painter = ui.painter();
-            painter.text(
-                Pos2::new(rect.left() + 4.0, rect.center().y),
-                egui::Align2::LEFT_CENTER,
-                format!("{}", k + 1),
-                egui::FontId::proportional(11.0),
-                p.secondary,
-            );
-            painter.rect_filled(sw, 3.0, crate::canvas::color32(blk.color));
-            painter.rect_stroke(
-                sw,
-                3.0,
-                Stroke::new(
-                    if swr.hovered() { 1.5 } else { 1.0 },
-                    if swr.hovered() {
-                        p.text
-                    } else {
-                        Color32::from_black_alpha(40)
-                    },
-                ),
-                egui::StrokeKind::Inside,
-            );
-            let (_, name, number) = crate::threads::named(self.view_tools.brand, blk.color);
-            let name = crate::threads::label(name, number);
-            let label = if stop {
-                tr!("{thread} · stop", thread = name)
-            } else {
-                name
-            };
-            painter.text(
-                Pos2::new(sw.right() + theme::space::S, rect.center().y),
-                egui::Align2::LEFT_CENTER,
-                &label,
-                egui::FontId::proportional(12.0),
-                if on { p.accent } else { p.text },
-            );
-            painter.text(
-                Pos2::new(rect.right() - 4.0, rect.center().y),
-                egui::Align2::RIGHT_CENTER,
-                fmt_int(n),
-                egui::FontId::proportional(11.0),
-                p.secondary,
-            );
-            resp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{} {label}", k + 1))
-            });
-            let names: Vec<String> = objects
-                .iter()
-                .filter_map(|&i| self.names.get(i).cloned())
-                .collect();
-            if swr.on_hover_text(tr("Change this block's thread")).clicked() {
-                pick = Some(objects.clone());
-                let w = crate::threads::PICKER_W + 2.0 * theme::space::M;
-                picker = Some(Pos2::new(
-                    rect.left() - theme::space::M - theme::space::S - w,
-                    rect.top() - theme::space::M,
-                ));
-            } else if resp
-                .on_hover_text(tr!("Sews: {objects}", objects = names.join(", ")))
-                .clicked()
-            {
-                pick = Some(objects);
-            }
-        }
-        if let Some(v) = pick {
-            self.set_selection(&v);
-        }
-        if let Some(at) = picker {
-            self.open_picker(at, None);
-        }
     }
 
     fn document_body(&mut self, ui: &mut egui::Ui) {
@@ -4536,92 +6335,8 @@ impl Studio {
                         ));
                 });
             }
-            // Connect: gaps this short are sewn across in the open rather
-            // than cut. A bar to drag, the cuts it saves beside it, and what
-            // it sews lit up on the canvas meanwhile.
-            let mut peek = false;
-            if fm.advanced(
-                self.doc.settings.connect_mm != usual.connect_mm
-                    || self.doc.settings.blend_mm != usual.blend_mm,
-            ) {
-                fm.row(tr("Connect"), |ui, lid| {
-                    let mm = &mut self.doc.settings.connect_mm;
-                    ui.spacing_mut().slider_width = theme::slider_w(ui, 100.0);
-                    let bar = ui
-                        .add(
-                            egui::Slider::new(mm, 0.0..=CONNECT_BAR_MM)
-                                .show_value(false)
-                                .step_by(0.1)
-                                .clamping(egui::SliderClamping::Never),
-                        )
-                        .labelled_by(lid)
-                        .on_hover_text(tr(
-                            "Sew across gaps up to this long with running stitches instead of cutting the thread, between objects or the parts of one. These stitches show: they light up on the canvas as you drag. (Travel that's out of sight, under a fill or what's sewn on top, is made anyway.)",
-                        ));
-                    bar.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Slider, true, tr("Connect gaps"))
-                    });
-                    let field = ui.add(crate::units::drag_mm(mm, 0.0..=50.0, 0.1));
-                    peek = [&bar, &field]
-                        .iter()
-                        .any(|r| r.hovered() || r.dragged() || r.has_focus() || r.changed());
-                });
-                let (cuts, bridged) = (self.design.trim_count(), self.design.bridges.len());
-                fm.wide(|ui| {
-                    caption(
-                        ui,
-                        connect_note(self.doc.settings.connect_mm, cuts, bridged),
-                    );
-                });
-                // Blend: further across, where the thread is near in color
-                // to what it crosses (and what it sews lit up likewise).
-                fm.row(tr("Blend"), |ui, lid| {
-                    let mm = &mut self.doc.settings.blend_mm;
-                    ui.spacing_mut().slider_width = theme::slider_w(ui, 100.0);
-                    let bar = ui
-                        .add(
-                            egui::Slider::new(mm, 0.0..=zigzag::document::BLEND_MM_MOST)
-                                .show_value(false)
-                                .step_by(0.5),
-                        )
-                        .labelled_by(lid)
-                        .on_hover_text(tr(
-                            "Sew across gaps up to this long where the thread is close in color to what it crosses: the same thread, a lighter or darker one, or cloth of its own color. The plainer it would show, the less far it goes (light red on red a bit over half this; white on black not at all). Judged against Preview on for bare cloth, so set that to the cloth's color.",
-                        ));
-                    bar.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Slider, true, tr("Blend gaps"))
-                    });
-                    let field = ui.add(crate::units::drag_mm(
-                        mm,
-                        0.0..=zigzag::document::BLEND_MM_MOST,
-                        0.1,
-                    ));
-                    peek |= [&bar, &field]
-                        .iter()
-                        .any(|r| r.hovered() || r.dragged() || r.has_focus() || r.changed());
-                });
-                let blended = self.design.blends.len();
-                if self.doc.settings.blend_mm > 0.0 {
-                    fm.wide(|ui| {
-                        caption(
-                            ui,
-                            match blended {
-                                0 => tr("No gaps where the thread blends in").to_string(),
-                                n => trn!(
-                                    "{n} more cut saved where the thread blends in",
-                                    "{n} more cuts saved where the thread blends in",
-                                    n = n
-                                ),
-                            },
-                        );
-                    });
-                }
-            }
-            if peek {
-                self.bridges_peek =
-                    Some(std::time::Instant::now() + std::time::Duration::from_secs(6));
-                fm.ui.ctx().request_repaint();
-            }
+            // (Connect and Blend, which trade cuts for thread that shows,
+            // are in Object › Simplify Design…, with what they save.)
             fm.row(tr("Preview on"), |ui, lid| {
                 ui.color_edit_button_srgb(&mut self.doc.settings.cloth)
                     .labelled_by(lid)
@@ -4666,10 +6381,8 @@ impl Studio {
     }
 }
 
-/// How far the Connect bar goes (mm; the field beside it goes further).
-const CONNECT_BAR_MM: f64 = 20.0;
-
-/// Under the Connect bar: the cuts there are, and how many it saved.
+/// Under the Connect bar (Simplify Design's): the cuts there are, and how
+/// many it saved.
 pub(crate) fn connect_note(connect_mm: f64, cuts: usize, bridged: usize) -> String {
     if bridged > 0 {
         // (In words: the app's font has no arrow.)
@@ -4707,6 +6420,114 @@ const THUMB: f32 = 18.0;
 /// How far a group's layers are set in from it: their pictures clear of
 /// its own, their arrows under it (as Illustrator lists them).
 const NEST: f32 = THUMB + 10.0;
+/// What a Sequence row's menus set on its object.
+#[derive(Clone, Copy)]
+enum RowCommand {
+    /// Cut before it (or leave that to the planner).
+    Before(bool),
+    /// Cut after it (or leave that to the planner).
+    Trim(bool),
+    /// Not cut after it: on to the next by a jump or a run (or as planned).
+    Join(Option<Join>),
+    /// The machine stops after it (or not).
+    Stop(bool),
+}
+
+/// One choice of a letter's bar: its mark, lit while it's the one set,
+/// named when pointed at. True when clicked.
+fn mark_button(ui: &mut egui::Ui, p: &theme::Pal, mark: Mark, label: &str, on: bool) -> bool {
+    let (r, resp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
+    if on {
+        ui.painter().rect_filled(r, 6.0, p.pressed);
+    } else if resp.hovered() {
+        ui.painter().rect_filled(r, 6.0, p.hover);
+    }
+    let ink = if on {
+        p.accent
+    } else if resp.hovered() {
+        p.text
+    } else {
+        p.secondary
+    };
+    paint_mark(ui.painter(), r, mark, ink);
+    resp.on_hover_text(label).clicked()
+}
+
+/// A mark in a Sequence row's two command places.
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    /// A cut: scissors.
+    Trim,
+    /// The machine stops: a square.
+    Stop,
+    /// On to the next object uncut, the needle carried: an arc.
+    Jump,
+    /// On to the next object uncut, sewn there: a line of stitches.
+    Run,
+    /// The last object sewn: the thread's end.
+    End,
+    /// Nothing set before it: the object's start.
+    Before,
+    /// Nothing set after it: the object's end.
+    After,
+}
+
+/// Paint `mark` in the middle of `r`.
+fn paint_mark(painter: &egui::Painter, r: Rect, mark: Mark, c: Color32) {
+    let b = Rect::from_center_size(r.center(), Vec2::splat(12.0));
+    let at = |x: f32, y: f32| Pos2::new(b.left() + x * b.width(), b.top() + y * b.height());
+    let s = Stroke::new(1.2, c);
+    match mark {
+        Mark::Trim => {
+            painter.line_segment([at(0.3, 0.62), at(0.82, 0.08)], s);
+            painter.line_segment([at(0.7, 0.62), at(0.18, 0.08)], s);
+            painter.circle_stroke(at(0.22, 0.8), 2.0, s);
+            painter.circle_stroke(at(0.78, 0.8), 2.0, s);
+        }
+        Mark::Stop => {
+            painter.rect_filled(Rect::from_center_size(b.center(), Vec2::splat(7.0)), 1.5, c);
+        }
+        Mark::Jump => {
+            // From one point over to another.
+            let arc: Vec<Pos2> = (0..=10)
+                .map(|k| {
+                    let u = k as f32 / 10.0;
+                    at(0.12 + 0.76 * u, 0.72 - 1.9 * u * (1.0 - u))
+                })
+                .collect();
+            painter.add(egui::Shape::line(arc, s));
+            painter.circle_filled(at(0.12, 0.72), 1.4, c);
+            painter.circle_filled(at(0.88, 0.72), 1.4, c);
+        }
+        Mark::Run => {
+            // Stitches from one point to another.
+            for x in [0.1, 0.42, 0.74] {
+                painter.line_segment([at(x, 0.5), at(x + 0.18, 0.5)], s);
+            }
+            painter.circle_filled(at(0.05, 0.5), 1.4, c);
+            painter.circle_filled(at(0.95, 0.5), 1.4, c);
+        }
+        Mark::End => {
+            painter.line_segment([at(0.15, 0.5), at(0.7, 0.5)], s);
+            painter.line_segment([at(0.82, 0.2), at(0.82, 0.8)], Stroke::new(2.0, c));
+        }
+        Mark::Before | Mark::After => {
+            // The object's start, or its end (as the keys that go to a
+            // line's are marked): a bar at that side and an arrow to it.
+            let (bar, from, to, wing) = if mark == Mark::Before {
+                (0.1, 0.92, 0.32, 0.22)
+            } else {
+                (0.9, 0.08, 0.68, -0.22)
+            };
+            painter.line_segment([at(bar, 0.2), at(bar, 0.8)], s);
+            painter.line_segment([at(from, 0.5), at(to, 0.5)], s);
+            painter.line_segment([at(to + wing, 0.28), at(to, 0.5)], s);
+            painter.line_segment([at(to + wing, 0.72), at(to, 0.5)], s);
+        }
+    }
+}
+
 /// The Layers list's eye and lock columns, at the left of every row (as
 /// in Illustrator's Layers, and VectorCraft's): how wide each is, and
 /// the two together.
@@ -4904,6 +6725,12 @@ mod tests {
         h.run_steps(3);
         assert!(h.state().doc.shapes[0].params.motif.is_none());
         assert!(h.query_by_label("Layout").is_none());
+        // A plain fill has no Pattern row, with every setting shown too:
+        // there'd be nothing in it.
+        h.state_mut().prefs.advanced = true;
+        h.run_steps(3);
+        assert!(h.query_by_label("Pattern").is_none());
+        assert!(h.query_by_label_contains("Use as Motif.").is_none());
     }
 
     #[test]
@@ -4956,6 +6783,8 @@ mod tests {
                 |ui, s: &mut Studio| s.frame(ui),
                 Studio::with_file(None, None),
             );
+        // (Layers in front, as this is about its list.)
+        h.state_mut().dock.active[crate::dock::PanelId::Objects.index()] = Some(crate::dock::PanelId::Objects);
         h.state_mut().set_document(doc);
         h.run_steps(4);
         let order = |h: &Harness<'_, Studio>| h.state().names.clone();
@@ -5077,6 +6906,8 @@ mod tests {
                 |ui, s: &mut Studio| s.frame(ui),
                 Studio::with_file(None, None),
             );
+        // (Layers in front, as this is about its list.)
+        h.state_mut().dock.active[crate::dock::PanelId::Objects.index()] = Some(crate::dock::PanelId::Objects);
         h.state_mut().set_document(doc);
         h.run_steps(4);
         let order = |h: &Harness<'_, Studio>| h.state().names.clone();
@@ -5119,6 +6950,936 @@ mod tests {
     }
 
     #[test]
+    fn the_sequence_view_lists_color_blocks_and_drags_them() {
+        use egui_kittest::kittest::NodeT;
+        // Two reds one after another (one block), a green and a blue.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="40mm" viewBox="0 0 100 40">
+            <rect id="left" x="5" y="5" width="15" height="15" fill="#c00000"/>
+            <rect id="right" x="25" y="5" width="15" height="15" fill="#c00000"/>
+            <rect id="solo" x="45" y="5" width="15" height="15" fill="#00a000"/>
+            <rect id="other" x="65" y="5" width="15" height="15" fill="#0000c0"/>
+        </svg>"##;
+        let doc = zigzag::document::Document::from_svg(svg, "t", None).unwrap();
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1400.0, 1000.0))
+            .build_ui_state(
+                |ui, s: &mut Studio| s.frame(ui),
+                Studio::with_file(None, None),
+            );
+        h.state_mut().set_document(doc);
+        h.run_steps(4);
+        let order = |h: &Harness<'_, Studio>| h.state().names.clone();
+        let row = |h: &Harness<'_, Studio>, name: &str| {
+            h.query_all_by_label(name)
+                .find(|n| n.accesskit_node().role() == egui::accesskit::Role::ListItem)
+                .unwrap()
+                .rect()
+        };
+        // A block's bar: its number, and its thread's name.
+        let bar = |h: &Harness<'_, Studio>, k: usize, c: [u8; 3]| {
+            let (_, name, number) = crate::threads::nearest(h.state().view_tools.brand, c);
+            format!("{k}  {}", crate::threads::label(name, number))
+        };
+        let (red, green, blue) = ([0xc0, 0, 0], [0, 0xa0, 0], [0, 0, 0xc0]);
+        let drag = |h: &mut Harness<'_, Studio>, from: Pos2, to: Pos2| {
+            h.hover_at(from);
+            h.run_steps(1);
+            h.drag_at(from);
+            h.run_steps(1);
+            for k in 1..=4 {
+                h.hover_at(from + (to - from) * (k as f32 / 4.0));
+                h.run_steps(1);
+            }
+            h.drop_at(to);
+            h.run_steps(3);
+        };
+        let click_at = |h: &mut Harness<'_, Studio>, at: Pos2| {
+            h.hover_at(at);
+            h.run_steps(1);
+            h.drag_at(at);
+            h.run_steps(1);
+            h.drop_at(at);
+            h.run_steps(2);
+        };
+        // A tab beside Layers.
+        h.get_by_label("Sequence tab").click();
+        h.run_steps(3);
+        assert_eq!(
+            h.state().dock.active[PanelId::Objects.index()],
+            Some(PanelId::Sequence)
+        );
+        // Three blocks in the order sewn, each with what it sews under it.
+        let blocks = h.state().sequence_blocks();
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0].0, Some(red));
+        assert_eq!(blocks[0].1.len(), 2);
+        let (b1, b2, b3) = (bar(&h, 1, red), bar(&h, 2, green), bar(&h, 3, blue));
+        assert!(row(&h, &b1).top() < row(&h, "left").top());
+        assert!(row(&h, "left").top() < row(&h, &b2).top());
+        assert!(row(&h, "right").top() < row(&h, &b2).top());
+        assert!(row(&h, &b2).top() < row(&h, "solo").top());
+        assert!(row(&h, "solo").top() < row(&h, &b3).top());
+        assert!(row(&h, &b3).top() < row(&h, "other").top());
+
+        // A click on a bar selects what its thread sews there.
+        let at = row(&h, &b1).center();
+        click_at(&mut h, at);
+        assert_eq!(h.state().sel_indices().len(), 2);
+
+        // An object dragged above the first bar is sewn first: a block of
+        // its own, and the others are numbered after it.
+        let (from, onto) = (row(&h, "other"), row(&h, &b1));
+        drag(&mut h, from.center(), onto.center() - Vec2::new(0.0, 6.0));
+        assert_eq!(order(&h)[0], "other");
+        assert_eq!(h.state().sequence_blocks()[0].0, Some(blue));
+        // A bar dragged takes everything it sews: the reds to the end.
+        let (from, last) = (row(&h, &bar(&h, 2, red)), row(&h, "solo"));
+        drag(&mut h, from.center(), last.center() + Vec2::new(0.0, 6.0));
+        assert_eq!(order(&h)[..2], ["other", "solo"]);
+        let colors: Vec<_> = h.state().sequence_blocks().iter().map(|b| b.0).collect();
+        assert_eq!(colors, [Some(blue), Some(green), Some(red)]);
+
+        // The arrows: up is earlier, and takes the object past its
+        // neighbour (here into a block of its own between the others).
+        h.state_mut().set_selection(&[1]);
+        h.run_steps(2);
+        h.get_by_label("Sew earlier").click();
+        h.run_steps(3);
+        assert_eq!(order(&h)[..2], ["solo", "other"]);
+
+        // A bar closes over its objects.
+        let reds = bar(&h, 3, red);
+        let at = row(&h, &reds).left_center() + Vec2::new(GUTTER + 10.0, 0.0);
+        click_at(&mut h, at);
+        assert!(h.query_by_label("left").is_none());
+        assert!(h.query_by_label(&reds).is_some());
+
+        // In cap order the plan decides: nothing moves.
+        h.state_mut().doc.settings.hat_order = true;
+        h.run_steps(3);
+        let was = order(&h);
+        let (from, onto) = (row(&h, "other"), row(&h, "solo"));
+        drag(&mut h, from.center(), onto.center() - Vec2::new(0.0, 6.0));
+        assert_eq!(order(&h), was);
+
+        // Back to the stack: the same objects, the top one first.
+        h.state_mut().doc.settings.hat_order = false;
+        h.get_by_label("Layers tab").click();
+        h.run_steps(3);
+        assert!(h.query_by_label(&reds).is_none());
+    }
+
+    #[test]
+    fn a_sequence_put_in_order_by_hand_stays_so() {
+        use egui_kittest::kittest::NodeT;
+        // Four of one thread, listed zigzag across the hoop: the plan
+        // sews them the shortest way round (a, b, c, d by where they are).
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="40mm" viewBox="0 0 100 40">
+            <rect id="a" x="5" y="5" width="12" height="12" fill="#c00000"/>
+            <rect id="c" x="55" y="5" width="12" height="12" fill="#c00000"/>
+            <rect id="b" x="30" y="5" width="12" height="12" fill="#c00000"/>
+            <rect id="d" x="80" y="5" width="12" height="12" fill="#c00000"/>
+        </svg>"##;
+        let doc = zigzag::document::Document::from_svg(svg, "t", None).unwrap();
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1400.0, 1000.0))
+            .build_ui_state(
+                |ui, s: &mut Studio| s.frame(ui),
+                Studio::with_file(None, None),
+            );
+        // (Layers in front, as this is about its list.)
+        h.state_mut().dock.active[crate::dock::PanelId::Objects.index()] = Some(crate::dock::PanelId::Objects);
+        h.state_mut().set_document(doc);
+        h.run_steps(4);
+        let sewn = |h: &Harness<'_, Studio>| -> Vec<String> {
+            let s = h.state();
+            s.design.sew_order.iter().map(|&i| s.names[i].clone()).collect()
+        };
+        let row = |h: &Harness<'_, Studio>, name: &str| {
+            h.query_all_by_label(name)
+                .find(|n| n.accesskit_node().role() == egui::accesskit::Role::ListItem)
+                .unwrap()
+                .rect()
+        };
+        let drag = |h: &mut Harness<'_, Studio>, from: Pos2, to: Pos2| {
+            h.hover_at(from);
+            h.run_steps(1);
+            h.drag_at(from);
+            h.run_steps(1);
+            for k in 1..=4 {
+                h.hover_at(from + (to - from) * (k as f32 / 4.0));
+                h.run_steps(1);
+            }
+            h.drop_at(to);
+            h.run_steps(4);
+        };
+        assert_eq!(sewn(&h), ["a", "b", "c", "d"]);
+        // (The Threads panel stays as it is: it lists each thread once.)
+        h.get_by_label("Sequence tab").click();
+        h.run_steps(3);
+        assert!(!h.state().dock.collapsed(PanelId::Threads));
+        // The list is the order sewn, not the document's.
+        assert!(row(&h, "b").top() < row(&h, "c").top());
+
+        // d dragged above b is sewn there, and the block keeps the order
+        // listed: the document's now, and every object's to keep.
+        let (from, onto) = (row(&h, "d"), row(&h, "b"));
+        drag(&mut h, from.center(), onto.center() - Vec2::new(0.0, 6.0));
+        assert_eq!(h.state().names, ["a", "d", "b", "c"]);
+        assert_eq!(sewn(&h), ["a", "d", "b", "c"]);
+        assert!(h.state().doc.shapes.iter().all(|s| s.params.keep == Some(true)));
+        assert!(row(&h, "d").top() < row(&h, "b").top());
+        // The arrows too.
+        h.state_mut().set_selection(&[3]);
+        h.run_steps(2);
+        h.get_by_label("Sew earlier").click();
+        h.run_steps(4);
+        assert_eq!(sewn(&h), ["a", "d", "c", "b"]);
+        // It's saved with the design.
+        let saved = h.state().doc.to_svg().unwrap();
+        let again = zigzag::document::Document::from_svg(&saved, "t", None).unwrap();
+        assert!(again.shapes.iter().all(|s| s.params.keep == Some(true)));
+
+        // The panel's menu puts it back: the shortest way round again.
+        h.get_by_label("Sequence menu").click();
+        h.run_steps(2);
+        h.get_by_label("Reset Sequence Order").click();
+        h.run_steps(4);
+        assert!(h.state().doc.shapes.iter().all(|s| s.params.keep.is_none()));
+        assert_eq!(sewn(&h), ["a", "b", "c", "d"]);
+
+        // An object that stops the machine ends its block: what's sewn
+        // after it, in the same thread, is a block of its own, marked.
+        assert_eq!(h.state().sequence_blocks().len(), 1);
+        assert!(h.query_by_label_contains("stop").is_none());
+        h.state_mut().doc.shapes[1].params.stop = Some(true);
+        h.state_mut().replan();
+        h.run_steps(3);
+        assert_eq!(h.state().sequence_blocks().len(), 2);
+        assert!(h.query_by_label_contains("· stop").is_some());
+        // Under the list: the blocks and the trims.
+        assert!(h.query_by_label_contains("2 color blocks ·").is_some());
+    }
+
+    #[test]
+    fn the_sequence_holds_its_order_while_the_plan_is_behind() {
+        // Four of one thread, sewn the shortest way round: a, b, c, d.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="40mm" viewBox="0 0 100 40">
+            <rect id="a" x="5" y="5" width="12" height="12" fill="#c00000"/>
+            <rect id="c" x="55" y="5" width="12" height="12" fill="#c00000"/>
+            <rect id="b" x="30" y="5" width="12" height="12" fill="#c00000"/>
+            <rect id="d" x="80" y="5" width="12" height="12" fill="#c00000"/>
+        </svg>"##;
+        let mut s = Studio::with_file(None, None);
+        s.set_document(zigzag::document::Document::from_svg(svg, "t", None).unwrap());
+        s.replan();
+        let listed = |s: &Studio| -> Vec<String> {
+            let names = s.doc.object_names();
+            s.sequence_blocks()
+                .iter()
+                .flat_map(|b| b.1.iter().map(|&i| names[i].clone()))
+                .collect()
+        };
+        let at = |s: &Studio, name: &str| {
+            s.doc.object_names().iter().position(|n| n == name).unwrap()
+        };
+        assert_eq!(listed(&s), ["a", "b", "c", "d"]);
+        // d is put before b. A big design's plan comes later, off this
+        // thread: until it does, the one shown is of the document as it
+        // was, and the list is as it was put, not that plan's places read
+        // off the objects now there.
+        assert!(s.sequence_move(&[at(&s, "d")], at(&s, "b")));
+        assert!(!s.plan_is_current());
+        assert_eq!(listed(&s), ["a", "d", "b", "c"]);
+        // Another move before the plan's here moves what's listed.
+        assert!(s.sequence_move(&[at(&s, "c")], at(&s, "d")));
+        assert_eq!(s.doc.object_names(), ["a", "c", "d", "b"]);
+        assert_eq!(listed(&s), ["a", "c", "d", "b"]);
+        assert!(s.doc.shapes.iter().all(|x| x.params.keep == Some(true)));
+        s.replan();
+        assert_eq!(listed(&s), ["a", "c", "d", "b"]);
+    }
+
+    #[test]
+    fn layers_rows_have_a_place_for_what_the_thread_does_next() {
+        use egui_kittest::kittest::Queryable;
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="40mm" viewBox="0 0 100 40">
+            <rect id="one" x="5" y="5" width="16" height="16" fill="#c00000"/>
+            <rect id="two" x="30" y="5" width="16" height="16" fill="#c00000"/>
+        </svg>"##;
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1400.0, 1000.0))
+            .build_ui_state(
+                |ui, s: &mut Studio| s.frame(ui),
+                Studio::with_file(None, None),
+            );
+        let doc = zigzag::document::Document::from_svg(svg, "t", None).unwrap();
+        h.state_mut().set_document(doc);
+        h.state_mut().dock.active[PanelId::Objects.index()] = Some(PanelId::Objects);
+        h.run_steps(4);
+        // Layers rows have the place too, to point at and set (what's
+        // shown at rest is the panel menu's to say).
+        assert!(!h.state().dock.layers_commands);
+        assert_eq!(h.query_all_by_label("After this object").count(), 2);
+        assert_eq!(h.query_all_by_label("Before this object").count(), 0, "one place a row");
+    }
+
+    #[test]
+    fn a_sequence_row_shows_a_command_only_when_ones_set_and_offers_both_when_pointed_at() {
+        use egui_kittest::kittest::Queryable;
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="40mm" viewBox="0 0 100 40">
+            <rect id="one" x="5" y="5" width="16" height="16" fill="#c00000"/>
+            <rect id="two" x="30" y="5" width="16" height="16" fill="#c00000"/>
+        </svg>"##;
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1400.0, 1000.0))
+            .build_ui_state(
+                |ui, s: &mut Studio| s.frame(ui),
+                Studio::with_file(None, None),
+            );
+        let doc = zigzag::document::Document::from_svg(svg, "t", None).unwrap();
+        h.state_mut().set_document(doc);
+        h.state_mut().dock.active[PanelId::Objects.index()] = Some(PanelId::Sequence);
+        h.run_steps(4);
+        let one = h.state().doc.object_names().iter().position(|n| n == "one").unwrap();
+        // Each row has its two places (for a pointer, or a screen reader),
+        // with nothing set in either.
+        assert_eq!(h.query_all_by_label("After this object").count(), 2);
+        assert_eq!(h.query_all_by_label("Before this object").count(), 0, "one place a row");
+        let p = &h.state().doc.shapes[one].params;
+        assert_eq!((p.trim_before, p.trim, p.stop), (None, None, None));
+        let blocks = h.state().design.blocks.len();
+        // After the first: its menu, and Stop from it. A stop in the same
+        // thread is a block more at the machine, and a step to undo.
+        let after = h.query_all_by_label("After this object").next().unwrap().rect();
+        let row_one = h
+            .query_all_by_label("one")
+            .map(|n| n.rect())
+            .find(|r| (r.center().y - after.center().y).abs() < 2.0);
+        assert!(row_one.is_some(), "the first row's place is on its row");
+        h.hover_at(after.center());
+        h.run_steps(2);
+        h.query_all_by_label("After this object").next().unwrap().click();
+        h.run_steps(4);
+        h.get_by_label("Stop").click();
+        h.run_steps(4);
+        h.state_mut().plan_now();
+        h.run_steps(2);
+        let p = &h.state().doc.shapes[one].params;
+        assert_eq!((p.trim, p.stop), (None, Some(true)));
+        assert_eq!(h.state().design.blocks.len(), blocks + 1);
+        assert_eq!(h.state().undo.len(), 1);
+        // A cut too (each its own); then both off: ZigZag decides.
+        h.query_all_by_label("After this object").next().unwrap().click();
+        h.run_steps(4);
+        // (The bar's marks are named when pointed at.)
+        let trim = h.get_by_label("Trim After").rect();
+        h.hover_at(trim.center());
+        h.run_steps(60);
+        assert_eq!(h.query_all_by_label("Trim After").count(), 2, "its name, in a tip");
+        h.query_all_by_label("Trim After").next().unwrap().click();
+        h.run_steps(4);
+        let p = &h.state().doc.shapes[one].params;
+        assert_eq!((p.trim, p.stop), (Some(true), Some(true)));
+        // The ones set, clicked again: off.
+        for set in ["Trim After", "Stop"] {
+            h.query_all_by_label("After this object").next().unwrap().click();
+            h.run_steps(4);
+            h.get_by_label(set).click();
+            h.run_steps(4);
+        }
+        let p = &h.state().doc.shapes[one].params;
+        assert_eq!((p.trim, p.stop), (None, None));
+        // The count of trims under the list: a click keeps every row's
+        // showing (the panel menu's Always Show Trims), another lets
+        // them go.
+        assert!(!h.state().dock.sequence_commands, "pointed at or selected, to begin with");
+        let trims = h.state().design.trim_count();
+        let label = if trims == 1 { "1 trim".to_string() } else { format!("{trims} trims") };
+        h.get_by_label(&label).click();
+        h.run_steps(3);
+        assert!(h.state().dock.sequence_commands);
+        h.get_by_label(&label).click();
+        h.run_steps(3);
+        assert!(!h.state().dock.sequence_commands);
+    }
+
+    #[test]
+    fn the_sequence_numbers_its_bars_as_the_machine_numbers_its_blocks() {
+        // A red square wholly under a blue one (it sews nothing), a band,
+        // and a red square again.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="40mm" viewBox="0 0 100 40">
+            <rect id="under" x="8" y="8" width="10" height="10" fill="#c00000"/>
+            <rect id="over" x="5" y="5" width="16" height="16" fill="#0000c0"/>
+            <rect id="band" x="30" y="5" width="30" height="4" fill="#00a000"/>
+            <rect id="last" x="70" y="5" width="15" height="15" fill="#c00000"/>
+        </svg>"##;
+        let mut s = Studio::with_file(None, None);
+        s.set_document(zigzag::document::Document::from_svg(svg, "t", None).unwrap());
+        s.replan();
+        let names = s.doc.object_names();
+        let under = names.iter().position(|n| n == "under").unwrap();
+        let band = names.iter().position(|n| n == "band").unwrap();
+        assert_eq!(s.design.per_shape[under], 0, "covered: nothing to sew");
+        // No bar of its own for what the machine never sews: the bars are
+        // the machine's blocks, numbered as it numbers them.
+        let runs = s.sequence_runs();
+        assert_eq!(s.design.blocks.len(), 3);
+        assert_eq!(runs.len(), 3);
+        assert!(runs[0].members.contains(&under));
+        let at: Vec<_> = runs.iter().map(|r| r.at).collect();
+        assert_eq!(at, [Some((1, 1)), Some((2, 2)), Some((3, 3))]);
+        // The band as a satin in two threads: two blocks at the machine,
+        // one bar here, numbered for both, and what's after it numbered
+        // as the machine has it.
+        s.doc.shapes[band].params.kind = Some(Kind::Satin);
+        s.doc.shapes[band].params.colors = Some(vec![[0, 0xa0, 0], [0xe0, 0xc0, 0]]);
+        s.replan();
+        let runs = s.sequence_runs();
+        let blocks = s.design.blocks.len();
+        assert_eq!(blocks, 4, "{:?}", s.design.block_shapes);
+        assert_eq!(runs.len(), 3);
+        assert_eq!(runs[1].members, [band]);
+        assert_eq!(runs[1].at, Some((2, 3)));
+        assert_eq!(runs[2].at, Some((4, 4)));
+    }
+
+    #[test]
+    fn the_rows_show_where_zigzag_cuts_of_its_own_accord() {
+        use egui_kittest::kittest::Queryable;
+        // Two squares of one thread, far apart: a cut between them that
+        // nobody asked for.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="40mm" viewBox="0 0 100 40">
+            <rect id="one" x="5" y="5" width="12" height="12" fill="#c00000"/>
+            <rect id="two" x="80" y="5" width="12" height="12" fill="#c00000"/>
+        </svg>"##;
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1400.0, 1000.0))
+            .build_ui_state(
+                |ui, s: &mut Studio| s.frame(ui),
+                Studio::with_file(None, None),
+            );
+        let doc = zigzag::document::Document::from_svg(svg, "t", None).unwrap();
+        h.state_mut().set_document(doc);
+        h.state_mut().dock.active[PanelId::Objects.index()] = Some(PanelId::Sequence);
+        h.state_mut().replan();
+        h.run_steps(4);
+        let s = h.state();
+        assert_eq!(s.design.trim_count(), 1);
+        let first = s.design.sew_order[0];
+        let cuts = s.planned_cuts();
+        assert_eq!(cuts.iter().filter(|&&c| c).count(), 1);
+        assert!(cuts[first], "after the one sewn first");
+        // Said on its row (the mark is dim; nothing's set on the object).
+        let end = h.query_all_by_label("After this object").next().unwrap().rect();
+        h.hover_at(end.center());
+        h.run_steps(40);
+        assert!(h.query_by_label("ZigZag cuts the thread after this object").is_some());
+        assert_eq!(h.state().doc.shapes[first].params.trim, None);
+        // Set on the object: it's the object's now, not ZigZag's.
+        h.state_mut().doc.shapes[first].params.trim = Some(true);
+        h.state_mut().replan();
+        assert!(h.state().planned_cuts().iter().all(|&c| !c));
+    }
+
+    #[test]
+    fn a_trim_or_stop_set_on_a_row_is_in_the_plan_and_the_counts_and_undone_in_a_step() {
+        use egui_kittest::kittest::Queryable;
+        // Two squares of one thread, well apart: a cut of ZigZag's own.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="40mm" viewBox="0 0 100 40">
+            <rect id="one" x="5" y="5" width="12" height="12" fill="#c00000"/>
+            <rect id="two" x="70" y="5" width="12" height="12" fill="#c00000"/>
+        </svg>"##;
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1400.0, 1000.0))
+            .build_ui_state(
+                |ui, s: &mut Studio| s.frame(ui),
+                Studio::with_file(None, None),
+            );
+        let doc = zigzag::document::Document::from_svg(svg, "t", None).unwrap();
+        h.state_mut().set_document(doc);
+        h.state_mut().dock.active[PanelId::Objects.index()] = Some(PanelId::Sequence);
+        h.state_mut().replan();
+        h.run_steps(4);
+        // (What ZigZag cuts by itself here, if anything: the measure.)
+        let (own, shown) = (h.state().design.trim_count(), h.state().planned_cuts());
+        assert_eq!(shown.iter().filter(|&&c| c).count(), own);
+        assert_eq!(h.state().design.blocks.len(), 1);
+        let first = h.state().design.sew_order[0];
+        let second = h.state().design.sew_order[1];
+        // ZigZag's own cut, pointed at on either row: where it is (for
+        // the canvas's red point).
+        let cut = h.state().link_at(first, true);
+        assert!(matches!(cut, Some(Link::Cut(_))), "{cut:?}");
+        assert_eq!(h.state().link_at(second, false), cut);
+        assert_eq!(h.state().link_at(second, true), None, "the block's end");
+        // The Stitch panel is of the object selected: what a row sets
+        // shows there (they're the same settings).
+        h.state_mut().set_selection(&[first]);
+        h.run_steps(3);
+        fn boxed(h: &Harness<'_, Studio>, label: &str) -> Option<bool> {
+            use egui::accesskit::Toggled;
+            use egui_kittest::kittest::NodeT;
+            h.query_all_by_label(label)
+                .filter(|n| n.accesskit_node().role() == egui::accesskit::Role::CheckBox)
+                .filter_map(|n| n.accesskit_node().toggled())
+                .map(|t| t == Toggled::True)
+                .next()
+        }
+        fn pick(h: &mut Harness<'_, Studio>, place: &str, what: &str) {
+            use egui_kittest::kittest::NodeT;
+            h.query_all_by_label(place).next().unwrap().click();
+            h.run_steps(4);
+            // (The bar's, not the Stitch panel's box of the same name.)
+            h.query_all_by_label(what)
+                .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
+                .unwrap()
+                .click();
+            h.run_steps(4);
+            h.state_mut().plan_now();
+            h.run_steps(3);
+        }
+        // Trim After, on the first row: a cut in the plan (and so in the
+        // count under the list and along the bottom), the object's own
+        // (what the Stitch panel's box shows), and none of ZigZag's.
+        // (An agent's before, say: set by hand now, and so the person's.)
+        h.state_mut().doc.shapes[first].params.agent_set = Some(true);
+        pick(&mut h, "After this object", "Trim After");
+        assert_eq!(h.state().doc.shapes[first].params.agent_set, None);
+        assert_eq!(boxed(&h, "After"), Some(true), "in the Stitch panel too");
+        assert_eq!(boxed(&h, "Stop"), Some(false));
+        let s = h.state();
+        assert_eq!(s.doc.shapes[first].params.trim, Some(true));
+        assert_eq!(s.design.trim_count(), 1);
+        assert!(s.planned_cuts().iter().all(|&c| !c), "the object's now, not ZigZag's");
+        assert_eq!(s.undo.len(), 1);
+        // A stop as well: each its own (as the Stitch panel has them); a
+        // block more at the machine and in the list.
+        pick(&mut h, "After this object", "Stop");
+        let s = h.state();
+        let p = &s.doc.shapes[first].params;
+        assert_eq!((p.trim, p.stop), (Some(true), Some(true)));
+        assert_eq!(s.design.blocks.len(), 2);
+        assert_eq!(s.sequence_runs().len(), 2);
+        assert_eq!(s.undo.len(), 2);
+        // The stop off again (the lit one clicked): the cut stays.
+        pick(&mut h, "After this object", "Stop");
+        let s = h.state();
+        let p = &s.doc.shapes[first].params;
+        assert_eq!((p.trim, p.stop), (Some(true), None));
+        assert_eq!((s.design.blocks.len(), s.design.trim_count()), (1, 1));
+        // And the cut: nothing set, and sewn through again.
+        pick(&mut h, "After this object", "Trim After");
+        let s = h.state();
+        assert_eq!(s.doc.shapes[first].params.trim, None);
+        assert_eq!((s.design.trim_count(), s.planned_cuts()), (own, shown.clone()));
+        // Not cut after it, far as the next may be: by a jump (a run of
+        // its own, uncut), or by a run (sewn there, one piece of thread).
+        // One or the other, and not with a cut.
+        pick(&mut h, "After this object", "Jump to Next");
+        assert_eq!(boxed(&h, "After"), Some(false));
+        {
+            use egui_kittest::kittest::NodeT;
+            let shown: Vec<String> = h
+                .query_all_by_role(egui::accesskit::Role::ComboBox)
+                .filter_map(|n| n.accesskit_node().value())
+                .collect();
+            assert!(shown.iter().any(|v| v == "Jump"), "the Stitch panel's Connect: {shown:?}");
+        }
+        let s = h.state();
+        assert_eq!(s.doc.shapes[first].params.join, Some(Join::Jump));
+        assert_eq!(s.design.trim_count(), 0);
+        // (Nothing lit on the canvas for a jump: there's nothing of it
+        // to take in hand.)
+        assert_eq!((s.link_at(first, true), s.link_at(second, false)), (None, None));
+        assert!(s.planned_cuts().iter().all(|&c| !c));
+        pick(&mut h, "After this object", "Run to Next");
+        let s = h.state();
+        assert_eq!(s.doc.shapes[first].params.join, Some(Join::Run));
+        assert_eq!((s.design.trim_count(), s.design.blocks[0].runs.len()), (0, 1));
+        let way = s.link_at(first, true);
+        assert!(matches!(&way, Some(Link::Way(w)) if w.len() >= 2), "{way:?}");
+        pick(&mut h, "After this object", "Trim After");
+        let p = &h.state().doc.shapes[first].params;
+        assert_eq!((p.trim, p.join), (Some(true), None));
+        pick(&mut h, "After this object", "Jump to Next");
+        let p = &h.state().doc.shapes[first].params;
+        assert_eq!((p.trim, p.join), (None, Some(Join::Jump)));
+        pick(&mut h, "After this object", "Jump to Next");
+        let s = h.state();
+        assert_eq!(s.doc.shapes[first].params.join, None);
+        assert_eq!((s.design.trim_count(), s.planned_cuts()), (own, shown.clone()));
+        // A cut asked for before the second object (the Stitch panel's
+        // Trim Before) is the same cut: it's on the first's row, where
+        // the thread is cut, as set; and taken off from there.
+        h.state_mut().set_selection(&[second]);
+        h.run_steps(3);
+        h.get_by_label("Before").click();
+        h.run_steps(3);
+        h.state_mut().plan_now();
+        h.run_steps(3);
+        let s = h.state();
+        assert_eq!(s.doc.shapes[second].params.trim_before, Some(true));
+        assert_eq!(s.design.trim_count(), 1);
+        assert!(s.planned_cuts().iter().all(|&c| !c), "its own, not ZigZag's too");
+        let steps = s.undo.len();
+        let end = h.query_all_by_label("After this object").next().unwrap().rect();
+        h.hover_at(end.center());
+        h.run_steps(40);
+        assert!(h.query_by_label("The thread is cut after this object").is_some());
+        pick(&mut h, "After this object", "Trim After");
+        let s = h.state();
+        assert_eq!(s.doc.shapes[second].params.trim_before, None);
+        assert_eq!(s.doc.shapes[first].params.trim, None);
+        assert_eq!((s.design.trim_count(), s.planned_cuts()), (own, shown.clone()));
+        assert_eq!(s.undo.len(), steps + 1, "one step");
+        // Undone: the cut's asked for again.
+        h.state_mut().pending_history = Some(crate::app::History::Undo);
+        h.run_steps(3);
+        assert_eq!(h.state().doc.shapes[second].params.trim_before, Some(true));
+    }
+
+    #[test]
+    fn the_rows_show_where_zigzag_sews_on_of_its_own_accord() {
+        use egui_kittest::kittest::Queryable;
+        // Two squares of one thread near each other, in a document that sews
+        // across gaps that short: a connection nobody set (the canvas
+        // shows it, to take in hand).
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="40mm" viewBox="0 0 100 40">
+            <rect id="one" x="5" y="5" width="12" height="12" fill="#c00000"/>
+            <rect id="two" x="23" y="5" width="12" height="12" fill="#c00000"/>
+        </svg>"##;
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1400.0, 1000.0))
+            .build_ui_state(
+                |ui, s: &mut Studio| s.frame(ui),
+                Studio::with_file(None, None),
+            );
+        let mut doc = zigzag::document::Document::from_svg(svg, "t", None).unwrap();
+        doc.settings.connect_mm = 40.0;
+        h.state_mut().set_document(doc);
+        h.state_mut().dock.active[PanelId::Objects.index()] = Some(PanelId::Sequence);
+        h.state_mut().replan();
+        h.run_steps(4);
+        let (first, second) = {
+            let o = &h.state().design.sew_order;
+            (o[0], o[1])
+        };
+        let (a, b) = (h.state().doc.shapes[first].uid, h.state().doc.shapes[second].uid);
+        assert_eq!(h.state().design.trim_count(), 0);
+        let ways = h.state().connections();
+        assert_eq!(ways.iter().map(|c| c.uid).collect::<Vec<_>>(), [b], "to the second");
+        // On the first's row: sewn on from there (and no cut).
+        let made = h.state_mut().planned_after();
+        assert!(made.sewn.contains(&a) && !made.sewn.contains(&b));
+        assert!(made.cut.is_empty());
+        // Every object that sews has something said of its end: the
+        // second is the last sewn.
+        assert_eq!((made.end, made.change.len()), (Some(b), 0));
+        let end = h.query_all_by_label("After this object").next().unwrap().rect();
+        h.hover_at(end.center());
+        h.run_steps(40);
+        assert!(h.query_by_label("ZigZag sews the thread on to the next object").is_some());
+        // And the way it goes, for the canvas, from either row.
+        let way = h.state().link_at(first, true);
+        assert!(matches!(&way, Some(Link::Way(w)) if w.len() >= 2), "{way:?}");
+        assert_eq!(h.state().link_at(second, false), way);
+        // A cut set there: the object's, and no connection of ZigZag's.
+        h.state_mut().doc.shapes[first].params.trim = Some(true);
+        h.state_mut().replan();
+        h.run_steps(3);
+        let made = h.state_mut().planned_after();
+        assert!(made.sewn.is_empty() && made.cut.contains(&a), "cut there now (its own: shown as set)");
+    }
+
+    #[test]
+    fn a_command_set_on_a_row_leaves_the_list_as_it_is() {
+        use egui_kittest::kittest::Queryable;
+        // Four squares of one thread, drawn in an order that isn't the
+        // shortest way round them: ZigZag sews a, c, then the far two.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="40mm" viewBox="0 0 100 40">
+            <rect id="a" x="2" y="5" width="8" height="8" fill="#c00000"/>
+            <rect id="b" x="80" y="5" width="8" height="8" fill="#c00000"/>
+            <rect id="c" x="14" y="5" width="8" height="8" fill="#c00000"/>
+            <rect id="d" x="66" y="5" width="8" height="8" fill="#c00000"/>
+        </svg>"##;
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1400.0, 1000.0))
+            .build_ui_state(
+                |ui, s: &mut Studio| s.frame(ui),
+                Studio::with_file(None, None),
+            );
+        let doc = zigzag::document::Document::from_svg(svg, "t", None).unwrap();
+        h.state_mut().set_document(doc);
+        h.state_mut().dock.active[PanelId::Objects.index()] = Some(PanelId::Sequence);
+        h.state_mut().replan();
+        h.run_steps(4);
+        let sewn = |s: &Studio| -> Vec<String> {
+            let names = s.doc.object_names();
+            s.design.sew_order.iter().map(|&i| names[i].clone()).collect()
+        };
+        let was = sewn(h.state());
+        assert_eq!(was, ["a", "c", "d", "b"], "the shortest way, not as drawn");
+        // Run to Next on the second row (c): it's d it runs to, as
+        // listed, and the list is as it was. (An object with a command
+        // isn't moved about to shorten the way; left to that, its block
+        // would be sewn as drawn, and c followed by something else.)
+        h.query_all_by_label("After this object").nth(1).unwrap().click();
+        h.run_steps(4);
+        h.get_by_label("Run to Next").click();
+        h.run_steps(4);
+        h.state_mut().plan_now();
+        h.run_steps(3);
+        let s = h.state();
+        assert_eq!(sewn(s), was);
+        let c = s.doc.object_names().iter().position(|n| n == "c").unwrap();
+        assert_eq!(s.doc.shapes[c].params.join, Some(Join::Run));
+        assert_eq!(s.undo.len(), 1, "one step");
+        // The connection's there, from c to d, for the canvas to show.
+        let d = s.doc.object_names().iter().position(|n| n == "d").unwrap();
+        let way = s.link_at(c, true);
+        assert!(matches!(&way, Some(Link::Way(_))), "{way:?}");
+        assert_eq!(s.link_at(d, false), way);
+        // The same from the Stitch panel: d cut after, and the list as
+        // it was. (An object with a cut isn't moved about either.)
+        h.state_mut().set_selection(&[d]);
+        h.run_steps(3);
+        h.get_by_label("After").click();
+        h.run_steps(3);
+        h.state_mut().plan_now();
+        h.run_steps(3);
+        let s = h.state();
+        assert_eq!(sewn(s), was);
+        let d = s.doc.object_names().iter().position(|n| n == "d").unwrap();
+        assert_eq!(s.doc.shapes[d].params.trim, Some(true));
+        assert_eq!(s.undo.len(), 2, "one step more");
+        h.state_mut().pending_history = Some(crate::app::History::Undo);
+        h.run_steps(3);
+        // Undone: the order drawn, and sewn the shortest way again.
+        h.state_mut().pending_history = Some(crate::app::History::Undo);
+        h.run_steps(3);
+        h.state_mut().plan_now();
+        h.run_steps(3);
+        assert_eq!(sewn(h.state()), was);
+        assert!(h.state().doc.shapes.iter().all(|s| s.params.keep.is_none() && s.params.join.is_none()));
+    }
+
+    #[test]
+    fn a_texts_letters_say_what_the_thread_does_after_them() {
+        use zigzag::params::Link;
+        let mut s = Studio::with_file(None, None);
+        let r = s.run_mcp_call("add_text", &serde_json::json!({ "text": "CAMP", "size_mm": 15.0 }));
+        assert!(!r.is_error);
+        s.replan();
+        let text = 0;
+        let cuts = s.design.trim_count();
+        assert_eq!(cuts, 3, "a cut between each letter and the next, left to itself");
+        assert_eq!(s.doc.glyph_boxes(text).len(), 4);
+        let set = |s: &mut Studio, said: Vec<(usize, Link)>| {
+            s.doc.shapes[text].params.letters = (!said.is_empty()).then_some(said);
+            s.replan();
+            (s.design.trim_count(), s.design.blocks[0].runs.len())
+        };
+        let runs = s.design.blocks[0].runs.len();
+        // After the C, run on: one cut the fewer, and a run the fewer.
+        assert_eq!(set(&mut s, vec![(0, Link::Run)]), (cuts - 1, runs - 1));
+        // Jump: uncut, the pieces as they were.
+        assert_eq!(set(&mut s, vec![(0, Link::Jump)]), (cuts - 1, runs));
+        // Every letter run on: one piece of thread.
+        let all = (0..4).map(|k| (k, Link::Run)).collect();
+        assert_eq!(set(&mut s, all).0, 0);
+        // None said: as it was.
+        assert_eq!(set(&mut s, Vec::new()), (cuts, runs));
+        // Kept in the file.
+        s.doc.shapes[text].params.letters = Some(vec![(0, Link::Run), (2, Link::Trim)]);
+        let again = zigzag::document::Document::from_svg(&s.doc.to_svg().unwrap(), "t", None).unwrap();
+        assert_eq!(again.shapes[text].params.letters, Some(vec![(0, Link::Run), (2, Link::Trim)]));
+    }
+
+    #[test]
+    fn a_texts_row_opens_to_its_letters_each_with_a_place_for_the_thread_after_it() {
+        use egui_kittest::kittest::Queryable;
+        use zigzag::params::Link;
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1400.0, 1000.0))
+            .build_ui_state(|ui, s: &mut Studio| s.frame(ui), Studio::with_file(None, None));
+        let r = h.state_mut().run_mcp_call("add_text", &serde_json::json!({ "text": "CAMP", "size_mm": 15.0 }));
+        assert!(!r.is_error);
+        h.state_mut().replan();
+        h.run_steps(4);
+        if let Ok(to) = std::env::var("ZIGZAG_WRITE_TEXT_SVG") {
+            std::fs::write(to, h.state().doc.to_svg().unwrap()).unwrap();
+        }
+        let cuts = h.state().design.trim_count();
+        assert_eq!(cuts, 3);
+        // Shut: the text's one row, and no letters.
+        assert_eq!(h.query_all_by_label("After this letter").count(), 0);
+        let rows = h.state().object_rows().len();
+        h.get_by_label("Letters").click();
+        h.run_steps(4);
+        // Open: a row for each letter, in the order sewn, each saying the
+        // thread's cut after it; but the last, which the text's own row
+        // speaks for.
+        let visits = h.state().letter_visits(0);
+        let mut names: Vec<String> = visits.iter().map(|v| v.label.clone()).collect();
+        assert_eq!(visits.len(), 4, "{visits:?}");
+        assert!(visits[..3].iter().all(|v| v.after == LetterAfter::Cut), "{visits:?}");
+        assert_eq!(visits[3].after, LetterAfter::End);
+        names.sort();
+        assert_eq!(names, ["A", "C", "M", "P"]);
+        assert_eq!(h.state().object_rows().len(), rows + 4);
+        assert_eq!(h.query_all_by_label("After this letter").count(), 3);
+        // Run to Next on the first letter sewn: kept on the text, by the
+        // letter's place in it; a cut the fewer; one undo step.
+        let first = visits[0].glyph;
+        h.query_all_by_label("After this letter").next().unwrap().click();
+        h.run_steps(4);
+        h.get_by_label("Run to Next").click();
+        h.run_steps(4);
+        h.state_mut().plan_now();
+        h.run_steps(3);
+        let s = h.state();
+        assert_eq!(s.doc.shapes[0].params.letters, Some(vec![(first, Link::Run)]));
+        assert_eq!(s.design.trim_count(), cuts - 1);
+        assert_eq!(s.letter_visits(0)[0].after, LetterAfter::Sewn);
+        // The one set, clicked again: off, and cut as before.
+        h.query_all_by_label("After this letter").next().unwrap().click();
+        h.run_steps(4);
+        h.get_by_label("Run to Next").click();
+        h.run_steps(4);
+        h.state_mut().plan_now();
+        h.run_steps(3);
+        assert_eq!(h.state().doc.shapes[0].params.letters, None);
+        assert_eq!(h.state().design.trim_count(), cuts);
+        // The text is a text still.
+        assert!(h.state().doc.lettering(0).is_some_and(|t| t.text == "CAMP"));
+    }
+
+    #[test]
+    fn a_block_hidden_whole_keeps_its_bar_in_the_sequence() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="40mm" viewBox="0 0 100 40">
+            <rect id="a" x="5" y="5" width="10" height="10" fill="#c00000"/>
+            <rect id="b" x="25" y="5" width="10" height="10" fill="#0000c0"/>
+            <rect id="b2" x="25" y="20" width="10" height="10" fill="#0000c0"/>
+            <rect id="c" x="45" y="5" width="10" height="10" fill="#00a000"/>
+        </svg>"##;
+        let mut s = Studio::with_file(None, None);
+        s.set_document(zigzag::document::Document::from_svg(svg, "t", None).unwrap());
+        s.replan();
+        let at = |s: &Studio, n: &str| s.doc.object_names().iter().position(|m| m == n).unwrap();
+        let (a, b, b2, c) = (at(&s, "a"), at(&s, "b"), at(&s, "b2"), at(&s, "c"));
+        let runs = s.sequence_runs();
+        assert_eq!(runs.len(), 3);
+        // (Each row's end: the last of a block says the thread it changes
+        // to; the last of all, that it's the end.)
+        let made = s.planned_after();
+        let uid = |i: usize| s.doc.shapes[i].uid;
+        assert_eq!(made.change.get(&uid(a)), Some(&[0, 0, 0xc0]));
+        assert_eq!(made.change.len(), 2);
+        assert_eq!(made.end, Some(uid(c)));
+        let mut blue = runs[1].members.clone();
+        blue.sort();
+        assert_eq!(blue, [b.min(b2), b.max(b2)]);
+        s.dock_ui.sequence_listed =
+            runs.iter().flat_map(|r| &r.members).map(|&i| s.doc.shapes[i].uid).collect();
+        // The blue block hidden (its bar's eye): still a bar, where it was,
+        // in its thread, with both under it; not sewn, so not numbered.
+        // The blocks either side are the machine's first and second.
+        for i in [b, b2] {
+            s.doc.shapes[i].params.hide = Some(true);
+        }
+        s.replan();
+        let runs = s.sequence_runs();
+        assert_eq!(runs.len(), 3, "{:?}", runs.iter().map(|r| &r.members).collect::<Vec<_>>());
+        assert_eq!(runs[0].members, [a]);
+        assert_eq!(runs[1].members.len(), 2);
+        assert_eq!((runs[1].at, runs[1].color), (None, None));
+        assert_eq!(runs[1].hid, Some([0, 0, 0xc0]));
+        // Not a thread to load, nor a block at the machine (the bar along
+        // the bottom is of those).
+        assert_eq!(s.design_threads().len(), 2);
+        assert_eq!(s.design.blocks.len(), 2);
+        // The same list while the plan of it is still on its way.
+        let listed: Vec<usize> = runs.iter().flat_map(|r| r.members.clone()).collect();
+        let unplanned = s.color_runs_hid(&listed);
+        assert_eq!(unplanned.len(), 3);
+        assert_eq!(unplanned[1].2, Some([0, 0, 0xc0]));
+        assert_eq!((runs[2].members.clone(), runs[2].at), (vec![c], Some((2, 2))));
+        // One of a block hidden: listed in its block still, no bar more.
+        s.doc.shapes[b].params.hide = None;
+        s.replan();
+        let runs = s.sequence_runs();
+        assert_eq!(runs.len(), 3);
+        assert_eq!(runs[1].members.len(), 2);
+        assert_eq!(runs[1].at, Some((2, 2)));
+    }
+
+    #[test]
+    fn the_sequence_menu_moves_by_color_and_by_selection() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="40mm" viewBox="0 0 100 40">
+            <rect id="left" x="5" y="5" width="15" height="15" fill="#c00000"/>
+            <rect id="right" x="25" y="5" width="15" height="15" fill="#c00000"/>
+            <rect id="solo" x="45" y="5" width="15" height="15" fill="#00a000"/>
+            <rect id="other" x="65" y="5" width="15" height="15" fill="#0000c0"/>
+        </svg>"##;
+        let doc = zigzag::document::Document::from_svg(svg, "t", None).unwrap();
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1400.0, 1000.0))
+            .build_ui_state(
+                |ui, s: &mut Studio| s.frame(ui),
+                Studio::with_file(None, None),
+            );
+        h.state_mut().set_document(doc);
+        h.run_steps(4);
+        h.get_by_label("Sequence tab").click();
+        h.run_steps(3);
+        let order = |h: &Harness<'_, Studio>| h.state().names.clone();
+        let at = |h: &Harness<'_, Studio>, name: &str| {
+            h.state().names.iter().position(|n| n == name).unwrap()
+        };
+        let menu = |h: &mut Harness<'_, Studio>, item: &str| {
+            h.get_by_label("Sequence menu").click();
+            h.run_steps(2);
+            h.get_by_label(item).click();
+            h.run_steps(4);
+        };
+        // Back 1 Color: before the block before it.
+        let i = at(&h, "other");
+        h.state_mut().set_selection(&[i]);
+        h.run_steps(2);
+        menu(&mut h, "Back 1 Color");
+        assert_eq!(order(&h), ["left", "right", "other", "solo"]);
+        // Forward 1 Color: after the block after it.
+        let i = at(&h, "left");
+        h.state_mut().set_selection(&[i]);
+        h.run_steps(2);
+        menu(&mut h, "Forward 1 Color");
+        assert_eq!(order(&h), ["right", "other", "left", "solo"]);
+        // Sequence by Selection: one after another as selected, where the
+        // first of them sewn was.
+        let (a, b) = (at(&h, "solo"), at(&h, "right"));
+        h.state_mut().set_selection(&[a, b]);
+        h.run_steps(2);
+        menu(&mut h, "Sequence by Selection");
+        assert_eq!(order(&h), ["solo", "right", "other", "left"]);
+
+        // Collapse All: the color blocks alone; Expand All: their objects.
+        menu(&mut h, "Collapse All");
+        assert!(h.query_by_label("solo").is_none());
+        menu(&mut h, "Expand All");
+        assert!(h.query_by_label("solo").is_some());
+
+        // A bar's swatch: the thread picker, for everything it sews.
+        h.state_mut().set_selection(&[]);
+        h.run_steps(2);
+        assert!(h.state().picker.is_none());
+        h.get_by_label("Thread of block 2").click();
+        h.run_steps(3);
+        assert!(h.state().picker.is_some());
+        assert_eq!(h.state().sel_indices(), vec![at(&h, "right")]);
+    }
+
+    #[test]
     fn layers_in_sewing_order_list_and_drop_the_other_way_up() {
         use egui_kittest::kittest::NodeT;
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="40mm" viewBox="0 0 100 40">
@@ -5136,6 +7897,8 @@ mod tests {
                 |ui, s: &mut Studio| s.frame(ui),
                 Studio::with_file(None, None),
             );
+        // (Layers in front, as this is about its list.)
+        h.state_mut().dock.active[crate::dock::PanelId::Objects.index()] = Some(crate::dock::PanelId::Objects);
         h.state_mut().set_document(doc);
         h.run_steps(4);
         let order = |h: &Harness<'_, Studio>| h.state().names.clone();
@@ -5238,7 +8001,7 @@ mod tests {
                 .iter()
                 .map(|r| match r {
                     ObjRow::Group { members, part, .. } => (part.len(), members.len()),
-                    ObjRow::Item { .. } => (0, 0),
+                    ObjRow::Item { .. } | ObjRow::Letter { .. } => (0, 0),
                 })
                 .collect()
         };
@@ -5253,7 +8016,7 @@ mod tests {
             .into_iter()
             .filter_map(|r| match r {
                 ObjRow::Group { part, .. } => Some(part),
-                ObjRow::Item { .. } => None,
+                ObjRow::Item { .. } | ObjRow::Letter { .. } => None,
             })
             .collect();
         assert_eq!(listed, [vec![4, 3], vec![1, 0]]);
@@ -5273,7 +8036,7 @@ mod tests {
         // And the rows say so.
         let mut h = Harness::builder()
             .with_size(Vec2::new(300.0, 400.0))
-            .build_ui_state(|ui, s: &mut Studio| s.objects_body(ui), s);
+            .build_ui_state(|ui, s: &mut Studio| s.objects_body(ui, false), s);
         h.run_steps(3);
         assert_eq!(h.state().dock_ui.thumbs.len(), 3, "a picture for each row");
         // A click on a run's row selects that run, not the rest of the
@@ -5290,7 +8053,7 @@ mod tests {
                 .iter()
                 .filter_map(|r| match r {
                     ObjRow::Group { open, .. } => Some(*open),
-                    ObjRow::Item { .. } => None,
+                    ObjRow::Item { .. } | ObjRow::Letter { .. } => None,
                 })
                 .collect()
         };
@@ -5412,7 +8175,7 @@ mod tests {
             .build_ui_state(
                 |ui, s: &mut Studio| {
                     s.names = s.doc.object_names();
-                    s.objects_body(ui)
+                    s.objects_body(ui, false)
                 },
                 s,
             );
@@ -5627,6 +8390,8 @@ mod tests {
                 |ui, s: &mut Studio| s.frame(ui),
                 Studio::with_file(None, None),
             );
+        // (Layers in front, as this is about its list.)
+        h.state_mut().dock.active[crate::dock::PanelId::Objects.index()] = Some(crate::dock::PanelId::Objects);
         h.state_mut().set_document(doc);
         h.run_steps(4);
         // Longer than a double-click takes.
@@ -5775,10 +8540,9 @@ mod tests {
             "Corners",
             "Short stitches",
             "Auto split",
-            "Trim Before",
-            "Trim After",
+            "Before",
+            "After",
             "Remove overlaps",
-            "Connect gaps",
         ];
         assert!(h.query_by_label("Density").is_some());
         for name in advanced {
@@ -5786,10 +8550,8 @@ mod tests {
         }
         // Changed out of sight (by an agent, say): it shows, though Basic.
         h.state_mut().doc.shapes[0].params.lean = Some(4.0);
-        h.state_mut().doc.settings.connect_mm = 3.0;
         h.run_steps(3);
         assert!(h.query_by_label("Lean").is_some());
-        assert!(h.query_by_label("Connect gaps").is_some());
         assert!(h.query_by_label("Pull comp.").is_none());
         // Advanced: everything.
         // (Each panel says how many more it has, and where they're
@@ -6250,6 +9012,8 @@ mod tests {
                 |ui, s: &mut Studio| s.frame(ui),
                 Studio::with_file(Some(path), None),
             );
+        // (Layers in front, as this is about its list.)
+        h.state_mut().dock.active[crate::dock::PanelId::Objects.index()] = Some(crate::dock::PanelId::Objects);
         h.state_mut().select_index(Some(0));
         h.run_steps(8);
         // (Each panel's edge is at its foot: where one is says how tall
@@ -6311,6 +9075,55 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_from_before_the_sequence_panel_has_it_where_layers_is() {
+        let file = std::env::temp_dir()
+            .join(format!("zigzag-no-sequence-{}.json", std::process::id()));
+        std::fs::write(
+            &file,
+            r#"{"left":true,"right":true,"panels":{"Objects":{"place":"left"},"Agent":{"place":"left"},"Stitch":{"place":"right"}},"order":["Agent","Objects","Stitch","Transform"]}"#,
+        )
+        .unwrap();
+        let d = DockState::load_from(Some(file.clone()));
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(d.place_of(PanelId::Objects), Place::Left);
+        // A tab of Layers, in the dock Layers is in (not the one it would
+        // start in): shown, and parted from it, it's there.
+        assert_eq!(d.lead_of(PanelId::Sequence), PanelId::Objects);
+        assert_eq!(d.place_of(PanelId::Sequence), Place::Left);
+    }
+
+    #[test]
+    fn the_sequence_tab_is_as_tall_as_the_layers_list_was_made() {
+        let path =
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/badge.svg"));
+        let mut s = Studio::with_file(Some(path), Some(0));
+        s.dock.move_panel(PanelId::Objects, Place::Right, None);
+        s.dock.heights[PanelId::Objects.index()] = Some(243.0);
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1400.0, 900.0))
+            .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
+        // (Layers in front, as this is about its list.)
+        h.state_mut().dock.active[crate::dock::PanelId::Objects.index()] = Some(crate::dock::PanelId::Objects);
+        h.run_steps(8);
+        let edge = |h: &Harness<'_, Studio>, panel: &str| {
+            h.get_by_label(&format!("{panel} panel height")).rect()
+        };
+        let layers = edge(&h, "Layers");
+        // The Sequence tab is the same list as it's sewn: the panel stays
+        // the height its edge was dragged to (the panels under it don't
+        // move), though the list has a bar more for each color block.
+        h.state_mut().dock.active[PanelId::Objects.index()] = Some(PanelId::Sequence);
+        h.run_steps(8);
+        let sequence = edge(&h, "Sequence");
+        assert!(
+            (sequence.bottom() - layers.bottom()).abs() < 1.5,
+            "{} then {}",
+            layers.bottom(),
+            sequence.bottom()
+        );
+    }
+
+    #[test]
     fn a_set_height_holds_low_in_a_dock_and_near_all_of_a_panel_takes_all_of_it() {
         let path =
             std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/badge.svg"));
@@ -6322,6 +9135,8 @@ mod tests {
         let mut h = Harness::builder()
             .with_size(Vec2::new(1400.0, 900.0))
             .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
+        // (Layers in front, as this is about its list.)
+        h.state_mut().dock.active[crate::dock::PanelId::Objects.index()] = Some(crate::dock::PanelId::Objects);
         h.run_steps(8);
         let foot = |h: &Harness<'_, Studio>, panel: &str| {
             h.get_by_label(&format!("{panel} panel height"))
@@ -6440,10 +9255,13 @@ mod tests {
         d.join_tab(PanelId::Transform, PanelId::Stitch);
         assert!(!d.layers_sewing_order);
         d.layers_sewing_order = true;
+        assert!((d.sequence_commands, d.layers_commands) == (false, false));
+        (d.sequence_commands, d.layers_commands) = (true, false);
         d.heights[PanelId::Objects.index()] = Some(240.0);
         d.save();
         let e = DockState::load_from(Some(file.clone()));
         assert!(e.layers_sewing_order);
+        assert!((e.sequence_commands, e.layers_commands) == (true, false));
         assert_eq!(e.heights[PanelId::Objects.index()], Some(240.0));
         assert_eq!(e.heights[PanelId::Stitch.index()], None, "and the rest fit");
         assert_eq!(e.place_of(PanelId::Threads), Place::Float);
@@ -6703,7 +9521,32 @@ mod tests {
                 .unwrap()
                 .y0
         };
-        assert_eq!(top(&h, "Fill"), top(&h, "Motif"), "one row: the last one too");
+        // (The last ones under "…", which is in the row too.)
+        assert_eq!(top(&h, "Fill"), top(&h, "More Stitch Types"), "one row");
+        assert!(h.query_by_label("Motif").is_none());
+    }
+
+    #[test]
+    fn reset_panels_puts_the_docks_back_to_the_widths_they_start_at() {
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1400.0, 900.0))
+            .build_ui_state(
+                |ui, s: &mut Studio| s.frame(ui),
+                Studio::with_file(None, None),
+            );
+        h.run_steps(3);
+        // (The dock starts 8 points past where the canvas ends.)
+        let width = |h: &Harness<'_, Studio>| 1400.0 - (h.state().canvas_rect.max.x + 8.0);
+        assert!((width(&h) - crate::app::RIGHT_DOCK_START).abs() < 1.5, "{}", width(&h));
+        // Its edge dragged: wider, and it stays so.
+        // (Beside the Layers list, clear of the foot of any panel: there
+        // the few points of a panel's own edge, for its height, are on top.)
+        let edge = Pos2::new(h.state().canvas_rect.max.x + 8.0, 150.0);
+        drag(&mut h, edge, edge - Vec2::new(60.0, 0.0));
+        assert!(width(&h) > crate::app::RIGHT_DOCK_START + 40.0, "{}", width(&h));
+        h.state_mut().run_action(crate::commands::Action::ResetPanels);
+        h.run_steps(3);
+        assert!((width(&h) - crate::app::RIGHT_DOCK_START).abs() < 1.5, "{}", width(&h));
     }
 
     #[test]
@@ -6978,17 +9821,19 @@ mod tests {
 /// else a motif fill.
 fn motif_rows(fm: &mut Form, pr: &mut Params, pattern: bool) {
     let label = if pattern { tr("Pattern") } else { tr("Motif") };
-    // (A plain fill says nothing of patterns unless asked: Advanced.)
-    if pattern && !fm.advanced(pr.motif.is_some()) {
-        return;
-    }
     let Some(m) = design::shape_motif(pr) else {
-        fm.row(label, |ui, _| {
-            caption(
-                ui,
-                tr("None. Draw a small line, select it with this shape, and choose Object › Use as Motif."),
-            );
-        });
+        // A plain fill says nothing of patterns, Advanced or not: there's
+        // nothing here to change, and one's made from the Object menu. (A
+        // motif fill without its motif sews nothing, so that one says how
+        // it gets one.)
+        if !pattern {
+            fm.row(label, |ui, _| {
+                caption(
+                    ui,
+                    tr("None. Draw a small line, select it with this shape, and choose Object › Use as Motif."),
+                );
+            });
+        }
         return;
     };
     let mut remove = false;

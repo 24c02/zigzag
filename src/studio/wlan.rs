@@ -67,6 +67,10 @@ pub struct Sent {
     pub result: Result<Option<String>, String>,
 }
 
+/// The least time a search is shown as under way.
+const SEARCH_SHOWN: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 0 } else { 600 });
+
 /// What's known, as last heard.
 #[derive(Clone, Default)]
 pub struct Snap {
@@ -74,6 +78,8 @@ pub struct Snap {
     pub searching: Option<(usize, usize)>,
     /// A search has finished (so "none found" can be said).
     pub searched: bool,
+    /// How many addresses the last search looked at.
+    pub looked: usize,
     pub found: Vec<Found>,
     /// Those of `found` the last look didn't reach (their hosts): known
     /// from before, shown greyed, with Connect to ask one again.
@@ -188,6 +194,15 @@ impl Saved {
 /// its size in pixels.
 type ThumbKey = (u64, [u8; 3], u32);
 
+struct ThumbJob {
+    generation: u64,
+    key: ThumbKey,
+    design: Arc<zigzag::design::Design>,
+    opt: zigzag::formats::preview::PreviewOptions,
+    px: u32,
+    ctx: egui::Context,
+}
+
 pub struct WlanSend {
     pub open: bool,
     pub shared: Arc<Mutex<Snap>>,
@@ -236,8 +251,11 @@ pub struct WlanSend {
     /// The picture being drawn (on a thread: a big design takes a while),
     /// and the one that's done and not yet taken.
     thumb_drawing: std::cell::Cell<Option<ThumbKey>>,
+    thumb_gen: Arc<std::sync::atomic::AtomicU64>,
     #[allow(clippy::type_complexity)]
-    thumb_drawn: Arc<Mutex<Option<(ThumbKey, Option<egui::ColorImage>)>>>,
+    thumb_drawn: Arc<Mutex<Option<(u64, ThumbKey, Option<egui::ColorImage>)>>>,
+    /// Persistent coalescing `"send-picture"` worker channel.
+    thumb_worker: std::cell::RefCell<Option<std::sync::mpsc::Sender<ThumbJob>>>,
 }
 
 impl Default for WlanSend {
@@ -265,7 +283,9 @@ impl Default for WlanSend {
             address: String::new(),
             thumb: Default::default(),
             thumb_drawing: Default::default(),
+            thumb_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             thumb_drawn: Default::default(),
+            thumb_worker: Default::default(),
         }
     }
 }
@@ -552,6 +572,8 @@ impl WlanSend {
             s.searching = Some((0, 0));
             s.memory_newer.clear();
         }
+        let began = std::time::Instant::now();
+        let looked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let last = self.chosen.clone();
         let known: Vec<Found> = self.saved.iter().map(Saved::found).collect();
         let hidden = self.hidden.clone();
@@ -581,6 +603,7 @@ impl WlanSend {
                     })
                     .collect();
                 let found = w.find(&|k, of| {
+                    looked.store(of, std::sync::atomic::Ordering::Relaxed);
                     // (Not every address: a repaint each few is plenty.)
                     if k % 16 == 0 || k == of {
                         // (Threads finish out of order: the count never goes back.)
@@ -611,9 +634,17 @@ impl WlanSend {
                     )
                 })
                 .collect();
+            // (A network just searched answers again in a tenth of a
+            // second: every address already known to be empty. Shown
+            // searching a moment anyway, or Refresh looks to do nothing.)
+            if let Some(left) = SEARCH_SHOWN.checked_sub(began.elapsed()) {
+                std::thread::sleep(left);
+            }
+            let looked = looked.load(std::sync::atomic::Ordering::Relaxed);
             update(&mut |s| {
                 s.searching = None;
                 s.searched = true;
+                s.looked = looked;
                 // (One listed before, or connected to on another day,
                 // that didn't answer is off, asleep or away: kept, greyed.
                 // The search is one pass, so it's Connect that asks again.)
@@ -792,6 +823,7 @@ impl WlanSend {
     /// Use the simulated machine (or stop using it): for tests and capture
     /// mode in development builds only, so the window never offers it.
     #[cfg(any(test, debug_assertions))]
+    #[allow(dead_code)]
     pub fn use_sim(&mut self, on: bool, ctx: &egui::Context) {
         *self.shared.lock().unwrap() = Snap::default();
         if on {
@@ -1456,7 +1488,12 @@ impl Studio {
                 // (Drawn on a thread, the last one showing meanwhile: every
                 // stitch of a big design, at each change to it, isn't the
                 // frame's to wait for.)
-                if let Some((k, image)) = self.wlan.thumb_drawn.lock().unwrap().take() {
+                if let Some((g, k, image)) = self.wlan.thumb_drawn.lock().unwrap().take()
+                    && g == self
+                        .wlan
+                        .thumb_gen
+                        .load(std::sync::atomic::Ordering::Acquire)
+                {
                     if self.wlan.thumb_drawing.get() == Some(k) {
                         self.wlan.thumb_drawing.set(None);
                     }
@@ -1485,29 +1522,86 @@ impl Studio {
                         thread_mm: 0.45,
                         ..Default::default()
                     };
-                    let draw = {
-                        // (Shared: the closure is cloned for the fallback.)
-                        let design = Arc::new(self.design.clone());
-                        move || {
-                            zigzag::formats::preview::render_rgba(&design, &opt, px * THUMB_OVER)
-                                .ok()
-                                .map(|(w, h, rgba)| {
-                                    averaged(w as usize, h as usize, &rgba, THUMB_OVER as usize)
-                                })
-                        }
-                    };
+                    let generation = self
+                        .wlan
+                        .thumb_gen
+                        .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+                        + 1;
                     self.wlan.thumb_drawing.set(Some(key));
-                    let (drawn, ctx) = (self.wlan.thumb_drawn.clone(), ui.ctx().clone());
-                    let spawned = std::thread::Builder::new().name("send-picture".into()).spawn({
-                        let draw = draw.clone();
-                        move || {
-                            *drawn.lock().unwrap() = Some((key, draw()));
-                            ctx.request_repaint();
+                    let design = Arc::new(self.design.clone());
+                    let job = ThumbJob {
+                        generation,
+                        key,
+                        design: Arc::clone(&design),
+                        opt: opt.clone(),
+                        px,
+                        ctx: ui.ctx().clone(),
+                    };
+                    let mut worker = self.wlan.thumb_worker.borrow_mut();
+                    let sent = worker.as_ref().is_some_and(|tx| tx.send(job).is_ok());
+                    if !sent {
+                        let (tx, rx) = std::sync::mpsc::channel::<ThumbJob>();
+                        let drawn = self.wlan.thumb_drawn.clone();
+                        let gen_arc = self.wlan.thumb_gen.clone();
+                        let spawned = std::thread::Builder::new()
+                            .name("send-picture".into())
+                            .spawn(move || {
+                                while let Ok(mut job) = rx.recv() {
+                                    // Coalesce queued jobs so rapid edits only render the latest.
+                                    while let Ok(newer) = rx.try_recv() {
+                                        job = newer;
+                                    }
+                                    if gen_arc.load(std::sync::atomic::Ordering::Acquire)
+                                        != job.generation
+                                    {
+                                        continue;
+                                    }
+                                    let img = zigzag::formats::preview::render_rgba(
+                                        &job.design,
+                                        &job.opt,
+                                        job.px * THUMB_OVER,
+                                    )
+                                    .ok()
+                                    .map(|(w, h, rgba)| {
+                                        averaged(
+                                            w as usize,
+                                            h as usize,
+                                            &rgba,
+                                            THUMB_OVER as usize,
+                                        )
+                                    });
+                                    if gen_arc.load(std::sync::atomic::Ordering::Acquire)
+                                        == job.generation
+                                    {
+                                        *drawn.lock().unwrap() = Some((job.generation, job.key, img));
+                                        job.ctx.request_repaint();
+                                    }
+                                }
+                            });
+                        if spawned.is_ok() {
+                            let job = ThumbJob {
+                                generation,
+                                key,
+                                design,
+                                opt,
+                                px,
+                                ctx: ui.ctx().clone(),
+                            };
+                            let _ = tx.send(job);
+                            *worker = Some(tx);
+                        } else {
+                            // (No thread to be had: drawn here, as it was.)
+                            let img = zigzag::formats::preview::render_rgba(
+                                &design,
+                                &opt,
+                                px * THUMB_OVER,
+                            )
+                            .ok()
+                            .map(|(w, h, rgba)| {
+                                averaged(w as usize, h as usize, &rgba, THUMB_OVER as usize)
+                            });
+                            *self.wlan.thumb_drawn.lock().unwrap() = Some((generation, key, img));
                         }
-                    });
-                    // (No thread to be had: drawn here, as it was.)
-                    if spawned.is_err() {
-                        *self.wlan.thumb_drawn.lock().unwrap() = Some((key, draw()));
                     }
                 }
                 if let Some((_, Some(t))) = thumb.as_ref() {
@@ -1586,6 +1680,15 @@ impl Studio {
         let mut help_toggle = false;
         let mut permission = false;
         let mut again = false;
+        // The machine the window's for (the one designs are set up for),
+        // and another chosen in its place, or Settings asked for.
+        let here = self.doc.settings.machine.clone().or(self.machines.current.clone());
+        let name = here
+            .as_deref()
+            .and_then(|id| self.machines.find(id))
+            .map_or_else(|| tr("Machine").to_string(), |m| m.name.clone());
+        let mut choose: Option<String> = None;
+        let mut settings = false;
         let mut send_to: Option<Dest> = None;
         let mut connect: Option<String> = None;
         // A row's Send: sending or sent there, ready, or why not.
@@ -1670,9 +1773,11 @@ impl Studio {
                     );
                 });
             } else if none {
-                // The title, and under it, as links, what to check (folded)
-                // and, on a Mac for the network, the permission to look at.
-                // Refresh in the corner looks again.
+                // The machine by name, which is also the menu to change it
+                // (as a print window names the printer and lists the
+                // others); under it, that it wasn't found and, as links,
+                // what to check (folded) and, on a Mac for the network, the
+                // permission to look at. Refresh at the right looks again.
                 divide(ui);
                 again = slot(ui, across.max, true, |ui| {
                     let r = mark_tile(ui);
@@ -1681,10 +1786,43 @@ impl Studio {
                     two_line_block(
                         ui,
                         |ui| {
-                            ui.label(RichText::new(tr("No machine found")).size(13.0).strong());
+                            let resp = name_menu(ui, &name)
+                                .on_hover_text(tr("The machine to send to. Click to choose another"));
+                            egui::Popup::menu(&resp)
+                                // (Opening a brand doesn't close the list:
+                                // choosing does.)
+                                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                                .show(|ui| {
+                                    ui.set_width(NAME_MENU_W);
+                                    egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        choose =
+                                            self.machine_list(ui, "send", here.as_deref(), true);
+                                        ui.separator();
+                                        if ui
+                                            .selectable_label(false, tr("Machine Settings…"))
+                                            .on_hover_text(tr(
+                                                "Your machines: add one, change one, or take one off",
+                                            ))
+                                            .clicked()
+                                        {
+                                            settings = true;
+                                            ui.close();
+                                        }
+                                    });
+                                });
                         },
                         |ui| {
                             ui.spacing_mut().item_spacing.x = space::M;
+                            // (And how far it looked: a search that's over
+                            // at once still went to every address.)
+                            let none = if wifi && s.looked > 0 {
+                                tr!("0 of {n} found", n = s.looked)
+                            } else {
+                                tr("Not found").to_string()
+                            };
+                            ui.label(RichText::new(none).size(11.5).color(p.secondary))
+                                .on_hover_text(tr("Every address on this computer's network was asked whether it's a machine that takes designs. A network searched a moment ago answers at once."));
                             help_toggle = underlined_on(ui, tr("Instructions"), 0.0);
                             if wifi
                                 && cfg!(target_os = "macos")
@@ -1753,6 +1891,29 @@ impl Studio {
             if usb {
                 self.wlan.list_drives(&ctx);
             }
+        }
+        if let Some(id) = choose {
+            // Another machine: set up for it, and looked for as when the
+            // window opens (the last may not have been on Wi-Fi).
+            self.choose_machine(Some(&id));
+            // (One sent to another way, the Skitch by Bluetooth: its own
+            // window, in this one's place.)
+            if !self.sends_by_window() && self.sends_direct() {
+                self.wlan.open = false;
+                if !self.machine.open {
+                    self.toggle_machine_window();
+                }
+            }
+            let snap = self.wlan.snapshot();
+            if self.sends_wifi() && !snap.searched && snap.searching.is_none() {
+                self.wlan.search(&ctx);
+            }
+            if self.usb_format().is_some() {
+                self.wlan.list_drives(&ctx);
+            }
+        }
+        if settings {
+            self.open_settings(crate::settings::Section::Machines);
         }
         if help_toggle {
             self.wlan.page = Page::Help;
@@ -2623,6 +2784,50 @@ fn two_line_block(
     });
 }
 
+/// How wide the machine's menu is (as the Document panel's Machine menu:
+/// a brand opened doesn't widen it).
+const NAME_MENU_W: f32 = 280.0;
+
+/// The machine's name on the No machine found row, with an arrow after
+/// it: a menu's button, in the row's own type (a framed one would stand
+/// taller than the line). Shortened to leave the row's Refresh clear.
+fn name_menu(ui: &mut egui::Ui, name: &str) -> egui::Response {
+    const ARROW: f32 = 10.0;
+    const GAP: f32 = 4.0;
+    let p = pal_ui(ui);
+    let room = (ui.available_width() - SEND_W - ROW_GAP - GAP - ARROW).max(40.0);
+    let galley = egui::WidgetText::from(RichText::new(name).size(13.0).strong()).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        room,
+        egui::TextStyle::Body,
+    );
+    let size = Vec2::new(galley.size().x + GAP + ARROW, ui.available_height());
+    let (r, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    if resp.is_pointer_button_down_on() {
+        ui.painter().rect_filled(r.expand2(Vec2::new(4.0, 1.0)), 4.0, p.pressed);
+    } else if resp.hovered() {
+        ui.painter().rect_filled(r.expand2(Vec2::new(4.0, 1.0)), 4.0, p.hover);
+    }
+    let strong = ui.visuals().strong_text_color();
+    ui.painter().galley(
+        Pos2::new(r.left(), r.center().y - galley.size().y / 2.0),
+        galley,
+        strong,
+    );
+    crate::icons::paint(
+        ui.painter(),
+        egui::Rect::from_center_size(
+            Pos2::new(r.right() - ARROW / 2.0, r.center().y + 0.5),
+            Vec2::splat(ARROW),
+        ),
+        Icon::ChevronDown,
+        p.secondary,
+    );
+    resp
+}
+
 /// The machine's tile, as the design's picture's: a square of the
 /// window's color (on the grey panel) with the same rounded corners and
 /// border. Returns where its icon goes,
@@ -2973,7 +3178,59 @@ mod tests {
         h.state_mut().send_action();
         until(&mut h, "searched", |s| s.searched && s.drives_listed);
         assert!(h.state().wlan.snapshot().found.is_empty());
-        assert!(h.query_by_label("No machine found").is_some());
+        assert!(h.query_by_label("0 of 254 found").is_some());
+        // The machine it's looking for is named, and the name is the menu
+        // to change it: the machines ZigZag connects to (Wi-Fi, a USB
+        // cable, Bluetooth), not those that only take a file.
+        assert!(h.query_by_label("No machine found").is_none());
+        let name = h.state().machine_label().unwrap();
+        h.get_by_label(&name).click();
+        h.run_steps(3);
+        assert!(h.query_by_label("Brother").is_some());
+        assert!(h.query_by_label("Janome").is_none(), "nothing sent to there");
+        assert!(h.query_by_label("Any machine").is_none());
+        assert!(h.query_by_label("Machine Settings…").is_some());
+        let other = zigzag::machine::profile::builtin()
+            .iter()
+            .find(|m| {
+                crate::machines::window_link(m.link)
+                    && Some(&m.id) != h.state().doc.settings.machine.as_ref()
+                    && h.state().machines.brand_of(m) == "Brother"
+            })
+            .unwrap()
+            .clone();
+        if h.query_by_label(other.model()).is_none() {
+            h.get_by_label("Brother").click();
+            h.run_steps(3);
+        }
+        h.get_by_label(other.model()).click();
+        h.run_steps(4);
+        assert_eq!(h.state().doc.settings.machine.as_deref(), Some(other.id.as_str()));
+        assert!(h.state().wlan.open, "still the window: it sends to this one too");
+        assert!(h.query_by_label(&other.name).is_some(), "named on the row");
+        // One on Bluetooth is listed too: choosing it opens its window in
+        // this one's place.
+        let skitch = zigzag::machine::profile::builtin()
+            .iter()
+            .find(|m| m.link == Some("skitch"))
+            .unwrap()
+            .clone();
+        h.get_by_label(&other.name).click();
+        h.run_steps(3);
+        let brand = h.state().machines.brand_of(&skitch);
+        if h.query_by_label(skitch.model()).is_none() {
+            h.get_by_label(crate::machines::brand_shown(&brand)).click();
+            h.run_steps(3);
+        }
+        h.get_by_label(skitch.model()).click();
+        h.run_steps(4);
+        assert_eq!(h.state().doc.settings.machine.as_deref(), Some(skitch.id.as_str()));
+        assert!(!h.state().wlan.open);
+        assert!(h.state().machine.open, "the Skitch's window");
+        h.state_mut().machine.open = false;
+        h.state_mut().choose_machine(Some("brother-4x4-wlan"));
+        h.state_mut().send_action();
+        until(&mut h, "searched", |s| s.searched && s.drives_listed);
         assert!(
             h.query_by_label("Try Again").is_none(),
             "Refresh looks again"
@@ -2988,12 +3245,12 @@ mod tests {
         h.state_mut().wlan.page = Page::Permission;
         h.run_steps(2);
         assert!(h.query_by_label_contains("ZigZag's switch").is_some());
-        assert!(h.query_by_label("No machine found").is_none(), "its own page");
+        assert!(h.query_by_label_contains(" of 254 found").is_none(), "its own page");
         h.get_by_label("Back").click();
         // (The click, the slide back, and the window in its place again.)
         h.run_steps(4);
         assert_eq!(h.state().wlan.page, Page::Main);
-        assert!(h.query_by_label("No machine found").is_some());
+        assert!(h.query_by_label("0 of 254 found").is_some());
         // Typing an address is in Settings › Machines, under Connections.
         assert!(h.query_by_label("Add Machine").is_none());
         h.get_by_label("Connections").click();
@@ -3100,7 +3357,7 @@ mod tests {
         h.state_mut().send_action();
         until(&mut h, "listed", |s| s.drives_listed);
         h.run_steps(2);
-        assert!(h.query_by_label("No machine found").is_some());
+        assert!(h.query_by_label("Not found").is_some());
         // What to check is a page of its own, under Instructions.
         h.get_by_label("Instructions").click();
         h.run_steps(3);
@@ -3164,7 +3421,7 @@ mod tests {
         assert_eq!(s.missing, [SIM_HOST.to_string()]);
         assert!(s.none_live() && s.memory.is_empty());
         assert!(h.state().wlan_dest(&s).is_none());
-        assert!(h.query_by_label("No machine found").is_some());
+        assert!(h.query_by_label("0 of 254 found").is_some());
         h.get_by_label("Connect Simulated Brother").click();
         h.run_steps(2);
         until(&mut h, "asked", |s| s.looking_up.is_none());

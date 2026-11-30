@@ -223,6 +223,13 @@ impl TextSpec {
 /// keyboard caps, clock numerals and the like. A design that names one is
 /// still set in it.)
 pub fn font_families() -> Vec<String> {
+    static CACHE: std::sync::Mutex<Option<(usize, Vec<String>)>> = std::sync::Mutex::new(None);
+    let faces = svg::font_faces();
+    if let Some((n, ref v)) = *CACHE.lock().unwrap_or_else(|e| e.into_inner())
+        && n == faces
+    {
+        return v.clone();
+    }
     let db = svg::fontdb();
     let mut v: Vec<String> = db
         .faces()
@@ -231,13 +238,21 @@ pub fn font_families() -> Vec<String> {
         .collect();
     v.sort_by_key(|s| s.to_lowercase());
     v.dedup();
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((faces, v.clone()));
     v
 }
 
 /// A clean sans font for embroidery lettering, whatever's installed.
 pub fn default_font() -> String {
+    static CACHE: std::sync::Mutex<Option<(usize, String)>> = std::sync::Mutex::new(None);
+    let faces = svg::font_faces();
+    if let Some((n, ref f)) = *CACHE.lock().unwrap_or_else(|e| e.into_inner())
+        && n == faces
+    {
+        return f.clone();
+    }
     let fams = font_families();
-    for want in [
+    let chosen = [
         "Poppins",
         "Inter",
         "Arial",
@@ -245,14 +260,17 @@ pub fn default_font() -> String {
         "Liberation Sans",
         "DejaVu Sans",
         "FreeSans",
-    ] {
-        if let Some(f) = fams.iter().find(|f| f.eq_ignore_ascii_case(want)) {
-            return f.clone();
-        }
-    }
-    fams.into_iter()
-        .next()
-        .unwrap_or_else(|| "sans-serif".into())
+    ]
+    .into_iter()
+    .find_map(|want| {
+        fams.iter()
+            .find(|f| f.eq_ignore_ascii_case(want))
+            .cloned()
+    })
+    .or_else(|| fams.into_iter().next())
+    .unwrap_or_else(|| "sans-serif".into());
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((faces, chosen.clone()));
+    chosen
 }
 
 fn font_attrs(spec: &TextSpec) -> String {
@@ -459,17 +477,36 @@ impl TextSpec {
     fn parse_data(v: &str, text: String, color: [u8; 3], kind: Kind) -> TextSpec {
         let mut s = TextSpec {
             text,
+            font: String::new(),
+            size_mm: 8.0,
+            spacing_mm: 0.4,
+            arc_mm: 0.0,
+            bold: true,
+            italic: false,
             color,
             kind,
-            ..TextSpec::default()
+            leading: 1.5,
+            align: Align::Center,
+            h_scale: 100.0,
+            v_scale: 100.0,
+            case: Case::AsTyped,
+            path: None,
+            path_offset: 0.0,
+            path_flip: false,
+            kern: Vec::new(),
+            like: None,
         };
+        let mut has_font = false;
         for kv in v.split(';') {
             let Some((k, v)) = kv.split_once('=') else {
                 continue;
             };
             let num = v.parse::<f64>().ok().filter(|n| n.is_finite());
             match k {
-                "font" => s.font = v.to_string(),
+                "font" => {
+                    s.font = v.to_string();
+                    has_font = true;
+                }
                 "size" => s.size_mm = num.unwrap_or(s.size_mm).max(1.0),
                 "spacing" => s.spacing_mm = num.unwrap_or(0.0),
                 "arc" => s.arc_mm = num.unwrap_or(0.0),
@@ -494,6 +531,9 @@ impl TextSpec {
                 }
                 _ => {}
             }
+        }
+        if !has_font {
+            s.font = default_font();
         }
         s
     }
@@ -734,6 +774,12 @@ impl Document {
     }
 
     /// The lettering settings of shape `index`, if it's a lettering object.
+    /// Whether object `index` is lettering (editable text). Cheap: no
+    /// parse.
+    pub fn is_lettering(&self, index: usize) -> bool {
+        self.shapes.get(index).is_some_and(|s| self.lettering_ids.contains(&s.id))
+    }
+
     pub fn lettering(&self, index: usize) -> Option<TextSpec> {
         self.lettering_at(index, None)
     }
@@ -843,6 +889,169 @@ impl Document {
         self.set_lettering_placed(index, &new, Some(placed))
     }
 
+    /// Fast path for live typing / lettering edits: re-parse only this `<text>`
+    /// element wrapped in its root `<svg>` and ancestor `<g>` open tags instead
+    /// of re-parsing the entire document. Returns `Ok(true)` when applied, or
+    /// `Ok(false)` to fall back to `sync()` + full `import()`.
+    fn try_set_lettering_incremental(
+        &mut self,
+        index: usize,
+        spec: &TextSpec,
+        placed: Option<Affine>,
+    ) -> Result<bool> {
+        if self.renaming.is_some()
+            || self.xml.contains("<style")
+            || self.xml.contains(":style")
+            || self.xml.contains("<defs")
+            || self.xml.contains(":defs")
+            || self.xml.contains("<use")
+            || self.xml.contains("<!ENTITY")
+        {
+            return Ok(false);
+        }
+        if !crate::svg::font_lacks(&spec.font, &spec.text).is_empty()
+            || !crate::svg::font_lacks(&spec.font, &spec.case.apply(&spec.text)).is_empty()
+        {
+            return Ok(false);
+        }
+        let Some(s) = self.shapes.get(index) else {
+            return Ok(false);
+        };
+        let id = s.id.clone();
+        if id.is_empty()
+            || !self.lettering_ids.contains(&id)
+            || s.is_single_line()
+            || self
+                .removed_parts
+                .contains(&(id.clone(), crate::svg::Part::Fill))
+            || self.shapes.iter().filter(|sh| sh.id == id).count() != 1
+        {
+            return Ok(false);
+        }
+        let (range, el, mini, next_group) = {
+            let Ok(doc) = roxmltree::Document::parse(&self.xml) else {
+                return Ok(false);
+            };
+            let root = doc.root_element();
+            let (hw, hh) = self.settings.hoop;
+            if let Some((w, h)) = super::hoop_canvas(root)
+                && ((w - hw).abs() > 1e-6 || (h - hh).abs() > 1e-6)
+            {
+                return Ok(false);
+            }
+            if root.attribute("class").is_some() || has_clip_path(root) {
+                return Ok(false);
+            }
+            let Some(n) = doc.descendants().find(|n| {
+                n.is_element()
+                    && n.tag_name().name() == "text"
+                    && n.attribute("id") == Some(id.as_str())
+            }) else {
+                return Ok(false);
+            };
+            if n.attribute("class").is_some() || has_clip_path(n) {
+                return Ok(false);
+            }
+            let mut ancestors: Vec<(&str, &str)> = Vec::new();
+            let mut cur = n.parent_element();
+            while let Some(a) = cur {
+                if a == root {
+                    break;
+                }
+                if a.tag_name().name() != "g"
+                    || a.attribute("class").is_some()
+                    || has_clip_path(a)
+                {
+                    return Ok(false);
+                }
+                let Some((open, tag_name)) = open_tag(&self.xml[a.range()]) else {
+                    return Ok(false);
+                };
+                ancestors.push((open, tag_name));
+                cur = a.parent_element();
+            }
+            if cur != Some(root) {
+                return Ok(false);
+            }
+            ancestors.reverse();
+            let Some((root_open, root_name)) = open_tag(&self.xml[root.range()]) else {
+                return Ok(false);
+            };
+
+            let was = lettering_of(n, s).and_then(|l| l.glyph_scale());
+            let transform = placed
+                .or_else(|| {
+                    n.attribute("transform").map(|t| {
+                        let mut m = super::edit::parse_transform(t);
+                        if let Some((h, v)) = was {
+                            m = affine_mul(m, [1.0 / h, 0.0, 0.0, 1.0 / v, 0.0, 0.0]);
+                        }
+                        m
+                    })
+                })
+                .and_then(|m| {
+                    let same = m
+                        .iter()
+                        .zip(crate::geom::IDENTITY)
+                        .all(|(a, b)| (a - b).abs() < 1e-9);
+                    (!same).then(|| super::edit::fmt_matrix(m))
+                });
+            let mut range = n.range();
+            let mut arc_id = None;
+            if let Some(prev) = n.prev_sibling_element()
+                && prev.tag_name().name() == "path"
+                && prev
+                    .attribute("id")
+                    .is_some_and(|i| i.starts_with("tl-arc-"))
+            {
+                range.start = prev.range().start;
+                arc_id = prev.attribute("id").map(str::to_string);
+            }
+            let (arc_id, next_group) = match arc_id {
+                Some(a) => (a, self.next_group),
+                None => {
+                    let ng = self.next_group + 1;
+                    (format!("tl-arc-{ng}"), ng)
+                }
+            };
+            let el = spec.element(&id, &arc_id, transform.as_deref());
+            let mut mini = String::with_capacity(root_open.len() + el.len() + 128);
+            mini.push_str(root_open);
+            for &(open, _) in &ancestors {
+                mini.push_str(open);
+            }
+            mini.push_str(&el);
+            for &(_, name) in ancestors.iter().rev() {
+                mini.push_str("</");
+                mini.push_str(name);
+                mini.push('>');
+            }
+            mini.push_str("</");
+            mini.push_str(root_name);
+            mini.push('>');
+            (range, el, mini, next_group)
+        };
+        let Ok((mut new_shapes, mini_tree)) = svg::load_with_tree(mini.as_bytes()) else {
+            return Ok(false);
+        };
+        if new_shapes.len() != 1 || new_shapes[0].id != id || new_shapes[0].is_single_line() {
+            return Ok(false);
+        }
+        super::translate(&mut new_shapes, -self.offset);
+        let new_shape = new_shapes.pop().unwrap();
+        self.next_group = next_group;
+        self.xml.replace_range(range, &el);
+        self.rev = super::next_rev();
+        let s = &mut self.shapes[index];
+        s.geometry = new_shape.geometry;
+        s.origin = new_shape.origin;
+        s.params.kind = Some(spec.kind);
+        s.color = spec.color;
+        s.paint = spec.color;
+        self.text_trees.insert(id, std::sync::Arc::new(mini_tree));
+        Ok(true)
+    }
+
     /// [`Self::set_lettering`], put where `placed` says (its transform, less
     /// its glyph scale) instead of where it is.
     fn set_lettering_placed(
@@ -851,10 +1060,14 @@ impl Document {
         spec: &TextSpec,
         placed: Option<Affine>,
     ) -> Result<()> {
-        // (A lone space is allowed: the studio sets it while all the text
-        // is deleted mid-edit, so the frame and caret have an element.)
-        if spec.text.is_empty() || (spec.text.trim().is_empty() && spec.text != " ") {
+        // (Nor only spaces: a text element with no letters has no outline,
+        // and its object would be gone. The studio keeps the letters it
+        // had, hidden, while all of them are deleted mid-edit.)
+        if spec.text.trim().is_empty() {
             bail!("lettering can't be empty; delete the object instead");
+        }
+        if self.try_set_lettering_incremental(index, spec, placed)? {
+            return Ok(());
         }
         let uid = self
             .shapes
@@ -917,16 +1130,57 @@ impl Document {
         // Keep the stitch settings already in the id.
         let el = spec.element(&id, &arc_id, transform.as_deref());
         drop(doc);
+        let before = self.xml.clone();
         self.xml.replace_range(range, &el);
         let map = self.uid_map(&HashMap::new());
         self.import(&map)?;
-        if let Some(s) = self.shapes.iter_mut().find(|s| s.uid == uid) {
-            s.params.kind = Some(spec.kind);
-            s.color = spec.color;
-            s.paint = spec.color;
-        }
+        // (Text the font draws nothing for has no outline, and its object
+        // isn't there to give back: the document is put as it was, and
+        // the caller told, instead of the text vanishing.)
+        let Some(s) = self.shapes.iter_mut().find(|s| s.uid == uid) else {
+            self.xml = before;
+            self.import(&map)?;
+            bail!("the font draws nothing for that text");
+        };
+        s.params.kind = Some(spec.kind);
+        s.color = spec.color;
+        s.paint = spec.color;
         Ok(())
     }
+}
+
+/// The start tag `<name ...>` and its qualified tag name at the start of
+/// `slice`, or `None` if it is self-closing or malformed.
+fn open_tag(slice: &str) -> Option<(&str, &str)> {
+    if !slice.starts_with('<') {
+        return None;
+    }
+    let mut quote = None;
+    for (i, c) in slice.char_indices() {
+        match (quote, c) {
+            (None, '"' | '\'') => quote = Some(c),
+            (Some(q), c) if c == q => quote = None,
+            (None, '>') => {
+                let tag = &slice[..=i];
+                if tag.ends_with("/>") {
+                    return None;
+                }
+                let name_end = tag[1..]
+                    .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
+                    .unwrap_or(0);
+                let name = &tag[1..1 + name_end];
+                return (!name.is_empty()).then_some((tag, name));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn has_clip_path(n: roxmltree::Node) -> bool {
+    n.attribute("clip-path").is_some()
+        || n.attribute("style")
+            .is_some_and(|s| s.to_ascii_lowercase().contains("clip-path"))
 }
 
 /// The lettering settings recorded on a `<text>` element (`s` is its shape).
@@ -1095,9 +1349,7 @@ impl Document {
                 words.join("_")
             }
         );
-        for &k in members.iter().rev() {
-            self.delete(k)?;
-        }
+        self.delete_many(&members)?;
         // An Illustrator outline group left empty goes too.
         self.drop_empty_groups(|id| id == src)?;
         let j = self.add_lettering_named(&spec, (c.x / 10.0, c.y / 10.0), Some(&name))?;
@@ -1107,7 +1359,7 @@ impl Document {
     /// Remove groups chosen by `which` that draw nothing any more (a text's
     /// invisible baseline path doesn't count).
     fn drop_empty_groups(&mut self, which: impl Fn(&str) -> bool) -> Result<()> {
-        let ranges: Vec<std::ops::Range<usize>> = {
+        let mut ranges: Vec<std::ops::Range<usize>> = {
             let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
             doc.descendants()
                 .filter(|n| n.is_element() && n.tag_name().name() == "g")
@@ -1122,20 +1374,18 @@ impl Document {
                 .map(|n| n.range())
                 .collect()
         };
-        // Outermost first, then from the end back so ranges stay right.
-        let mut ranges: Vec<_> = ranges
-            .iter()
-            .filter(|r| {
-                !ranges
-                    .iter()
-                    .any(|o| o != *r && o.start <= r.start && r.end <= o.end)
-            })
-            .cloned()
-            .collect();
-        ranges.sort_by_key(|r| std::cmp::Reverse(r.start));
-        for r in ranges {
-            self.xml.replace_range(r, "");
+        if ranges.is_empty() {
+            return Ok(());
         }
+        // Keep outermost non-overlapping ranges only.
+        ranges.sort_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
+        let mut outer: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+        for r in ranges {
+            if outer.last().is_none_or(|(o, _)| r.start >= o.end) {
+                outer.push((r, String::new()));
+            }
+        }
+        self.xml = super::apply_edits(&self.xml, outer);
         Ok(())
     }
 
@@ -1851,5 +2101,148 @@ mod tests {
             n_paths,
             "arc path replaced, not duplicated"
         );
+    }
+
+    #[test]
+    fn incremental_set_lettering_matches_full_import_and_respects_style() {
+        // (a) Plain document without <style>/<defs>: incremental set_lettering
+        // produces the exact same Shape::geometry and GlyphBoxes as a fresh
+        // Document::from_svg(&doc.xml, ...).
+        let base = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+          <rect id="frame" x="0" y="0" width="100" height="100" fill="#eeeeee"/>
+        </svg>"##;
+        let mut doc = Document::from_svg(base, "t", None).unwrap();
+        let i = doc
+            .add_lettering(
+                &TextSpec {
+                    text: "C".into(),
+                    size_mm: 8.0,
+                    ..TextSpec::default()
+                },
+                (0.0, 0.0),
+            )
+            .unwrap();
+        let mut spec = doc.lettering(i).unwrap();
+        for (text, arc) in [("CA", 0.0), ("CAMP", 0.0), ("CAMP", 30.0)] {
+            spec.text = text.into();
+            spec.arc_mm = arc;
+            doc.set_lettering(i, &spec).unwrap();
+            let id = doc.shapes[i].id.clone();
+            assert!(
+                doc.text_trees.contains_key(&id),
+                "expected incremental path for {text:?} arc={arc}"
+            );
+            let fresh = Document::from_svg(&doc.xml, "t", None).unwrap();
+            assert_eq!(fresh.offset, doc.offset);
+            let j = fresh
+                .shapes
+                .iter()
+                .position(|s| s.id == id)
+                .expect("lettering present in fresh import");
+            match (&doc.shapes[i].geometry, &fresh.shapes[j].geometry) {
+                (
+                    Geometry::Fill {
+                        rings: r1,
+                        rule: rule1,
+                    },
+                    Geometry::Fill {
+                        rings: r2,
+                        rule: rule2,
+                    },
+                ) => {
+                    assert_eq!(rule1, rule2, "fill rule for {text:?} arc={arc}");
+                    assert_eq!(r1, r2, "geometry rings for {text:?} arc={arc}");
+                }
+                (
+                    Geometry::Stroke {
+                        lines: l1,
+                        width: w1,
+                    },
+                    Geometry::Stroke {
+                        lines: l2,
+                        width: w2,
+                    },
+                ) => {
+                    assert_eq!(l1, l2);
+                    assert!((w1 - w2).abs() < 1e-9);
+                }
+                (a, b) => panic!("geometry variant mismatch: {a:?} vs {b:?}"),
+            }
+            let (carets, boxes) = doc.carets_and_boxes(i);
+            assert_eq!(boxes, fresh.glyph_boxes(j), "glyph boxes for {text:?} arc={arc}");
+            assert_eq!(carets.at, fresh.carets(j).at, "carets for {text:?} arc={arc}");
+        }
+
+        // (b) When <style> is present in the SVG, incremental path is rejected
+        // and full import runs so stylesheet rules are respected.
+        let styled = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+          <style>text { letter-spacing: 6px; }</style>
+          <rect id="frame" x="0" y="0" width="100" height="100" fill="#eeeeee"/>
+        </svg>"##;
+        let mut sdoc = Document::from_svg(styled, "t", None).unwrap();
+        let si = sdoc
+            .add_lettering(
+                &TextSpec {
+                    text: "AB".into(),
+                    size_mm: 8.0,
+                    ..TextSpec::default()
+                },
+                (0.0, 0.0),
+            )
+            .unwrap();
+        let mut sspec = sdoc.lettering(si).unwrap();
+        sspec.text = "ABCD".into();
+        sdoc.set_lettering(si, &sspec).unwrap();
+        assert!(
+            sdoc.text_trees.is_empty(),
+            "style tag must fall back to full import"
+        );
+        let sfresh = Document::from_svg(&sdoc.xml, "t", None).unwrap();
+        let sj = sfresh
+            .shapes
+            .iter()
+            .position(|s| s.id == sdoc.shapes[si].id)
+            .unwrap();
+        assert_eq!(sdoc.glyph_boxes(si), sfresh.glyph_boxes(sj));
+        // Confirm the <style> letter-spacing rule actually widened the text
+        // compared to an unstyled document with the same spec.
+        let mut udoc = Document::from_svg(base, "t", None).unwrap();
+        let ui = udoc.add_lettering(&sspec, (0.0, 0.0)).unwrap();
+        let sw = svg::shapes_bounds(&sdoc.shapes[si..=si]).width();
+        let uw = svg::shapes_bounds(&udoc.shapes[ui..=ui]).width();
+        assert!(
+            sw > uw + 30.0,
+            "stylesheet letter-spacing should widen text: styled={sw} vs unstyled={uw}"
+        );
+    }
+
+    #[test]
+    fn set_lettering_syncs_single_line_stroke_width_and_unsynced_params() {
+        let mut d = Document::empty();
+        let mut spec = TextSpec {
+            text: "AB".into(),
+            font: "Hershey Sans".into(),
+            size_mm: 10.0,
+            kind: Kind::Satin,
+            ..TextSpec::default()
+        };
+        let i = d.add_lettering(&spec, (0.0, 0.0)).unwrap();
+        assert!(d.shapes[i].is_single_line());
+        // Mutate in-memory params without calling sync() first, simulating the
+        // Studio inspector changing stroke/satin width before typing, then
+        // clearing it back to default.
+        for (width, text) in [(Some(2.4), "ABC"), (None, "ABCD")] {
+            d.shapes[i].params.width = width;
+            spec.text = text.into();
+            d.set_lettering(i, &spec).unwrap();
+            let fresh = Document::from_svg(&d.xml, "t", None).unwrap();
+            assert_eq!(d.shapes[i].params, fresh.shapes[i].params);
+            match (&d.shapes[i].geometry, &fresh.shapes[i].geometry) {
+                (Geometry::Stroke { width: w1, .. }, Geometry::Stroke { width: w2, .. }) => {
+                    assert!((w1 - w2).abs() < 1e-9, "stale stroke width: {w1} vs {w2}");
+                }
+                (a, b) => panic!("expected stroke geometry, got {a:?} vs {b:?}"),
+            }
+        }
     }
 }

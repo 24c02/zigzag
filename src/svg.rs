@@ -502,40 +502,95 @@ pub fn font_like(family: &str) -> Option<FontLike> {
     like
 }
 
+/// Characters that are never drawn anyway: joiners, soft hyphens, variation selectors.
+fn is_unseen(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{fe00}'..='\u{fe0f}')
+}
+
 /// The characters of `text` that font `family` has no glyph for, each
 /// once, in order (none if the family itself isn't there: that's another
 /// matter). Such a character is drawn as the font's missing-character box
 /// (see `parse_tree`).
 pub fn font_lacks(family: &str, text: &str) -> Vec<char> {
+    let mut wanted: Vec<char> = Vec::new();
+    for c in text.chars() {
+        if !c.is_whitespace() && !c.is_control() && !is_unseen(c) && !wanted.contains(&c) {
+            wanted.push(c);
+        }
+    }
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    type Cache =
+        std::collections::HashMap<(usize, String), Option<std::collections::HashMap<char, bool>>>;
+    static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
     let db = fontdb();
+    let key = (db.len(), family.to_string());
+    let mut missing: Vec<char> = Vec::new();
+    {
+        let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = guard.get_or_insert_with(Default::default);
+        match cache.get(&key) {
+            Some(None) => return Vec::new(),
+            Some(Some(chars)) => {
+                let mut out = Vec::new();
+                for &c in &wanted {
+                    match chars.get(&c) {
+                        Some(&lacks) => {
+                            if lacks {
+                                out.push(c);
+                            }
+                        }
+                        None => missing.push(c),
+                    }
+                }
+                if missing.is_empty() {
+                    return out;
+                }
+            }
+            None => missing = wanted.clone(),
+        }
+    }
     let query = usvg::fontdb::Query {
         families: &[usvg::fontdb::Family::Name(family)],
         ..Default::default()
     };
-    let Some(id) = db.query(&query) else {
-        return Vec::new();
-    };
-    db.with_face_data(id, |data, idx| {
-        let Ok(face) = ttf_parser::Face::parse(data, idx) else {
-            return Vec::new();
-        };
-        let mut out: Vec<char> = Vec::new();
-        for c in text.chars() {
-            // (Not what's never drawn anyway: joiners, soft hyphens,
-            // variation selectors.)
-            let unseen = matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{fe00}'..='\u{fe0f}');
-            if !c.is_whitespace()
-                && !c.is_control()
-                && !unseen
-                && face.glyph_index(c).is_none()
-                && !out.contains(&c)
-            {
-                out.push(c);
-            }
+    let resolved: Option<Vec<(char, bool)>> = db.query(&query).and_then(|id| {
+        db.with_face_data(id, |data, idx| {
+            let face = ttf_parser::Face::parse(data, idx).ok()?;
+            Some(
+                missing
+                    .iter()
+                    .map(|&c| (c, face.glyph_index(c).is_none()))
+                    .collect(),
+            )
+        })
+        .flatten()
+    });
+    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let cache = guard.get_or_insert_with(Default::default);
+    if cache.len() > 256 {
+        cache.clear();
+    }
+    match resolved {
+        None => {
+            cache.insert(key, None);
+            Vec::new()
         }
-        out
-    })
-    .unwrap_or_default()
+        Some(results) => {
+            let entry = cache
+                .entry(key)
+                .or_insert_with(|| Some(std::collections::HashMap::new()));
+            let map = entry.get_or_insert_with(Default::default);
+            for (c, lacks) in results {
+                map.insert(c, lacks);
+            }
+            wanted
+                .into_iter()
+                .filter(|c| map.get(c).copied().unwrap_or(false))
+                .collect()
+        }
+    }
 }
 
 fn fonts_cell() -> &'static std::sync::RwLock<Option<std::sync::Arc<usvg::fontdb::Database>>> {
@@ -585,7 +640,11 @@ fn fontdb_if(may_have_text: bool) -> std::sync::Arc<usvg::fontdb::Database> {
 /// with text of its own). Errs towards yes: compressed data always could.
 fn bytes_may_have_text(data: &[u8]) -> bool {
     let has = |word: &[u8]| data.windows(word.len()).any(|w| w == word);
-    data.starts_with(&[0x1f, 0x8b]) || has(b"text") || has(b"image")
+    data.starts_with(&[0x1f, 0x8b])
+        || has(b"<text")
+        || has(b":text")
+        || has(b"<image")
+        || has(b":image")
 }
 
 pub fn parse_tree(data: &[u8]) -> Result<usvg::Tree> {
@@ -666,7 +725,7 @@ fn stand_in_chars(doc: &roxmltree::Document) -> std::collections::HashSet<char> 
     let db = fontdb();
     let mut keep = std::collections::HashSet::new();
     for (font, text) in named_fonts(doc) {
-        let seen = |c: &char| !c.is_whitespace() && !c.is_control();
+        let seen = |c: &char| !c.is_whitespace() && !c.is_control() && !is_unseen(*c);
         let here = db
             .query(&usvg::fontdb::Query {
                 families: &[usvg::fontdb::Family::Name(&font)],
@@ -954,7 +1013,16 @@ fn import_text(text: &usvg::Text, inherited: &Inherit, out: &mut Vec<Shape>) {
                 // a line was asked for, satin say, a narrow column.)
                 if matches!(
                     params.kind,
-                    Some(Kind::Fill | Kind::Contour | Kind::Applique | Kind::Meander | Kind::Ripple | Kind::Cross | Kind::Tartan)
+                    Some(
+                        Kind::Fill
+                            | Kind::Contour
+                            | Kind::Applique
+                            | Kind::Meander
+                            | Kind::Ripple
+                            | Kind::Cross
+                            | Kind::Tartan
+                            | Kind::Motif
+                    )
                 ) {
                     params.kind = Some(Kind::Run);
                 }
@@ -1180,22 +1248,22 @@ pub fn name_words(id: &str) -> Vec<String> {
 /// Readable labels for all shapes: name words, "Shape N" fallback, and an
 /// "(outline)" suffix for the stroke of an element that also has a fill.
 pub fn display_names(shapes: &[Shape]) -> Vec<String> {
+    let fill_ids: std::collections::HashSet<&str> = shapes
+        .iter()
+        .filter(|s| s.part == Part::Fill && !s.id.is_empty())
+        .map(|s| s.id.as_str())
+        .collect();
     shapes
         .iter()
-        .enumerate()
-        .map(|(i, s)| {
+        .map(|s| {
             let words = name_words(&s.label);
             let base = if words.is_empty() {
                 format!("Shape {}", s.uid + 1)
             } else {
                 words.join(" ")
             };
-            let has_fill_sibling = s.part == Part::Stroke
-                && !s.id.is_empty()
-                && shapes
-                    .iter()
-                    .enumerate()
-                    .any(|(j, o)| j != i && o.id == s.id && o.part == Part::Fill);
+            let has_fill_sibling =
+                s.part == Part::Stroke && !s.id.is_empty() && fill_ids.contains(s.id.as_str());
             if has_fill_sibling {
                 format!("{base} (outline)")
             } else {
@@ -1228,6 +1296,21 @@ mod tests {
         assert_eq!(name_words("wave 1 satin w=2.4"), vec!["wave", "1"]);
         assert_eq!(name_words("sun_fill_a_x3D_-30_#2"), vec!["sun"]);
         assert!(name_words("tl-12").is_empty());
+    }
+
+    #[test]
+    fn bytes_may_have_text_ignores_css_and_ids_and_catches_tags() {
+        assert!(!bytes_may_have_text(
+            br#"<svg><style type="text/css">.a{fill:red}</style><rect id="texture" width="10" height="10"/></svg>"#
+        ));
+        assert!(!bytes_may_have_text(
+            br#"<svg><path id="image_frame" d="M0 0 L10 10"/></svg>"#
+        ));
+        assert!(bytes_may_have_text(b"<svg><text>Hi</text></svg>"));
+        assert!(bytes_may_have_text(b"<svg><svg:text>Hi</svg:text></svg>"));
+        assert!(bytes_may_have_text(b"<svg><image href='a.svg'/></svg>"));
+        assert!(bytes_may_have_text(b"<svg><svg:image href='a.svg'/></svg>"));
+        assert!(bytes_may_have_text(&[0x1f, 0x8b, 0x08]));
     }
 }
 
@@ -1425,6 +1508,36 @@ mod added_fonts_tests {
                 assert!(d.stitch_count() > 5, "{font} {ch}");
             }
         }
+    }
+
+    #[test]
+    fn font_lacks_cache_is_case_sensitive() {
+        let db = fontdb();
+        let Some(exact) = db
+            .faces()
+            .filter_map(|f| f.families.first().map(|(name, _)| name.clone()))
+            .find(|name| name.to_lowercase() != *name)
+        else {
+            return;
+        };
+        let lower = exact.to_lowercase();
+        let missing = "\u{1F9E0}";
+        // Querying the wrong case first must not cache a None answer for the
+        // exact-case family, and vice versa.
+        let want_lower = db
+            .query(&usvg::fontdb::Query {
+                families: &[usvg::fontdb::Family::Name(&lower)],
+                ..Default::default()
+            })
+            .is_some();
+        let got_lower = font_lacks(&lower, missing);
+        let got_exact = font_lacks(&exact, missing);
+        let got_lower_again = font_lacks(&lower, missing);
+        if !want_lower {
+            assert!(got_lower.is_empty());
+            assert!(got_lower_again.is_empty());
+        }
+        assert_eq!(got_exact, vec!['\u{1F9E0}']);
     }
 }
 

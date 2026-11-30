@@ -3730,8 +3730,8 @@ SOFTWARE.
 ## MIT License
 
 Used by:
-- vectorcraft-geom 0.17.0
-- vectorcraft-trace 0.17.0
+- vectorcraft-geom 0.25.0
+- vectorcraft-trace 0.25.0
 
 ```
 MIT License
@@ -7787,4 +7787,4 @@ USE RESTRICTION:
 ```
 
 
-<!-- Cargo.lock: 90bd498b7a3bad2af28608112172aabdc6d3164faea6dc980982c01e4c7cbc9e -->
+<!-- Cargo.lock: 7bcc8f3966f4a8781b58a5f2934e901ea174ebd5f1ef1403c36aff99f6abe978 -->

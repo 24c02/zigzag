@@ -4399,16 +4399,15 @@ dependencies = [
 
 [[package]]
 name = "vectorcraft-geom"
-version = "0.17.0"
+version = "0.25.0"
 dependencies = [
  "kurbo 0.13.1",
  "serde",
- "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "vectorcraft-trace"
-version = "0.17.0"
+version = "0.25.0"
 dependencies = [
  "image",
  "kurbo 0.13.1",
@@ -5476,7 +5475,7 @@ dependencies = [
 
 [[package]]
 name = "zigzag"
-version = "0.1.14"
+version = "0.1.15"
 dependencies = [
  "anyhow",
  "base64",
@@ -5489,6 +5488,7 @@ dependencies = [
  "i_overlay",
  "kurbo 0.13.1",
  "libdbus-sys",
+ "miniz_oxide 0.8.9",
  "muda",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",

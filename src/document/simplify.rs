@@ -139,11 +139,16 @@ impl Document {
     /// (see [`weight`]), most first.
     pub fn threads(&self) -> Vec<([u8; 3], f64)> {
         let mut out: Vec<([u8; 3], f64)> = Vec::new();
+        let mut index: std::collections::HashMap<[u8; 3], usize> =
+            std::collections::HashMap::new();
         for s in self.shapes.iter().filter(|s| sewn(s)) {
             let w = weight(s);
-            match out.iter_mut().find(|(c, _)| *c == s.color) {
-                Some((_, total)) => *total += w,
-                None => out.push((s.color, w)),
+            match index.get(&s.color) {
+                Some(&i) => out[i].1 += w,
+                None => {
+                    index.insert(s.color, out.len());
+                    out.push((s.color, w));
+                }
             }
         }
         // (Stable, so threads that sew the same amount keep sewing order:
@@ -191,9 +196,9 @@ impl Document {
                 }
                 let Some((_, a, b)) = best else { break };
                 // (Sorted most first, so `a` sews at least as much as `b`.)
-                let (gone, _) = threads.remove(b);
+                let (gone, gone_weight) = threads.remove(b);
                 let stays = threads[a].0;
-                threads[a].1 += weight_of(&self.shapes, gone);
+                threads[a].1 += gone_weight;
                 for s in self.shapes.iter_mut().filter(|s| sewn(s)) {
                     if s.color == gone {
                         s.color = stays;
@@ -241,15 +246,6 @@ impl Document {
         report.threads = (before, self.threads().len());
         Ok(report)
     }
-}
-
-/// How much the objects in thread `c` sew.
-fn weight_of(shapes: &[Shape], c: [u8; 3]) -> f64 {
-    shapes
-        .iter()
-        .filter(|s| sewn(s) && s.color == c)
-        .map(weight)
-        .sum()
 }
 
 #[cfg(test)]

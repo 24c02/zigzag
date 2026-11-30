@@ -43,6 +43,21 @@ pub struct TraceUi {
 
 const PREVIEW: Vec2 = Vec2::new(380.0, 300.0);
 
+/// Of `n` thread colors, how many swatches the row under the picture
+/// shows, and how many more it says there are ("+87"): as many as fit in
+/// the picture's width.
+fn swatches_shown(n: usize) -> (usize, usize) {
+    let each = theme::LIST_SWATCH + space::XS;
+    let fit = (PREVIEW.x / each).floor() as usize;
+    if n <= fit {
+        (n, 0)
+    } else {
+        // (Room at the end for the count.)
+        let shown = fit.saturating_sub(3);
+        (shown, n - shown)
+    }
+}
+
 /// Draw SVG text into an image that fits `max` (for the preview).
 fn rasterize(svg: &str, max: Vec2) -> Option<egui::ColorImage> {
     use resvg::{tiny_skia, usvg};
@@ -254,7 +269,10 @@ impl Studio {
             .open(&mut open)
             .resizable(false)
             .collapsible(false)
-            .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 80.0))
+            // (Opens under the toolbar, in the middle; then it's wherever
+            // it's dragged, kept on screen.)
+            .pivot(egui::Align2::CENTER_TOP)
+            .default_pos(egui::pos2(ctx.content_rect().center().x, 80.0))
             .show(ctx, |ui| {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = space::M;
@@ -306,16 +324,29 @@ impl Studio {
                             Some(Err(e)) => e.clone(),
                             None => tr("Tracing…").into(),
                         };
-                        theme::caption(ui, line);
+                        // (No wider than the picture, however much there is to say
+                        // or however many colors a photo comes to: cut short,
+                        // whole on hover. The window is as wide as its widest
+                        // row, and a row of a hundred swatches was off the screen.)
+                        ui.allocate_ui(Vec2::new(PREVIEW.x, 14.0), |ui| {
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(line).size(11.0).color(p.secondary))
+                                    .truncate(),
+                            );
+                        });
                         // The thread colors (a row kept even while tracing, so nothing moves).
                         ui.horizontal(|ui| {
                             ui.set_min_height(theme::LIST_SWATCH);
                             ui.spacing_mut().item_spacing.x = space::XS;
                             if let Some(Ok(r)) = &t.result {
-                                for c in &r.colors {
+                                let (shown, more) = swatches_shown(r.colors.len());
+                                for c in &r.colors[..shown] {
                                     let (sw, _) = ui.allocate_exact_size(Vec2::splat(theme::LIST_SWATCH), egui::Sense::hover());
                                     ui.painter().rect_filled(sw, 3.0, Color32::from_rgb(c[0], c[1], c[2]));
                                     ui.painter().rect_stroke(sw, 3.0, egui::Stroke::new(1.0, p.separator), egui::StrokeKind::Inside);
+                                }
+                                if more > 0 {
+                                    theme::caption(ui, tr!("+{n}", n = more));
                                 }
                             }
                         });
@@ -477,6 +508,53 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         panic!("the trace never finished");
+    }
+
+    #[test]
+    fn a_photos_worth_of_colors_keeps_the_window_on_screen_and_it_can_be_moved() {
+        let dir = std::env::temp_dir().join(format!("tl-trace-wide-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = logo_png(&dir);
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1400.0, 1000.0))
+            .build_ui_state(
+                |ui, s: &mut Studio| s.frame(ui),
+                Studio::with_file(None, None),
+            );
+        h.state_mut().open_image(&png, Target::Open);
+        wait_for_trace(&mut h);
+        let window = |h: &Harness<'_, Studio>| {
+            h.ctx
+                .memory(|m| m.area_rect(egui::Id::unique("trace-image-window")))
+                .unwrap()
+        };
+        let few = window(&h);
+        // A photo: a hundred and one colors, and a long thing to say.
+        if let Some(Ok(r)) = h.state_mut().trace.as_mut().unwrap().result.as_mut() {
+            r.colors = (0..101).map(|k| [k as u8, 100, 200]).collect();
+        }
+        h.run_steps(3);
+        let many = window(&h);
+        assert!((many.width() - few.width()).abs() < 1.0, "{few:?} {many:?}");
+        assert!(many.left() >= 0.0 && many.right() <= 1400.0, "{many:?}");
+        assert!(h.query_by_label_contains("+").is_some(), "the rest are counted");
+        assert_eq!(swatches_shown(5), (5, 0));
+        let (shown, more) = swatches_shown(101);
+        assert!(shown < 101 && shown + more == 101);
+        // Dragged by its title, it goes where it's put.
+        let title = egui::pos2(many.center().x, many.top() + 12.0);
+        h.hover_at(title);
+        h.run_steps(1);
+        h.drag_at(title);
+        h.run_steps(1);
+        h.hover_at(title + Vec2::new(-200.0, 150.0));
+        h.run_steps(1);
+        h.drop_at(title + Vec2::new(-200.0, 150.0));
+        h.run_steps(2);
+        let moved = window(&h);
+        assert!((moved.left() - (many.left() - 200.0)).abs() < 2.0, "{many:?} {moved:?}");
+        assert!((moved.top() - (many.top() + 150.0)).abs() < 2.0, "{many:?} {moved:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

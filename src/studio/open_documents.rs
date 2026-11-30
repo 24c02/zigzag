@@ -42,6 +42,11 @@ pub fn on_arrival(wake: impl Fn() + Send + 'static) {
     }
 }
 
+/// Whether files have arrived and are waiting for the window to take them.
+pub fn has_pending() -> bool {
+    ARRIVED.lock().is_ok_and(|a| !a.is_empty())
+}
+
 /// The files that arrived since last time, in order.
 pub fn take() -> Vec<PathBuf> {
     ARRIVED

@@ -39,6 +39,7 @@ pub struct Stamp {
 
 struct Entry {
     stamp: Stamp,
+    px: u32,
     /// Of everything the picture shows (`fingerprint`).
     hash: u64,
     /// None: nothing to show (no points).
@@ -59,6 +60,7 @@ const MAX_PX: u32 = 96;
 pub struct Thumbs {
     entries: HashMap<Key, Entry>,
     frame: u64,
+    last_sweep: u64,
     /// Spent drawing pictures this frame.
     spent: Duration,
     /// Pictures drawn, ever (for tests, and for timing).
@@ -91,30 +93,35 @@ impl Thumbs {
         let fresh = self
             .entries
             .get(&key)
-            .is_some_and(|e| hold || e.stamp == stamp);
+            .is_some_and(|e| hold || (e.stamp == stamp && e.px == px));
         if !fresh {
-            let hash = fingerprint(shapes, px);
-            if let Some(e) = self.entries.get_mut(&key).filter(|e| e.hash == hash) {
-                e.stamp = stamp;
-            } else if self.spent < BUDGET {
-                // (The first of a frame is always drawn.)
-                let t = Instant::now();
-                let texture = render(shapes, px)
-                    .map(|img| ctx.load_texture("layer-thumb", img, egui::TextureOptions::LINEAR));
-                self.spent += t.elapsed();
-                self.drawn += 1;
-                self.entries.insert(
-                    key.clone(),
-                    Entry {
-                        stamp,
-                        hash,
-                        texture,
-                        used: frame,
-                    },
-                );
-            } else {
-                // Out of time: the old picture (if any) for a frame more.
+            if self.spent >= BUDGET {
+                // Out of time: skip hashing and keep the old picture (if any) for a frame more.
                 ctx.request_repaint();
+            } else {
+                let hash = fingerprint(shapes, px);
+                if let Some(e) = self.entries.get_mut(&key).filter(|e| e.hash == hash) {
+                    e.stamp = stamp;
+                    e.px = px;
+                } else {
+                    // (The first of a frame is always drawn.)
+                    let t = Instant::now();
+                    let texture = render(shapes, px).map(|img| {
+                        ctx.load_texture("layer-thumb", img, egui::TextureOptions::LINEAR)
+                    });
+                    self.spent += t.elapsed();
+                    self.drawn += 1;
+                    self.entries.insert(
+                        key.clone(),
+                        Entry {
+                            stamp,
+                            px,
+                            hash,
+                            texture,
+                            used: frame,
+                        },
+                    );
+                }
             }
         }
         if let Some(e) = self.entries.get_mut(&key) {
@@ -145,8 +152,10 @@ impl Thumbs {
         }
         self.frame = frame;
         self.spent = Duration::ZERO;
-        if frame % KEEP_FRAMES == 0 {
-            self.entries.retain(|_, e| e.used + KEEP_FRAMES >= frame);
+        if frame.saturating_sub(self.last_sweep) >= KEEP_FRAMES {
+            self.last_sweep = frame;
+            self.entries
+                .retain(|_, e| frame.saturating_sub(e.used) <= KEEP_FRAMES);
         }
     }
 
@@ -483,6 +492,36 @@ mod tests {
             frames(&ctx, &mut t, &many, stamp, false, 1);
         }
         assert_eq!(t.drawn, many.len(), "and the rest follow");
+    }
+
+    #[test]
+    fn dpi_change_rerenders_even_when_stamp_is_unchanged() {
+        let s = shapes(&svg(r##"<path id="a" fill="#e01020" d="M0 0H10V10H0Z"/>"##));
+        let mut t = Thumbs::default();
+        let ctx = egui::Context::default();
+        let stamp = Stamp { rev: 1, plans: 1 };
+        ctx.set_pixels_per_point(1.0);
+        frames(&ctx, &mut t, &s, stamp, false, 2);
+        assert_eq!(t.drawn, 1);
+        // Moving to a HiDPI monitor changes `px` without changing `stamp`.
+        ctx.set_pixels_per_point(2.0);
+        frames(&ctx, &mut t, &s, stamp, false, 2);
+        assert_eq!(t.drawn, 2, "must re-render at the new DPI");
+    }
+
+    #[test]
+    fn sweep_evicts_unused_entries_even_if_modulo_frame_was_missed() {
+        let s = shapes(&svg(
+            r##"<path id="a" fill="#e01020" d="M0 0H10V10H0Z"/><path id="b" fill="#1020e0" d="M20 0H30V10H20Z"/>"##,
+        ));
+        let mut t = Thumbs::default();
+        let ctx = egui::Context::default();
+        let stamp = Stamp { rev: 1, plans: 1 };
+        frames(&ctx, &mut t, &s, stamp, false, 1);
+        assert_eq!(t.len(), 2);
+        // Jump straight to a frame past KEEP_FRAMES that is NOT a multiple of KEEP_FRAMES.
+        t.tick(t.frame + KEEP_FRAMES + 13);
+        assert_eq!(t.len(), 0, "stale thumbnails should be swept even when modulo frame is skipped");
     }
 
     /// How long pictures take (`cargo test --release --features gui thumb_timing -- --ignored --nocapture`).

@@ -39,6 +39,10 @@ pub struct InStitch {
 /// Command bits (pyembroidery/pystitch values, as used by Respira).
 pub const MOVE: u32 = 0x10;
 pub const TRIM: u32 = 0x20;
+/// A move the thread's carried over uncut, for snipping by hand (an
+/// object's `join=jump`): locked at both ends like a cut. Ours, not
+/// Respira's: no design of its makes one.
+pub const TIE: u32 = 0x40;
 pub const END: u32 = 0x100;
 
 #[derive(Clone, Debug)]
@@ -107,6 +111,8 @@ fn stitches_counted(d: &Design) -> (Vec<InStitch>, Vec<u32>) {
             if !out.is_empty() {
                 let mut cmd = if ri > 0 && run.trim_before {
                     MOVE | TRIM
+                } else if ri > 0 && !d.stitch_shapes.is_empty() {
+                    MOVE | TIE
                 } else {
                     MOVE
                 };
@@ -115,7 +121,7 @@ fn stitches_counted(d: &Design) -> (Vec<InStitch>, Vec<u32>) {
                 // ends a thread, and the data, on a stitch; after a lone
                 // long move it would write neither.
                 if let Some(prev) = out.pop_if(|s| s.cmd & MOVE != 0) {
-                    cmd |= prev.cmd & TRIM;
+                    cmd |= prev.cmd & (TRIM | TIE);
                     count.pop();
                 }
                 out.push(InStitch {
@@ -268,6 +274,21 @@ pub fn encode_stitches(ss: &[InStitch]) -> PenData {
                 locks(&mut out, px, py, lock_direction(ss, i - 1, false));
                 tag(&out, i.saturating_sub(1), color);
                 push(&mut out, x, y, 0, FEED | CUT);
+                locks(&mut out, x, y, lock_direction(ss, i, true));
+                tag(&out, i, color);
+                px = x;
+                py = y;
+                i += 1;
+                continue;
+            }
+            // A short move left uncut on purpose: locked at both ends all
+            // the same, so the thread between can be snipped. (A long one
+            // is cut, above: the machine feeds no further with the thread
+            // in.)
+            if !first && cmd & TIE != 0 {
+                locks(&mut out, px, py, lock_direction(ss, i - 1, false));
+                tag(&out, i.saturating_sub(1), color);
+                push(&mut out, x, y, 0, FEED);
                 locks(&mut out, x, y, lock_direction(ss, i, true));
                 tag(&out, i, color);
                 px = x;

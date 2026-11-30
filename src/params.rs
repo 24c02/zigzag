@@ -22,6 +22,8 @@
 //!   colors=LIST  multicolor satin: thread colors across the column (RRGGBB+RRGGBB…)
 //!   sett=LIST  tartan stripes: COLOR:MM+COLOR:MM… (mirrored to a symmetric sett)
 //!   cell=MM    cross-stitch cell size
+//!   fade=PCT   fill: the rows open up across the shape, to bare cloth at 100
+//!              (negative: from the other side)
 //!   ss=0|1     short stitches on tight satin curves
 //!   lean=DEG   satin stitches lean this far from square across (−60 to 60)
 //!   even=0|1   satin zigzag: 1 shares each step between the stitch over and the
@@ -46,6 +48,8 @@
 //!              overrides an inherited request and leaves automatic planning
 //!   trim       cut the thread after this object
 //!   stop       pause the machine after this object (add foam, trim appliqué)
+//!   keep=1     sewn where it's listed (objects of one thread that don't overlap
+//!              are otherwise sewn the shortest way round)
 //! A `stroke.` prefix (e.g. `stroke.run`) applies a token only to the stroke of
 //! an element that has both a fill and a stroke; that element's unprefixed
 //! tokens are its fill's alone.
@@ -154,6 +158,65 @@ pub mod underlay {
 /// The most a satin's stitches can lean from square across, degrees.
 pub const MAX_LEAN: f64 = 60.0;
 
+/// How the thread gets from an object to the next one in its color
+/// block when it's told not to be cut there (as the connectors of
+/// Wilcom's EmbroideryStudio and Hatch: a jump, or a travel run).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Join {
+    /// The needle is carried there without sewing: a loose thread across
+    /// the cloth, tied at both ends, to be snipped by hand.
+    Jump,
+    /// Sewn straight there with running stitches: it shows, unless what's
+    /// sewn later covers it.
+    Run,
+}
+
+/// What the thread does on leaving one letter of a text for another,
+/// said of that letter (a text's `letters` setting): cut, or not cut and
+/// on to the next by a jump or a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Link {
+    Trim,
+    Jump,
+    Run,
+}
+
+impl Link {
+    fn code(self) -> char {
+        match self {
+            Link::Trim => 't',
+            Link::Jump => 'j',
+            Link::Run => 'r',
+        }
+    }
+
+    fn of(c: char) -> Option<Link> {
+        match c {
+            't' => Some(Link::Trim),
+            'j' => Some(Link::Jump),
+            'r' => Some(Link::Run),
+            _ => None,
+        }
+    }
+}
+
+impl Join {
+    pub fn parse(s: &str) -> Option<Join> {
+        match s {
+            "jump" => Some(Join::Jump),
+            "run" => Some(Join::Run),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Join::Jump => "jump",
+            Join::Run => "run",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Params {
     pub kind: Option<Kind>,
@@ -209,6 +272,11 @@ pub struct Params {
     pub sett: Option<Vec<([u8; 3], f64)>>,
     /// Cross-stitch cell size, mm.
     pub cell: Option<f64>,
+    /// A fill that fades: its rows open up across the shape, from its
+    /// spacing on one side to bare cloth on the other at 100 (percent;
+    /// negative: from the other side; 0: not at all, said outright, as an
+    /// object in a group that fades does). See [`crate::stitch::fill::FillParams::fade`].
+    pub fade: Option<f64>,
     /// A motif (see [`crate::stitch::motif`]): its lines, mm, each a list
     /// of points; laid out from their top-left corner. On a fill, a
     /// patterned fill; on a motif fill, what's repeated. `motif=X:Y+X:Y`,
@@ -227,6 +295,20 @@ pub struct Params {
     pub via: Option<Vec<(f64, f64)>>,
     /// Cut the thread after this object, whatever comes next.
     pub trim: Option<bool>,
+    /// Don't cut after this object: the thread goes on to the next one in
+    /// its color block, however far, by a jump or a run (see [`Join`]).
+    /// A cut asked for (here, or before the next object) or a stop wins.
+    /// `join=jump`, `join=run` in an id.
+    pub join: Option<Join>,
+    /// The cut, stop or join said of this object was set by an agent,
+    /// not by hand: the lists show it as they show what ZigZag decides
+    /// (an agent's choices are automatic ones, made for the person).
+    /// Cleared when any of them is set by hand. `set=agent` in an id.
+    pub agent_set: Option<bool>,
+    /// A text's letters that say what the thread does after them (see
+    /// [`Link`]): each by its place among the text's glyphs, from 0.
+    /// The rest are left to the planner. `letters=0t+2j` in an id.
+    pub letters: Option<Vec<(usize, Link)>>,
     /// Force a cut before this object; false/None lets the planner decide.
     pub trim_before: Option<bool>,
     /// Hidden: not shown and not sewn (its stitch settings are kept for
@@ -238,6 +320,10 @@ pub struct Params {
     pub lock: Option<bool>,
     /// Pause the machine after this object (same thread, new color block).
     pub stop: Option<bool>,
+    /// Sewn where it's listed: put there by hand (in the Sequence panel),
+    /// so the shortest way round the objects of its thread leaves it be.
+    /// `keep=1` in an id.
+    pub keep: Option<bool>,
 }
 
 /// Fabric presets: the defaults every stitch setting falls back to. Picking the
@@ -444,6 +530,12 @@ impl Params {
     pub fn underlay_on(&self) -> bool {
         self.underlay.unwrap_or(defaults::UNDERLAY)
     }
+    /// A fill is sewn over underlay: asked for, and it doesn't fade (an
+    /// edge walk or rows under one that does would show through where it
+    /// opens up, as an outline round bare cloth).
+    pub fn fill_underlay_on(&self) -> bool {
+        self.underlay_on() && self.fill_fade() == 0.0
+    }
     pub fn short_stitches_on(&self) -> bool {
         self.short_stitches.unwrap_or(defaults::SHORT_STITCHES)
     }
@@ -467,6 +559,21 @@ impl Params {
     }
     pub fn satin_style(&self) -> crate::stitch::satin::SatinStyle {
         self.style.unwrap_or_default()
+    }
+    /// How far a fill fades, −1 to 1 (0: not at all; see [`Params::fade`]).
+    /// A fill's alone: a satin or a motif fill that kept the setting from
+    /// when it was one sews solid, also where part of it is filled instead
+    /// (what's under it is cut away as under any of its kind).
+    pub fn fill_fade(&self) -> f64 {
+        if !matches!(self.kind, None | Some(Kind::Fill)) {
+            return 0.0;
+        }
+        self.fade.unwrap_or(0.0).clamp(-100.0, 100.0) / 100.0
+    }
+    /// A fill's stitches hide what's sewn beneath them: no further apart
+    /// than `within` (mm), and not opened up by a fade.
+    pub fn fill_hides(&self, f: &Fabric, within: f64) -> bool {
+        self.fill_spacing(f) <= within && self.fill_fade() == 0.0
     }
     /// Cross-stitch cell, mm.
     pub fn cross_cell(&self) -> f64 {
@@ -536,16 +643,22 @@ impl Params {
             colors: child.colors.clone().or_else(|| self.colors.clone()),
             sett: child.sett.clone().or_else(|| self.sett.clone()),
             cell: child.cell.or(self.cell),
+            fade: child.fade.or(self.fade),
             motif: child.motif.clone().or_else(|| self.motif.clone()),
             tile: child.tile.or(self.tile),
             layout: child.layout.or(self.layout),
             // (An object's own: not every object of a group it's set on.)
             via: child.via.clone(),
+            agent_set: child.agent_set,
+            letters: child.letters.clone(),
             trim: child.trim.or(self.trim),
+            join: child.join.or(self.join),
             trim_before: child.trim_before.or(self.trim_before),
             hide: child.hide.or(self.hide),
             lock: child.lock.or(self.lock),
             stop: child.stop.or(self.stop),
+            // (An object's own, as its place in the order is.)
+            keep: child.keep,
         }
     }
 
@@ -660,6 +773,7 @@ impl Params {
             "trimbefore" => self.trim_before = flag,
             "hide" => self.hide = flag.filter(|&on| on),
             "lock" => self.lock = flag.filter(|&on| on),
+            "keep" => self.keep = flag.filter(|&on| on),
             "spiral" => self.spiral = flag,
             "style" => self.style = crate::stitch::satin::SatinStyle::parse(v),
             "colors" => {
@@ -678,6 +792,9 @@ impl Params {
                 self.sett = st.filter(|s| !s.is_empty());
             }
             "cell" => self.cell = num.filter(|v| *v >= 1.0),
+            // (`fade=0` is kept: it's how an object in a group that fades
+            // says it doesn't.)
+            "fade" => self.fade = num.map(|v| v.clamp(-100.0, 100.0)),
             "motif" => self.motif = parse_motif(v),
             "tile" => {
                 self.tile = v.split_once(':').and_then(|(w, h)| {
@@ -686,6 +803,18 @@ impl Params {
                 })
             }
             "layout" => self.layout = crate::stitch::motif::Layout::parse(v),
+            "join" => self.join = Join::parse(v),
+            "set" => self.agent_set = (v == "agent").then_some(true),
+            "letters" => {
+                let said: Vec<(usize, Link)> = v
+                    .split('+')
+                    .filter_map(|w| {
+                        let how = Link::of(w.chars().last()?)?;
+                        Some((w[..w.len() - 1].parse().ok()?, how))
+                    })
+                    .collect();
+                self.letters = (!said.is_empty()).then_some(said);
+            }
             "via" => {
                 self.via = if v == "direct" {
                     Some(Vec::new())
@@ -723,11 +852,25 @@ impl Params {
         if self.trim == Some(true) {
             t.push("trim".into());
         }
+        if let Some(j) = self.join {
+            t.push(format!("join={}", j.name()));
+        }
+        if self.agent_set == Some(true) {
+            t.push("set=agent".into());
+        }
+        if let Some(said) = self.letters.as_ref().filter(|s| !s.is_empty()) {
+            let words: Vec<String> =
+                said.iter().map(|(k, how)| format!("{k}{}", how.code())).collect();
+            t.push(format!("letters={}", words.join("+")));
+        }
         if self.stop == Some(true) {
             t.push("stop".into());
         }
         if self.hide == Some(true) {
             t.push("hide=1".into());
+        }
+        if self.keep == Some(true) {
+            t.push("keep=1".into());
         }
         if self.lock == Some(true) {
             t.push("lock=1".into());
@@ -748,6 +891,7 @@ impl Params {
         num("st", self.start);
         num("en", self.end);
         num("cell", self.cell);
+        num("fade", self.fade);
         if let Some(e) = self.even {
             t.push(format!("even={}", e as u8));
         }
@@ -872,7 +1016,7 @@ pub fn fmt_num(v: f64) -> String {
 
 pub fn parse_hex(v: &str) -> Option<[u8; 3]> {
     let h = v.trim_start_matches('#');
-    if h.len() != 6 {
+    if h.len() != 6 || !h.is_ascii() {
         return None;
     }
     let b = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
@@ -1014,6 +1158,7 @@ mod tests {
             colors: Some(vec![[255, 0, 0], [0, 0, 255]]),
             sett: Some(vec![([10, 20, 30], 4.0), ([200, 200, 0], 1.5)]),
             cell: Some(3.0),
+            fade: Some(-60.0),
             motif: Some(vec![
                 vec![(0.0, 0.0), (1.25, -2.5), (2.5, 0.0)],
                 vec![(0.5, 0.5), (2.0, 0.5)],
@@ -1074,5 +1219,52 @@ mod tests {
         assert_eq!(p.satin_underlay_for(knit, 1.0), underlay::CENTER);
         assert_eq!(p.satin_underlay_for(knit, 0.9), 0);
         assert_eq!(off.satin_underlay_for(knit, 1.3), 0);
+    }
+
+    #[test]
+    fn an_object_in_a_group_that_fades_can_say_it_doesnt() {
+        let group = Params::parse_part("shade fade=60", false);
+        assert_eq!(group.merged(&Params::parse_part("leaf", false)).fill_fade(), 0.6);
+        // `fade=0` is its own word on it, kept when it's written again.
+        let solid = Params::parse_part("stem fade=0", false);
+        assert_eq!(solid.fade, Some(0.0));
+        assert_eq!(group.merged(&solid).fill_fade(), 0.0);
+        assert!(solid.tokens().contains(&"fade=0".to_string()), "{:?}", solid.tokens());
+        // A fill that fades sews no underlay, whatever it asks for.
+        let faded = Params {
+            underlay: Some(true),
+            fade: Some(40.0),
+            ..Params::default()
+        };
+        assert!(faded.underlay_on() && !faded.fill_underlay_on());
+        assert!(group.merged(&solid).fill_underlay_on());
+    }
+
+    #[test]
+    fn only_a_fill_fades() {
+        let f = Fabric::standard();
+        let mut p = Params {
+            fade: Some(60.0),
+            ..Params::default()
+        };
+        assert_eq!(p.fill_fade(), 0.6);
+        assert!(!p.fill_hides(f, 10.0));
+        p.kind = Some(Kind::Fill);
+        assert_eq!(p.fill_fade(), 0.6);
+        // A satin or a motif fill that kept the setting (it was a fill
+        // once) sews solid, where it's filled instead too.
+        for kind in [Kind::Satin, Kind::Motif, Kind::Contour] {
+            p.kind = Some(kind);
+            assert_eq!(p.fill_fade(), 0.0, "{kind:?}");
+            assert!(p.fill_hides(f, 10.0));
+        }
+    }
+
+    #[test]
+    fn parse_hex_rejects_non_ascii_six_byte_strings_without_panicking() {
+        for bad in ["aébcd", "ééé", "中文", "#aébcd", "#ééé", "#中文"] {
+            assert_eq!(parse_hex(bad), None, "{bad:?}");
+        }
+        assert_eq!(parse_hex("#12abEF"), Some([0x12, 0xab, 0xef]));
     }
 }

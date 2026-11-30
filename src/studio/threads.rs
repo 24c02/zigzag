@@ -1,6 +1,6 @@
-//! The Threads panel: the design's threads in sewing order (with its color
-//! changes and trims) or once each by color (edit one and every object in
-//! that thread follows), and real thread charts to pick from.
+//! The Threads panel: the design's threads, once each (edit one and every
+//! object in that thread follows), and real thread charts to pick from.
+//! (The threads in the order sewn are the Sequence panel's.)
 
 pub use zigzag::formats::charts::brother_number;
 use zigzag::formats::charts::BROTHER_NUMBERS;
@@ -470,7 +470,8 @@ impl Studio {
     pub fn design_threads(&self) -> Vec<([u8; 3], Vec<usize>, usize)> {
         let mut out: Vec<([u8; 3], Vec<usize>, usize)> = Vec::new();
         for (i, s) in self.doc.shapes.iter().enumerate() {
-            if s.params.kind == Some(Kind::Skip) {
+            // (Off, or hidden: not sewn, so not a thread to load.)
+            if s.params.kind == Some(Kind::Skip) || s.params.hidden() {
                 continue;
             }
             let n = self.design.per_shape.get(i).copied().unwrap_or(0);
@@ -607,50 +608,12 @@ impl Studio {
     pub fn threads_body(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = crate::theme::space::S;
 
-        // ---- The design's threads: in sewing order, or once each by color.
-        crate::theme::segmented(
-            ui,
-            "thread-view",
-            &mut self.view_tools.thread_order,
-            &[(true, tr("Sewing Order")), (false, tr("By Color"))],
-        );
-        ui.add_space(crate::theme::space::XS);
-        if self.view_tools.thread_order {
-            self.sequence_list(ui);
-        } else {
-            self.color_list(ui);
-        }
-        ui.spacing_mut().item_spacing.y = crate::theme::space::S;
-        ui.add_space(crate::theme::space::S);
-        // (Wrapped: in a narrow dock the counts go under the buttons.)
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .button(tr("Group Colors"))
-                .on_hover_text(tr("Fewer thread changes, without breaking layering"))
-                .clicked()
-            {
-                self.group_colors();
-            }
-            if ui
-                .button(tr("Simplify…"))
-                .on_hover_text(tr("Fewer threads, small details and trims (Object › Simplify Design…)"))
-                .clicked()
-            {
-                self.open_design_dialog();
-            }
-            caption(
-                ui,
-                format!(
-                    "{} · {}",
-                    trn!(
-                        "{n} change",
-                        "{n} changes",
-                        n = self.design.blocks.len().saturating_sub(1)
-                    ),
-                    trn!("{n} trim", "{n} trims", n = self.design.trim_count())
-                ),
-            );
-        });
+        // ---- The design's threads, once each. (In the order they're
+        // sewn, block by block: the Sequence panel.)
+        // (Nothing under the list: Group Colors is in the panel's menu,
+        // since a design's colors are most often grouped already, and
+        // Simplify Design… is in the Object menu.)
+        self.color_list(ui);
         // ---- A palette to pick from (off by default: the thread picker
         // has the same palettes; the panel's menu shows it).
         if !self.dock.show_palette {
@@ -737,23 +700,27 @@ mod tests {
     }
 
     #[test]
-    fn the_threads_panel_lists_sewing_order_or_colors() {
+    fn the_threads_panel_lists_each_thread_once() {
         let mut h = studio();
-        assert!(h.state().view_tools.thread_order, "sewing order first");
-        // Four blocks, Ultramarine twice; a row selects what it sews.
-        assert!(h.query_by_label("1 Ultramarine (406)").is_some());
-        assert!(h.query_by_label("4 Ultramarine (406)").is_some());
-        h.get_by_label("2 Pumpkin (126)").click();
+        // Each thread once, though Ultramarine is sewn twice (the blocks
+        // in the order sewn are the Sequence panel's); a row selects
+        // everything in that thread.
+        assert!(h.query_by_label("By Color").is_none());
+        assert!(h.query_by_label("1 Ultramarine (406)").is_none());
+        assert_eq!(h.query_all_by_label("Ultramarine (406)").count(), 1);
+        h.get_by_label("Pumpkin (126)").click();
         h.run_steps(2);
         let sun = h.state().names.iter().position(|n| n == "sun").unwrap();
         assert_eq!(h.state().sel_indices(), vec![sun]);
-        // By color: each thread once.
-        h.get_by_label("By Color").click();
-        h.run_steps(2);
-        assert!(!h.state().view_tools.thread_order);
-        assert!(h.query_by_label("1 Ultramarine (406)").is_none());
-        assert!(h.query_all_by_label("Ultramarine (406)").count() > 0);
-        // Group Colors is there either way.
+        // Group Colors is in the panel's menu, not under the list (the
+        // colors are most often grouped already); Simplify Design… is the
+        // Object menu's.
+        assert!(h.query_by_label("Group Colors").is_none());
+        assert!(h.query_by_label("Simplify…").is_none());
+        // (The panels settle first: the selection changed what's above.)
+        h.run_steps(4);
+        h.get_by_label("Threads menu").click();
+        h.run_steps(4);
         assert!(h.query_by_label("Group Colors").is_some());
     }
 

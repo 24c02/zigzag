@@ -474,26 +474,48 @@ impl Studio {
                     self.toggle_play();
                 }
             });
-            let mut pos = self.player.unwrap_or(total);
-            ui.spacing_mut().slider_width = 220.0;
-            let slider = ui
-                .add_enabled(
-                    total > 0,
-                    egui::Slider::new(&mut pos, 0..=total.max(1)).show_value(false),
-                )
-                .on_hover_text(tr("Scrub through the sewing order"));
-            slider.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Slider, total > 0, tr("Stitch position"))
+            // Step from stop to stop (a thread change, or an appliqué's
+            // stop in the same thread), either side of the bar.
+            let pos = self.player.unwrap_or(total).min(total);
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.add_enabled_ui(pos > 0, |ui| {
+                if icon_button(ui, Icon::ChevronLeft, tr("Previous Stop"), false, 20.0)
+                    .on_hover_text(tr("Back to where this stop began (,)"))
+                    .clicked()
+                {
+                    self.jump_stop(false);
+                }
             });
-            if slider.changed() {
-                self.playing = false;
-                self.player = if pos >= total { None } else { Some(pos) };
-            }
-            ui.label(
-                egui::RichText::new(format!("{} / {}", fmt_int(pos.min(total)), fmt_int(total)))
+            self.stitch_bar(ui, 220.0);
+            let pos = self.player.unwrap_or(total).min(total);
+            ui.add_enabled_ui(pos < total, |ui| {
+                if icon_button(ui, Icon::ChevronRight, tr("Next Stop"), false, 20.0)
+                    .on_hover_text(tr("On to where this stop ends, where the machine stops (.)"))
+                    .clicked()
+                {
+                    self.jump_stop(true);
+                }
+            });
+            ui.spacing_mut().item_spacing.x = 8.0;
+            // As wide as it gets (all of it sewn), whatever it says now: the
+            // count grows into the room left on its right, and what's after
+            // it stays put while it plays or is scrubbed.
+            let count = |n: usize| {
+                egui::RichText::new(format!("{} / {}", fmt_int(n), fmt_int(total)))
                     .size(11.0)
                     .color(p.secondary)
-                    .monospace(),
+                    .monospace()
+            };
+            let widest = egui::WidgetText::from(count(total))
+                .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body)
+                .size();
+            ui.allocate_ui_with_layout(
+                widest,
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_width(widest.x);
+                    ui.label(count(pos.min(total)));
+                },
             );
             egui::ComboBox::from_id_salt("speed")
                 .selected_text(
@@ -691,6 +713,10 @@ impl Studio {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
+                                        // (A pill with room either side of
+                                        // its word, and the bar's height to
+                                        // spare above and below it.)
+                                        ui.spacing_mut().button_padding = Vec2::new(12.0, 0.0);
                                         let b = ui
                                             .add_enabled(
                                                 !busy,
@@ -699,7 +725,8 @@ impl Studio {
                                                         .size(12.0)
                                                         .color(Color32::WHITE),
                                                 )
-                                                .small()
+                                                .min_size(Vec2::new(0.0, crate::dock::HEADER_H - 8.0))
+                                                .corner_radius((crate::dock::HEADER_H - 8.0) / 2.0)
                                                 .fill(p.accent)
                                                 .stroke(Stroke::NONE),
                                             )
@@ -720,6 +747,12 @@ impl Studio {
                 // it isn't a sliver over the status bar.)
                 ui.scope(|ui| {
                     ui.set_min_height(ISSUES_MIN_H);
+                    // (All the room it may take, whatever height the window
+                    // was the last time it showed: a list sizes itself
+                    // within the room it's given, and given only what it
+                    // had with fewer or shorter issues, it stayed that tall
+                    // with the rest cut off at its foot.)
+                    ui.set_max_height(room);
                     self.issues_body(ui, room);
                 });
             });

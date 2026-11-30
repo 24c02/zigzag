@@ -12,7 +12,11 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ $(uname) == Darwin ]] || { echo "Run this on a Mac." >&2; exit 1; }
 
-[[ -d dist/ZigZag.app ]] || bash packaging/macos/make-app.sh
+# (An app from before the updater asked a copy whether it runs would open
+# a window when asked: build one that answers.)
+if ! grep -q "zigzag-self-check ok" dist/ZigZag.app/Contents/MacOS/zigzag-studio 2>/dev/null; then
+    bash packaging/macos/make-app.sh
+fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/zigzag-update-test.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 new=99.0.0
@@ -55,4 +59,4 @@ ZIGZAG_TEST_APP="$work/Applications/ZigZag.app" \
 ZIGZAG_TEST_FEED="file://$work/latest.json" \
 ZIGZAG_TEST_BAD_FEED="file://$work/latest-bad.json" \
     cargo test --features gui --bin zigzag-studio -- --ignored --exact update::tests::installs_a_release_made_here
-echo "The updater installed $new over $(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1), and left nothing behind."
+echo "The updater installed $new over $(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1), and went back again."

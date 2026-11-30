@@ -458,6 +458,11 @@ pub fn on_news(wake: impl Fn() + Send + 'static) {
     }
 }
 
+/// Whether any link events are waiting for the window to take them.
+pub fn has_pending() -> bool {
+    EVENTS.lock().is_ok_and(|q| !q.is_empty())
+}
+
 /// What happened since last time.
 pub fn take() -> Vec<Event> {
     EVENTS

@@ -163,7 +163,7 @@ msgstr "填充"
 msgid "Satin"
 msgstr "缎纹"
 
-#: src/studio/brush.rs src/studio/commands.rs src/studio/lettering.rs src/studio/widgets.rs
+#: src/studio/brush.rs src/studio/commands.rs src/studio/dock.rs src/studio/lettering.rs src/studio/widgets.rs
 msgid "Run"
 msgstr "平针"
 
@@ -291,7 +291,7 @@ msgstr "轮廓化描边"
 msgid "Release Compound Path"
 msgstr "释放复合路径"
 
-#: src/studio/commands.rs src/studio/threads.rs
+#: src/studio/commands.rs
 msgid "Simplify…"
 msgstr "简化…"
 
@@ -331,7 +331,7 @@ msgstr "差集"
 msgid "Divide"
 msgstr "分割"
 
-#: src/document/pathfinder.rs src/studio/commands.rs
+#: src/document/pathfinder.rs src/studio/commands.rs src/studio/dock.rs
 msgid "Trim"
 msgstr "修边"
 
@@ -363,7 +363,7 @@ msgstr "编组"
 msgid "Ungroup"
 msgstr "取消编组"
 
-#: src/studio/commands.rs src/studio/threads.rs
+#: src/studio/commands.rs
 msgid "Sewing Order"
 msgstr "刺绣顺序"
 
@@ -383,7 +383,7 @@ msgstr "提前绣"
 msgid "Sew First"
 msgstr "最先绣"
 
-#: src/studio/commands.rs src/studio/threads.rs
+#: src/studio/commands.rs src/studio/dock.rs
 msgid "Group Colors"
 msgstr "按颜色归组"
 
@@ -539,6 +539,14 @@ msgstr "密度图"
 msgid "Play Stitch-Out"
 msgstr "播放刺绣过程"
 
+#: src/studio/chrome.rs src/studio/commands.rs
+msgid "Previous Stop"
+msgstr "上一个停止"
+
+#: src/studio/chrome.rs src/studio/commands.rs
+msgid "Next Stop"
+msgstr "下一个停止"
+
 #: src/studio/commands.rs
 msgid "Window"
 msgstr "窗口"
@@ -575,6 +583,10 @@ msgstr "上一个文稿"
 msgid "Layers"
 msgstr "图层"
 
+#: src/studio/commands.rs src/studio/dock.rs
+msgid "Sequence"
+msgstr "序列"
+
 #: src/studio/chrome.rs src/studio/commands.rs
 msgid "Issues"
 msgstr "问题"
@@ -606,6 +618,10 @@ msgstr "智能体"
 #: src/studio/agent.rs src/studio/commands.rs
 msgid "Help"
 msgstr "帮助"
+
+#: src/studio/commands.rs
+msgid "What's New in ZigZag"
+msgstr "ZigZag 的新功能"
 
 #: src/studio/commands.rs
 msgid "Getting Started"
@@ -643,7 +659,7 @@ msgstr "检查更新…"
 msgid "Settings…"
 msgstr "设置…"
 
-#: src/studio/commands.rs
+#: src/studio/commands.rs src/studio/update.rs
 msgid "Quit ZigZag"
 msgstr "退出 ZigZag"
 
@@ -2406,7 +2422,7 @@ msgstr[0] "已将 {n} 个图层移出编组。"
 msgid "Couldn't ungroup: {error}"
 msgstr "无法取消编组：{error}"
 
-#: src/studio/app.rs
+#: src/studio/app.rs src/studio/dock.rs
 msgid "Moved {what} in the sewing order."
 msgstr "已在刺绣顺序中移动{what}。"
 
@@ -2592,7 +2608,7 @@ msgstr "已画出新的填充。"
 msgid "Couldn't paint that: {error}"
 msgstr "无法画出：{error}"
 
-#: src/studio/build_tools.rs src/studio/dock.rs src/studio/layout.rs
+#: src/studio/build_tools.rs src/studio/dock.rs src/studio/layout.rs src/studio/library.rs
 msgid "Size"
 msgstr "大小"
 
@@ -2705,7 +2721,7 @@ msgstr "选择图层以设定其绣线颜色"
 msgid "{agent} (Cmd+K) · working"
 msgstr "{agent}（Cmd+K）· 工作中"
 
-#: src/studio/chrome.rs src/studio/sew.rs
+#: src/studio/chrome.rs src/studio/sew.rs src/studio/stitch_bar.rs
 msgid "Pause"
 msgstr "暂停"
 
@@ -2718,12 +2734,12 @@ msgid "Play the stitch-out (Space)"
 msgstr "播放刺绣过程（空格键）"
 
 #: src/studio/chrome.rs
-msgid "Scrub through the sewing order"
-msgstr "拖动浏览刺绣顺序"
+msgid "Back to where this stop began (,)"
+msgstr "回到此停止的开始处 (,)"
 
 #: src/studio/chrome.rs
-msgid "Stitch position"
-msgstr "针迹位置"
+msgid "On to where this stop ends, where the machine stops (.)"
+msgstr "前往此停止的结尾，即机器停下处 (.)"
 
 #: src/studio/chrome.rs
 msgid "Playback speed"
@@ -2738,7 +2754,7 @@ msgid "{n} color"
 msgid_plural "{n} colors"
 msgstr[0] "{n} 种颜色"
 
-#: src/studio/chrome.rs src/studio/threads.rs
+#: src/studio/chrome.rs src/studio/dock.rs
 msgid "{n} trim"
 msgid_plural "{n} trims"
 msgstr[0] "{n} 次剪线"
@@ -2940,6 +2956,30 @@ msgid "List the layers as they sew, the first at the top. Off: what's on top is 
 msgstr "按刺绣顺序列出图层，最先绣的在最上面。关闭时：位于顶层的在最上面，与 Illustrator 相同。"
 
 #: src/studio/dock.rs
+msgid "Fewer thread changes, without breaking layering"
+msgstr "减少换线次数，且不打乱图层顺序"
+
+#: src/studio/dock.rs
+msgid "Collapse All"
+msgstr "全部折叠"
+
+#: src/studio/dock.rs
+msgid "The color blocks alone"
+msgstr "仅显示色块"
+
+#: src/studio/dock.rs
+msgid "Expand All"
+msgstr "全部展开"
+
+#: src/studio/dock.rs
+msgid "Reset Sequence Order"
+msgstr "重置序列"
+
+#: src/studio/dock.rs
+msgid "Sew layers of one thread the shortest way round again, where you've put them in an order of your own."
+msgstr "对于你自行排序的同一绣线图层，重新按最短路径刺绣。"
+
+#: src/studio/dock.rs
 msgid "Auto-Adjust"
 msgstr "自动调整"
 
@@ -2988,6 +3028,14 @@ msgid "Hide Panel"
 msgstr "隐藏面板"
 
 #: src/studio/dock.rs
+msgid "Always Show Trims"
+msgstr "始终显示剪线"
+
+#: src/studio/dock.rs
+msgid "Show on every row, all the time, what the thread does after its object: cut, sewn on, jumped, stopped. Off: the ones you set, and the rest for the row you point at or select."
+msgstr "在每一行始终显示对象之后线的去向：剪线、继续绣、跳线、停止。关闭：只显示你设置的，其余的在指向或选中的行显示。"
+
+#: src/studio/dock.rs
 msgid "{panel} panel height"
 msgstr "{panel}面板高度"
 
@@ -3008,8 +3056,61 @@ msgid "Agent panel divider"
 msgstr "智能体面板分隔条"
 
 #: src/studio/dock.rs
+msgid "Not sewn"
+msgstr "不刺绣"
+
+#: src/studio/dock.rs
+msgid "{thread} · stop"
+msgstr "{thread} · 停止"
+
+#: src/studio/dock.rs
+msgid "Already sewn in the order selected."
+msgstr "已按所选顺序刺绣。"
+
+#: src/studio/dock.rs
+msgid "Back 1 Color"
+msgstr "后退 1 色"
+
+#: src/studio/dock.rs
+msgid "Sew the selection one color block earlier"
+msgstr "将所选内容提前一个色块刺绣"
+
+#: src/studio/dock.rs
+msgid "Forward 1 Color"
+msgstr "前进 1 色"
+
+#: src/studio/dock.rs
+msgid "Sew the selection one color block later"
+msgstr "将所选内容延后一个色块刺绣"
+
+#: src/studio/dock.rs
+msgid "Sequence by Selection"
+msgstr "按选择顺序排序"
+
+#: src/studio/dock.rs
+msgid "Sew the selected layers one after another, in the order you selected them"
+msgstr "按你选择的顺序，依次刺绣所选图层"
+
+#: src/studio/dock.rs
+msgid "Layers of one thread are sewn the shortest way round again."
+msgstr "同一绣线的图层重新按最短路径刺绣。"
+
+#: src/studio/dock.rs
 msgid "No layers yet. Open or drop an SVG, add text, or draw with the pen."
 msgstr "还没有图层。打开或拖入一个 SVG、添加文字，或用钢笔绘制。"
+
+#: src/studio/dock.rs
+msgid "Change this block's thread"
+msgstr "更改此块的绣线"
+
+#: src/studio/dock.rs
+msgid "Thread of block {n}"
+msgstr "色块 {n} 的绣线"
+
+#: src/studio/dock.rs
+msgid "{label}: {n} layer, {stitches} stitches. Click to select what this thread sews here."
+msgid_plural "{label}: {n} layers, {stitches} stitches. Click to select what this thread sews here."
+msgstr[0] "{label}：{n} 个图层，{stitches} 针。点按以选择此绣线在这里刺绣的内容。"
 
 #: src/studio/dock.rs
 msgid "{label}: {n} layer, {stitches} stitches. Click to select them. (In the file they're grouped with {more} more, listed apart: other layers are sewn between.)"
@@ -3022,12 +3123,104 @@ msgid_plural "{label}: {n} layers, {stitches} stitches. Click to select the grou
 msgstr[0] "{label}：{n} 个图层，{stitches} 针。点按以选择该编组。"
 
 #: src/studio/dock.rs
+msgid "The thread is cut after this letter"
+msgstr "在此字母之后剪线"
+
+#: src/studio/dock.rs
+msgid "The thread jumps to the next letter, uncut"
+msgstr "线不剪断，跳到下一个字母"
+
+#: src/studio/dock.rs
+msgid "The thread is sewn on to the next letter, uncut"
+msgstr "线不剪断，一直绣到下一个字母"
+
+#: src/studio/dock.rs
+msgid "ZigZag cuts the thread after this letter"
+msgstr "ZigZag 在此字母之后剪线"
+
+#: src/studio/dock.rs
+msgid "ZigZag sews the thread on to the next letter"
+msgstr "ZigZag 把线一直绣到下一个字母"
+
+#: src/studio/dock.rs
+msgid "After this letter"
+msgstr "此字母之后"
+
+#: src/studio/dock.rs
+msgid "Trim After"
+msgstr "之后剪线"
+
+#: src/studio/dock.rs
+msgid "Jump to Next"
+msgstr "跳到下一个"
+
+#: src/studio/dock.rs
+msgid "Run to Next"
+msgstr "走线到下一个"
+
+#: src/studio/dock.rs
+msgid "List its letters, to set the thread between them"
+msgstr "列出各个字母，以设置字母之间的线"
+
+#: src/studio/dock.rs
+msgid "Letters"
+msgstr "字母"
+
+#: src/studio/dock.rs
 msgid "hidden"
 msgstr "已隐藏"
 
 #: src/studio/dock.rs
 msgid "off"
 msgstr "关"
+
+#: src/studio/dock.rs
+msgid "The machine stops after this object"
+msgstr "机器在此对象之后停止"
+
+#: src/studio/dock.rs
+msgid "The thread jumps to the next object, uncut"
+msgstr "线不剪断，跳到下一个对象"
+
+#: src/studio/dock.rs
+msgid "The thread is sewn on to the next object, uncut"
+msgstr "线不剪断，一直绣到下一个对象"
+
+#: src/studio/dock.rs
+msgid "The thread is cut after this object"
+msgstr "在此对象之后剪线"
+
+#: src/studio/dock.rs
+msgid "ZigZag cuts the thread after this object"
+msgstr "ZigZag 在此对象之后剪线"
+
+#: src/studio/dock.rs
+msgid "ZigZag sews the thread on to the next object"
+msgstr "ZigZag 把线一直绣到下一个对象"
+
+#: src/studio/dock.rs
+msgid "The thread changes after this object"
+msgstr "此对象之后换线"
+
+#: src/studio/dock.rs
+msgid "The last object sewn"
+msgstr "最后绣的对象"
+
+#: src/studio/dock.rs
+msgid "After this object: left to ZigZag"
+msgstr "此对象之后：由 ZigZag 决定"
+
+#: src/studio/dock.rs
+msgid "After this object"
+msgstr "此对象之后"
+
+#: src/studio/dock.rs
+msgid "The last object in this thread: there's nothing after it to connect to"
+msgstr "此线的最后一个对象：后面没有可连接的对象"
+
+#: src/studio/dock.rs src/studio/review.rs src/studio/sew.rs
+msgid "Stop"
+msgstr "停止"
 
 #: src/studio/dock.rs
 msgid "Layer name"
@@ -3048,6 +3241,32 @@ msgstr "提前绣"
 #: src/studio/dock.rs
 msgid "Sew later"
 msgstr "延后绣"
+
+#: src/studio/dock.rs
+msgid "Cap order"
+msgstr "帽子顺序"
+
+#: src/studio/dock.rs
+msgid "Cap order decides the sequence (Document panel): nothing to drag to."
+msgstr "帽子顺序决定序列（文稿面板）：无法拖动。"
+
+#: src/studio/dock.rs
+msgid "{n} color block"
+msgid_plural "{n} color blocks"
+msgstr[0] "{n} 个色块"
+
+#: src/studio/dock.rs
+msgid "{n} change"
+msgid_plural "{n} changes"
+msgstr[0] "{n} 次换线"
+
+#: src/studio/dock.rs
+msgid "Showing every row's trims and stops. Click to show them only for the row you point at."
+msgstr "正在显示每一行的剪线和停止。点按后只在指向的行显示。"
+
+#: src/studio/dock.rs
+msgid "Click to show every row's trims and stops all the time"
+msgstr "点按以始终显示每一行的剪线和停止"
 
 #: src/studio/dock.rs
 msgid "Renamed to {name}."
@@ -3119,6 +3338,22 @@ msgstr "间距"
 #: src/studio/dock.rs
 msgid "Row spacing: smaller is denser"
 msgstr "行距：越小越密"
+
+#: src/studio/dock.rs
+msgid "Fade"
+msgstr "渐隐"
+
+#: src/studio/dock.rs
+msgid "Opens the rows up across the shape, down to bare cloth at 100%"
+msgstr "让行距沿形状逐渐变疏，100% 时露出布面"
+
+#: src/studio/dock.rs src/studio/layout.rs src/studio/lettering.rs
+msgid "Flip"
+msgstr "翻转"
+
+#: src/studio/dock.rs
+msgid "Fade from the other side"
+msgstr "从另一侧渐隐"
 
 #: src/studio/dock.rs src/studio/shapes.rs
 msgid "Length"
@@ -3429,29 +3664,49 @@ msgstr "清除"
 msgid "Let the planner choose where to start and end"
 msgstr "让规划器选择起点和终点"
 
-#: src/studio/dock.rs
-msgid "Trim Before"
-msgstr "之前剪线"
+#: src/studio/dock.rs src/studio/review.rs
+msgid "Before"
+msgstr "之前"
 
 #: src/studio/dock.rs
 msgid "Cut before this object if a thread is running; turn off to let the planner decide"
 msgstr "如果有线正在走，在此对象之前剪线；关闭则由规划器决定"
 
-#: src/studio/dock.rs
-msgid "Trim After"
-msgstr "之后剪线"
+#: src/studio/dock.rs src/studio/review.rs
+msgid "After"
+msgstr "之后"
 
 #: src/studio/dock.rs
 msgid "Cut the thread after this object, even if the next one is close"
 msgstr "在此对象之后剪线，即使下一个很近"
 
-#: src/studio/dock.rs src/studio/review.rs src/studio/sew.rs
-msgid "Stop"
-msgstr "停止"
-
 #: src/studio/dock.rs
 msgid "Pause the machine after this object (to lay foam, or trim appliqué fabric)"
 msgstr "在此对象之后暂停机器（以便铺泡棉或修剪贴布）"
+
+#: src/studio/dock.rs src/studio/mcp_chip.rs src/studio/sew.rs src/studio/simplify.rs src/studio/wlan.rs
+msgid "Connect"
+msgstr "连接"
+
+#: src/studio/dock.rs
+msgid "As Planned"
+msgstr "按计划"
+
+#: src/studio/dock.rs
+msgid "Jump"
+msgstr "跳线"
+
+#: src/studio/dock.rs
+msgid "ZigZag decides: sewn across a short gap or one that's hidden, cut otherwise"
+msgstr "由 ZigZag 决定：较短或被遮住的间隔直接绣过，否则剪线"
+
+#: src/studio/dock.rs
+msgid "Never cut after this object: the needle is carried to the next one, leaving a loose thread (tied at both ends) to snip by hand"
+msgstr "此对象之后绝不剪线：机针移到下一个对象，留下一段（两端已锁针的）浮线，由手工剪掉"
+
+#: src/studio/dock.rs
+msgid "Never cut after this object: the thread is sewn straight to the next one. It shows unless something sewn later covers it"
+msgstr "此对象之后绝不剪线：线直接绣到下一个对象。除非被之后绣的内容盖住，否则会看得见"
 
 #: src/studio/dock.rs
 msgid "Click on the object's outline where it should start sewing. Esc cancels."
@@ -3460,22 +3715,6 @@ msgstr "点按对象轮廓上开始刺绣的位置。按 Esc 取消。"
 #: src/studio/dock.rs
 msgid "Click on the object's outline where it should finish. Esc cancels."
 msgstr "点按对象轮廓上结束的位置。按 Esc 取消。"
-
-#: src/studio/dock.rs
-msgid "Nothing to sew yet."
-msgstr "还没有可绣的内容。"
-
-#: src/studio/dock.rs
-msgid "{thread} · stop"
-msgstr "{thread} · 停止"
-
-#: src/studio/dock.rs
-msgid "Change this block's thread"
-msgstr "更改此块的绣线"
-
-#: src/studio/dock.rs
-msgid "Sews: {objects}"
-msgstr "绣：{objects}"
 
 #: src/studio/dock.rs
 msgid "Fabric"
@@ -3519,10 +3758,6 @@ msgid "Order"
 msgstr "顺序"
 
 #: src/studio/dock.rs
-msgid "Cap order"
-msgstr "帽子顺序"
-
-#: src/studio/dock.rs
 msgid "Sew from the center out and the bottom up, grouping colors, so puckering is pushed away"
 msgstr "从中心向外、从下往上绣，并按颜色归组，把起皱推向外侧"
 
@@ -3537,39 +3772,6 @@ msgstr "在填充上走线"
 #: src/studio/dock.rs
 msgid "Where the thread can't get from one part of an object to the next out of sight (under stitches still to come, or under what's sewn on top): off, it's cut; on, it's sewn over the fill already there. On saves cuts, and the running stitch shows on top of the fill."
 msgstr "当线无法在看不见的地方（尚未绣的针迹下方，或上层所绣内容下方）从对象的一部分走到下一部分时：关闭则剪线；打开则在已绣的填充上走线。打开可减少剪线，但平针会露在填充上面。"
-
-#: src/studio/dock.rs src/studio/mcp_chip.rs src/studio/sew.rs src/studio/wlan.rs
-msgid "Connect"
-msgstr "连接"
-
-#: src/studio/dock.rs
-msgid "Sew across gaps up to this long with running stitches instead of cutting the thread, between objects or the parts of one. These stitches show: they light up on the canvas as you drag. (Travel that's out of sight, under a fill or what's sewn on top, is made anyway.)"
-msgstr "对象之间或同一对象各部分之间不超过此长度的间隙，用平针跨过而不剪线。这些针迹会露出：拖移时它们会在画布上高亮。（看不见的走线，即在填充或上层所绣内容下方的，无论如何都会走。）"
-
-#: src/studio/dock.rs
-msgid "Connect gaps"
-msgstr "连接间隙"
-
-#: src/studio/dock.rs
-msgid "Blend"
-msgstr "融合"
-
-#: src/studio/dock.rs
-msgid "Sew across gaps up to this long where the thread is close in color to what it crosses: the same thread, a lighter or darker one, or cloth of its own color. The plainer it would show, the less far it goes (light red on red a bit over half this; white on black not at all). Judged against Preview on for bare cloth, so set that to the cloth's color."
-msgstr "当线的颜色与所跨过的内容相近时（同一种绣线、更浅或更深的绣线，或同色的面料），跨过不超过此长度的间隙。越显眼，跨得越短（红底上的浅红约为此值的一半多一点；黑底上的白色则完全不跨）。以“预览底色”作为裸面料的颜色来判断，所以请把它设为面料的颜色。"
-
-#: src/studio/dock.rs
-msgid "Blend gaps"
-msgstr "融合间隙"
-
-#: src/studio/dock.rs
-msgid "No gaps where the thread blends in"
-msgstr "没有线能融入的间隙"
-
-#: src/studio/dock.rs
-msgid "{n} more cut saved where the thread blends in"
-msgid_plural "{n} more cuts saved where the thread blends in"
-msgstr[0] "在线能融入的地方又省去 {n} 次剪线"
 
 #: src/studio/dock.rs
 msgid "Preview on"
@@ -3794,23 +3996,23 @@ msgstr "此文字使用 {font}，ZigZag 无法下载它（{why}）。在 {font} 
 msgid "Try Again"
 msgstr "重试"
 
-#: src/studio/history.rs src/studio/mcp_chip.rs
+#: src/studio/history.rs src/studio/library.rs src/studio/mcp_chip.rs
 msgid "just now"
 msgstr "刚刚"
 
-#: src/studio/history.rs src/studio/mcp_chip.rs
+#: src/studio/history.rs src/studio/library.rs src/studio/mcp_chip.rs
 msgid "{min} min ago"
 msgstr "{min} 分钟前"
 
-#: src/studio/history.rs src/studio/mcp_chip.rs
+#: src/studio/history.rs src/studio/library.rs src/studio/mcp_chip.rs
 msgid "{h} h ago"
 msgstr "{h} 小时前"
 
-#: src/studio/history.rs
+#: src/studio/history.rs src/studio/library.rs
 msgid "yesterday"
 msgstr "昨天"
 
-#: src/studio/history.rs
+#: src/studio/history.rs src/studio/library.rs
 msgid "{n} day ago"
 msgid_plural "{n} days ago"
 msgstr[0] "{n} 天前"
@@ -4066,10 +4268,6 @@ msgstr "旋转角度"
 #: src/studio/layout.rs
 msgid "Apply"
 msgstr "应用"
-
-#: src/studio/layout.rs src/studio/lettering.rs
-msgid "Flip"
-msgstr "翻转"
 
 #: src/studio/layout.rs
 msgid "Shape Modes"
@@ -4376,8 +4574,28 @@ msgid "Couldn't update lettering: {error}"
 msgstr "无法更新文字：{error}"
 
 #: src/studio/library.rs
+msgid "Recent"
+msgstr "最近"
+
+#: src/studio/library.rs src/studio/settings.rs src/studio/share.rs
+msgid "Name"
+msgstr "名称"
+
+#: src/studio/library.rs
 msgid "“{name}” isn't in the cloud any more."
 msgstr "“{name}”已不在云端。"
+
+#: src/studio/library.rs
+msgid "Sort by {column}"
+msgstr "按{column}排序"
+
+#: src/studio/library.rs
+msgid "As List"
+msgstr "列表视图"
+
+#: src/studio/library.rs
+msgid "As Pictures"
+msgstr "图片视图"
 
 #: src/studio/library.rs
 msgid "Sign in to keep designs in the cloud."
@@ -4412,6 +4630,14 @@ msgid "Saved to the cloud."
 msgstr "已存储到云端。"
 
 #: src/studio/library.rs
+msgid "{name} is open already."
+msgstr "{name} 已经打开。"
+
+#: src/studio/library.rs
+msgid "Opening {name}…"
+msgstr "正在打开 {name}…"
+
+#: src/studio/library.rs
 msgid "Opened theirs. Yours is kept beside it as {file}."
 msgstr "已打开对方的版本。你的版本以 {file} 保留在旁边。"
 
@@ -4428,6 +4654,10 @@ msgid "Refresh"
 msgstr "刷新"
 
 #: src/studio/library.rs
+msgid "What the designs are sorted by"
+msgstr "设计的排序依据"
+
+#: src/studio/library.rs
 msgid "Sign in to keep designs in your zigzag.diy account and open them on any computer or iPad signed in to it."
 msgstr "登录以将图案保存在你的 zigzag.diy 账户中，并在任何已登录的电脑或 iPad 上打开。"
 
@@ -4442,6 +4672,10 @@ msgstr "正在获取你的图案…"
 #: src/studio/library.rs
 msgid "Nothing here yet. Save to Cloud puts the design in front here, to open anywhere you're signed in."
 msgstr "这里还没有内容。“存储到云端”会把图案放在这里最前面，在任何已登录的地方都能打开。"
+
+#: src/studio/library.rs
+msgid "Modified"
+msgstr "修改时间"
 
 #: src/studio/library.rs src/studio/trace_ui.rs
 msgid "Open"
@@ -4472,16 +4706,12 @@ msgid "It's taken off zigzag.diy, with its earlier versions and any page it's sh
 msgstr "它会从 zigzag.diy 上移除，连同它的早先版本和所有共享页面。在这里打开的副本仍保留在这台电脑上。"
 
 #: src/studio/library.rs
-msgid "Opening {name}…"
-msgstr "正在打开 {name}…"
+msgid "{name}: shared from File › Share…"
+msgstr "{name}：已通过 文件 › 共享… 共享"
 
 #: src/studio/library.rs
 msgid "Delete “{name}” from the cloud…"
 msgstr "从云端删除“{name}”…"
-
-#: src/studio/library.rs
-msgid "{name}: shared from File › Share…"
-msgstr "{name}：已通过 文件 › 共享… 共享"
 
 #: src/studio/library.rs
 msgid "This design was changed on another computer"
@@ -4669,7 +4899,7 @@ msgstr "{count} × {length} 毫米锁针"
 msgid "triangle locks"
 msgstr "三角锁针"
 
-#: src/studio/machines.rs src/studio/settings.rs
+#: src/studio/machines.rs src/studio/settings.rs src/studio/wlan.rs
 msgid "Machine"
 msgstr "机器"
 
@@ -4697,21 +4927,21 @@ msgstr "你为之制作图案的机器：它的绣框、它读取的文件以及
 msgid "Any machine"
 msgstr "任何机器"
 
-#: src/studio/machines.rs
-msgid "My Machines"
-msgstr "我的机器"
-
-#: src/studio/machines.rs
+#: src/studio/machines.rs src/studio/wlan.rs
 msgid "Machine Settings…"
 msgstr "机器设置…"
 
-#: src/studio/machines.rs
+#: src/studio/machines.rs src/studio/wlan.rs
 msgid "Your machines: add one, change one, or take one off"
 msgstr "你的机器：添加、更改或移除"
 
 #: src/studio/machines.rs
 msgid "From the machine. To change it, change the machine in Settings."
 msgstr "来自机器。要更改它，请在“设置”中更改机器。"
+
+#: src/studio/machines.rs
+msgid "My Machines"
+msgstr "我的机器"
 
 #: src/studio/machines.rs
 msgid "Narrow satin"
@@ -5270,14 +5500,6 @@ msgid_plural "Compare {n} Versions"
 msgstr[0] "比较 {n} 个版本"
 
 #: src/studio/review.rs
-msgid "Before"
-msgstr "之前"
-
-#: src/studio/review.rs
-msgid "After"
-msgstr "之后"
-
-#: src/studio/review.rs
 msgid "Side by Side"
 msgstr "并排"
 
@@ -5583,10 +5805,6 @@ msgstr "新机器"
 msgid "Not set"
 msgstr "未设定"
 
-#: src/studio/settings.rs src/studio/share.rs
-msgid "Name"
-msgstr "名称"
-
 #: src/studio/settings.rs
 msgid "File format"
 msgstr "文件格式"
@@ -5806,6 +6024,14 @@ msgstr "ZigZag 打开时检查更新"
 #: src/studio/settings.rs
 msgid "Asks GitHub for ZigZag's latest release, when it opens and once a day. Nothing about you or your designs is sent."
 msgstr "在打开时以及每天一次向 GitHub 查询 ZigZag 的最新版本。不会发送任何关于你或你的图案的信息。"
+
+#: src/studio/settings.rs
+msgid "Download updates so they're ready"
+msgstr "下载更新以便随时安装"
+
+#: src/studio/settings.rs
+msgid "Downloads an update that's found and checks it, without asking. Nothing changes until you choose Relaunch to Update. Off: the toolbar offers the update, and downloads it when you ask."
+msgstr "不经询问就下载找到的更新并进行检查。在你选择“重新启动以更新”之前不会有任何改变。关闭：工具栏会提示有更新，在你要求时才下载。"
 
 #: src/studio/settings.rs
 msgid "This version"
@@ -6599,7 +6825,7 @@ msgstr "私密：页面和链接已关闭"
 msgid "Saving…"
 msgstr "正在存储…"
 
-#: src/studio/share.rs src/studio/update.rs
+#: src/studio/share.rs
 msgid "Update"
 msgstr "更新"
 
@@ -6736,16 +6962,33 @@ msgid "Smallest detail to keep"
 msgstr "保留的最小细节"
 
 #: src/studio/simplify.rs
-msgid "Trims"
-msgstr "剪线"
+msgid "Sew across gaps up to this long with running stitches instead of cutting the thread, between objects or the parts of one. These stitches show: they light up on the canvas as you drag. (Travel that's out of sight, under a fill or what's sewn on top, is made anyway.)"
+msgstr "对象之间或同一对象各部分之间不超过此长度的间隙，用平针跨过而不剪线。这些针迹会露出：拖移时它们会在画布上高亮。（看不见的走线，即在填充或上层所绣内容下方的，无论如何都会走。）"
 
 #: src/studio/simplify.rs
-msgid "Sew across gaps up to this long instead of cutting the thread (the Document panel's Connect). These stitches show on the fabric."
-msgstr "跨过不超过此长度的间隙而不剪线（即“文稿”面板中的“连接”）。这些针迹会显露在面料上。"
+msgid "Connect gaps"
+msgstr "连接间隙"
 
 #: src/studio/simplify.rs
-msgid "Longest gap to sew across"
-msgstr "可跨过的最长间隙"
+msgid "Blend"
+msgstr "融合"
+
+#: src/studio/simplify.rs
+msgid "Sew across gaps up to this long where the thread is close in color to what it crosses: the same thread, a lighter or darker one, or cloth of its own color. The plainer it would show, the less far it goes (light red on red a bit over half this; white on black not at all). Judged against Preview on for bare cloth, so set that to the cloth's color."
+msgstr "当线的颜色与所跨过的内容相近时（同一种绣线、更浅或更深的绣线，或同色的面料），跨过不超过此长度的间隙。越显眼，跨得越短（红底上的浅红约为此值的一半多一点；黑底上的白色则完全不跨）。以“预览底色”作为裸面料的颜色来判断，所以请把它设为面料的颜色。"
+
+#: src/studio/simplify.rs
+msgid "Blend gaps"
+msgstr "融合间隙"
+
+#: src/studio/simplify.rs
+msgid "No gaps where the thread blends in"
+msgstr "没有线能融入的间隙"
+
+#: src/studio/simplify.rs
+msgid "{n} more cut saved where the thread blends in"
+msgid_plural "{n} more cuts saved where the thread blends in"
+msgstr[0] "在线能融入的地方又省去 {n} 次剪线"
 
 #: src/studio/simplify.rs
 msgid "Sew each thread together"
@@ -6832,6 +7075,10 @@ msgstr "简化后"
 #: src/studio/simplify.rs
 msgid "Thread changes"
 msgstr "换线次数"
+
+#: src/studio/simplify.rs
+msgid "Trims"
+msgstr "剪线"
 
 #: src/studio/simplify.rs
 msgid "Sewing time"
@@ -6925,6 +7172,18 @@ msgstr "智能体正忙：请先 /stop 它，或稍候。"
 #: src/studio/slash.rs
 msgid "The design has no problems to fix."
 msgstr "此图案没有需要修复的问题。"
+
+#: src/studio/stitch_bar.rs
+msgid "Stitch position"
+msgstr "针迹位置"
+
+#: src/studio/stitch_bar.rs
+msgid "Place the fabric"
+msgstr "放置布料"
+
+#: src/studio/stitch_bar.rs
+msgid "Trim the fabric"
+msgstr "修剪布料"
 
 #: src/studio/support.rs
 msgid "Your message is on its way to ZigZag's support."
@@ -7313,23 +7572,6 @@ msgid_plural "Select the {n} objects sewn in this thread"
 msgstr[0] "选择用这种绣线绣的 {n} 个对象"
 
 #: src/studio/threads.rs
-msgid "By Color"
-msgstr "按颜色"
-
-#: src/studio/threads.rs
-msgid "Fewer thread changes, without breaking layering"
-msgstr "减少换线次数，且不打乱图层顺序"
-
-#: src/studio/threads.rs
-msgid "Fewer threads, small details and trims (Object › Simplify Design…)"
-msgstr "减少绣线、小细节和剪线（对象 › 简化图案…）"
-
-#: src/studio/threads.rs
-msgid "{n} change"
-msgid_plural "{n} changes"
-msgstr[0] "{n} 次换线"
-
-#: src/studio/threads.rs
 msgid "Select objects first, then click a thread to use it."
 msgstr "先选择对象，然后点按一种绣线来使用它。"
 
@@ -7422,6 +7664,10 @@ msgid "Tracing…"
 msgstr "正在描摹…"
 
 #: src/studio/trace_ui.rs
+msgid "+{n}"
+msgstr "+{n}"
+
+#: src/studio/trace_ui.rs
 msgid "Colors"
 msgstr "颜色"
 
@@ -7506,16 +7752,52 @@ msgid "The latest release on GitHub isn't one ZigZag can update to."
 msgstr "GitHub 上的最新版本不是 ZigZag 可以更新到的版本。"
 
 #: src/studio/update.rs
+msgid "The update didn't pass its own check on this Mac, so it wasn't installed ({error}). Nothing was changed."
+msgstr "更新未通过在这台 Mac 上的自检，因此未安装（{error}）。未做任何更改。"
+
+#: src/studio/update.rs
+msgid "This release needs macOS {need} or later, and this Mac has {have}, so it wasn't installed. Nothing was changed."
+msgstr "此版本需要 macOS {need} 或更高版本，而这台 Mac 是 {have}，因此未安装。未做任何更改。"
+
+#: src/studio/update.rs
+msgid "The update's signature isn't valid, so it wasn't installed ({error})."
+msgstr "更新的签名无效，因此未安装（{error}）。"
+
+#: src/studio/update.rs
+msgid "The update isn't signed by ZigZag's developer, so it wasn't installed."
+msgstr "更新未经 ZigZag 开发者签名，因此未安装。"
+
+#: src/studio/update.rs
+msgid "ZigZag couldn't tell where it's installed."
+msgstr "ZigZag 无法确定自己的安装位置。"
+
+#: src/studio/update.rs
+msgid "The version before this one isn't kept on this Mac any more."
+msgstr "这台 Mac 上已不再保留上一个版本。"
+
+#: src/studio/update.rs
+msgid "The version kept on this Mac couldn't be checked, so it wasn't put back."
+msgstr "无法验证这台 Mac 上保留的版本，因此未恢复。"
+
+#: src/studio/update.rs
+msgid "ZigZag couldn't move itself aside ({error}), so it can't replace itself."
+msgstr "ZigZag 无法将自身移开（{error}），因此无法替换自身。"
+
+#: src/studio/update.rs
+msgid "Couldn't put the earlier version in place ({error}). Nothing was changed."
+msgstr "无法将先前的版本放到位（{error}）。未做任何更改。"
+
+#: src/studio/update.rs
+msgid "Couldn't put the earlier version in place ({error}), and this ZigZag is now at {old}. Move it back to {app}."
+msgstr "无法将先前的版本放到位（{error}），此 ZigZag 现在位于 {old}。请将它移回 {app}。"
+
+#: src/studio/update.rs
 msgid "This release doesn't have a download ZigZag can install by itself."
 msgstr "此版本没有 ZigZag 可自行安装的下载文件。"
 
 #: src/studio/update.rs
 msgid "ZigZag is running from where it was downloaded, not from Applications, so it can't replace itself. Move it to Applications first, or download it from GitHub instead."
 msgstr "ZigZag 是从下载位置运行的，不在“应用程序”中，因此无法替换自身。请先将它移到“应用程序”，或改为从 GitHub 下载。"
-
-#: src/studio/update.rs
-msgid "ZigZag couldn't tell where it's installed."
-msgstr "ZigZag 无法确定自己的安装位置。"
 
 #: src/studio/update.rs
 msgid "This copy of ZigZag wasn't signed by its developer (it was built from source), so it can't check that an update is the real thing."
@@ -7558,14 +7840,6 @@ msgid "Couldn't open the download ({error})."
 msgstr "无法打开下载的文件（{error}）。"
 
 #: src/studio/update.rs
-msgid "The update's signature isn't valid, so it wasn't installed ({error})."
-msgstr "更新的签名无效，因此未安装（{error}）。"
-
-#: src/studio/update.rs
-msgid "The update isn't signed by ZigZag's developer, so it wasn't installed."
-msgstr "更新未经 ZigZag 开发者签名，因此未安装。"
-
-#: src/studio/update.rs
 msgid "The download isn't ZigZag {version}, so it wasn't installed."
 msgstr "下载的不是 ZigZag {version}，因此未安装。"
 
@@ -7574,8 +7848,8 @@ msgid "Couldn't copy the update into place ({error})."
 msgstr "无法将更新拷贝到位（{error}）。"
 
 #: src/studio/update.rs
-msgid "ZigZag couldn't move itself aside ({error}), so it can't replace itself."
-msgstr "ZigZag 无法将自身移开（{error}），因此无法替换自身。"
+msgid "The update that was ready isn't there any more."
+msgstr "之前准备好的更新已不存在。"
 
 #: src/studio/update.rs
 msgid "Couldn't put the update in place ({error}). Nothing was changed."
@@ -7598,16 +7872,116 @@ msgid "{got} of {total} MB"
 msgstr "{got} / {total} MB"
 
 #: src/studio/update.rs
-msgid "Updating…"
-msgstr "正在更新…"
+msgid "Update to {version}"
+msgstr "更新到 {version}"
 
 #: src/studio/update.rs
-msgid "ZigZag {version} is available (you have {current})"
-msgstr "ZigZag {version} 现已推出（你的版本为 {current}）"
+msgid "Downloads it and checks it's ZigZag's. Nothing changes until you relaunch."
+msgstr "下载并检查它确实来自 ZigZag。重新启动之前不会有任何改变。"
 
 #: src/studio/update.rs
-msgid "Update ZigZag"
-msgstr "更新 ZigZag"
+msgid "Opens the release on GitHub in your browser"
+msgstr "在浏览器中打开 GitHub 上的版本页面"
+
+#: src/studio/update.rs
+msgid "Downloading {percent}%"
+msgstr "正在下载 {percent}%"
+
+#: src/studio/update.rs
+msgid "Downloading the update. ZigZag stays as it is until you relaunch."
+msgstr "正在下载更新。重新启动之前 ZigZag 保持原样。"
+
+#: src/studio/update.rs
+msgid "Checking…"
+msgstr "正在检查…"
+
+#: src/studio/update.rs
+msgid "Checking the update is ZigZag's and runs on this Mac"
+msgstr "正在检查更新来自 ZigZag 且能在这台 Mac 上运行"
+
+#: src/studio/update.rs
+msgid "Relaunch to Update"
+msgstr "重新启动以更新"
+
+#: src/studio/update.rs
+msgid "Puts the update in place and reopens ZigZag. Your open documents come back."
+msgstr "安装更新并重新打开 ZigZag。你打开的文稿会恢复。"
+
+#: src/studio/update.rs
+msgid "Quit to Finish Updating"
+msgstr "退出以完成更新"
+
+#: src/studio/update.rs
+msgid "The update is in place: quit ZigZag and open it again"
+msgstr "更新已就位：请退出 ZigZag 并重新打开"
+
+#: src/studio/update.rs
+msgid "Update Failed"
+msgstr "更新失败"
+
+#: src/studio/update.rs
+msgid "Says what went wrong, and tries again"
+msgstr "说明出了什么问题，并重试"
+
+#: src/studio/update.rs
+msgid "Update menu"
+msgstr "更新菜单"
+
+#: src/studio/update.rs
+msgid "ZigZag {version} (you have {current}): what's new, and more"
+msgstr "ZigZag {version}（你的版本为 {current}）：新功能及更多"
+
+#: src/studio/update.rs
+msgid "What's New in {version}…"
+msgstr "{version} 的新功能…"
+
+#: src/studio/update.rs
+msgid "Manual Download"
+msgstr "手动下载"
+
+#: src/studio/update.rs
+msgid "Cancel Download"
+msgstr "取消下载"
+
+#: src/studio/update.rs
+msgid "Go Back to {version}"
+msgstr "退回 {version}"
+
+#: src/studio/update.rs
+msgid "Skip This Version"
+msgstr "跳过此版本"
+
+#: src/studio/update.rs
+msgid "Updated to {version}"
+msgstr "已更新到 {version}"
+
+#: src/studio/update.rs
+msgid "Dismiss"
+msgstr "关闭"
+
+#: src/studio/update.rs
+msgid "See what's new in this version"
+msgstr "查看此版本的新功能"
+
+#: src/studio/update.rs
+msgid "What's new in ZigZag {version}"
+msgstr "ZigZag {version} 的新功能"
+
+#: src/studio/update.rs
+msgid "This version's changes are in the release notes."
+msgstr "此版本的更改见发布说明。"
+
+#: src/studio/update.rs
+msgid "All Release Notes"
+msgstr "所有发布说明"
+
+#: src/studio/update.rs
+msgid "Opens ZigZag's releases on GitHub in your browser"
+msgstr "在浏览器中打开 GitHub 上的 ZigZag 发布页面"
+
+#: src/studio/update.rs
+msgid "Puts the version you had before back in place of this one and opens it. Your open documents come back."
+msgstr "用你之前的版本替换当前版本并打开。你打开的文稿会恢复。"
 
 #: src/studio/update.rs
 msgid "Looking for updates…"
@@ -7624,6 +7998,22 @@ msgstr "ZigZag 已是最新版本"
 #: src/studio/update.rs
 msgid "{version} is the newest version."
 msgstr "{version} 是最新版本。"
+
+#: src/studio/update.rs
+msgid "Going back to ZigZag {version}…"
+msgstr "正在退回 ZigZag {version}…"
+
+#: src/studio/update.rs
+msgid "Checking it and putting it in place. ZigZag will reopen."
+msgstr "正在检查并放到位。ZigZag 将重新打开。"
+
+#: src/studio/update.rs
+msgid "ZigZag {version} didn't open"
+msgstr "ZigZag {version} 未能打开"
+
+#: src/studio/update.rs
+msgid "So ZigZag {version} was put back, and nothing of yours was changed. The update won't be offered again by itself; ZigZag › Check for Updates still has it."
+msgstr "因此已恢复 ZigZag {version}，你的内容未做任何更改。此更新不会再自动提示；仍可通过“ZigZag › 检查更新”获取。"
 
 #: src/studio/update.rs
 msgid "ZigZag {version} is available"
@@ -7646,12 +8036,16 @@ msgid "Download"
 msgstr "下载"
 
 #: src/studio/update.rs
-msgid "Opens the release on GitHub in your browser"
-msgstr "在浏览器中打开 GitHub 上的版本页面"
-
-#: src/studio/update.rs
 msgid "Later"
 msgstr "以后"
+
+#: src/studio/update.rs
+msgid "ZigZag {version} is ready"
+msgstr "ZigZag {version} 已准备好"
+
+#: src/studio/update.rs
+msgid "You have {version}. The update is downloaded and checked."
+msgstr "你的版本为 {version}。更新已下载并检查。"
 
 #: src/studio/update.rs
 msgid "Downloading ZigZag {version}…"
@@ -7662,12 +8056,16 @@ msgid "Installing ZigZag {version}…"
 msgstr "正在安装 ZigZag {version}…"
 
 #: src/studio/update.rs
-msgid "Checking it and putting it in place. ZigZag will reopen."
-msgstr "正在检查并放到位。ZigZag 将重新打开。"
-
-#: src/studio/update.rs
 msgid "Reopening ZigZag…"
 msgstr "正在重新打开 ZigZag…"
+
+#: src/studio/update.rs
+msgid "ZigZag {version} is in place"
+msgstr "ZigZag {version} 已就位"
+
+#: src/studio/update.rs
+msgid "ZigZag couldn't reopen itself. Quit it and open it again to finish: your open documents come back."
+msgstr "ZigZag 无法自行重新打开。请退出后再次打开以完成：你打开的文稿会恢复。"
 
 #: src/studio/update.rs
 msgid "ZigZag {version} wasn't installed"
@@ -7986,8 +8384,20 @@ msgid "Looking on this network"
 msgstr "正在此网络上查找"
 
 #: src/studio/wlan.rs
-msgid "No machine found"
-msgstr "未找到机器"
+msgid "The machine to send to. Click to choose another"
+msgstr "要发送到的机器。点击可选择其他机器"
+
+#: src/studio/wlan.rs
+msgid "0 of {n} found"
+msgstr "{n} 个中找到 0 个"
+
+#: src/studio/wlan.rs
+msgid "Not found"
+msgstr "未找到"
+
+#: src/studio/wlan.rs
+msgid "Every address on this computer's network was asked whether it's a machine that takes designs. A network searched a moment ago answers at once."
+msgstr "已询问此电脑所在网络上的每个地址是否是可接收设计的机器。刚搜索过的网络会立即应答。"
 
 #: src/studio/wlan.rs
 msgid "e.g. 192.168.1.50"

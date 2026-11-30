@@ -10,7 +10,7 @@ use zigzag::design::{self, Design};
 use zigzag::document::{Document, Settings};
 use zigzag::geom::{Bounds, P};
 use zigzag::params::{Kind, Params};
-use zigzag::svg::{self, Geometry, Shape};
+use zigzag::svg::{Geometry, Shape};
 use zigzag::{i18n::tr, tr, trn};
 
 /// The standard hoops, smallest first; any other size is a custom hoop.
@@ -149,6 +149,9 @@ pub struct Studio {
     /// The connection in hand (the uid of the object it leads to): shown
     /// in yellow with its points, till something else is clicked.
     pub(crate) route_active: Option<usize>,
+    /// The connection under the pointer on the canvas (the uid of the
+    /// object it leads to): lit in the Layers and Sequence lists too.
+    pub(crate) route_hover: Option<usize>,
     /// What `review_design` found other settings would come to, for the
     /// design as it stood (document, revision, trims): see `trim_what_ifs`.
     pub(crate) what_ifs: std::cell::RefCell<Option<((u32, u64, usize), Vec<serde_json::Value>)>>,
@@ -254,6 +257,18 @@ pub struct Studio {
     /// The selected satin's rails, rungs and mean width, worked out once
     /// per version of it rather than every frame.
     pub(crate) satin_memo: std::cell::RefCell<Option<(u64, std::rc::Rc<SatinInfo>)>>,
+    /// Last per-frame edit-detection snapshot, avoiding fresh `Snap` clones on idle frames.
+    pub(crate) snap_memo: Option<Snap>,
+    /// Cached thread connections keyed by `(self.replans, self.doc.rev(), self.doc.shapes.len())`.
+    #[allow(clippy::type_complexity)]
+    pub(crate) connections_memo:
+        std::cell::RefCell<Option<((u64, u64, usize), std::rc::Rc<[Connection]>)>>,
+    /// Cached `(stops, stop_blocks)` keyed by `self.replans`.
+    #[allow(clippy::type_complexity)]
+    pub(crate) stops_memo:
+        std::cell::RefCell<Option<(u64, std::rc::Rc<[usize]>, std::rc::Rc<[usize]>)>>,
+    /// Cached selection indices and bounds (see `layout::SelMemo`).
+    pub(crate) sel_memo: std::cell::RefCell<Option<crate::layout::SelMemo>>,
     /// The thread color picker is open, anchored at this point.
     pub(crate) picker: Option<Pos2>,
     /// The picker is for this object (its uid) rather than the selection:
@@ -292,6 +307,10 @@ pub struct Studio {
 
     pub undo: Vec<Document>,
     pub redo: Vec<Document>,
+    /// Incremented whenever `redo` is intentionally cleared (by a committed edit
+    /// or document replacement), so `run_tool_caught` knows whether to restore a
+    /// moved-out redo stack.
+    pub(crate) redo_cleared: u64,
     pub(crate) editing: bool,
     pub(crate) pending_history: Option<History>,
     /// An Open / Save As / Export panel on screen (a sheet on macOS).
@@ -399,6 +418,17 @@ impl Studio {
         s.dock_saved = s.dock.clone();
         s.egui_ctx = Some(cc.egui_ctx.clone());
         s.prefs = crate::settings::Prefs::load();
+        // (Another version than opened here last: it says so once, in the
+        // toolbar. Not while a script is taking pictures or in the tests,
+        // which have no settings of their own to write.)
+        let here = env!("CARGO_PKG_VERSION");
+        if s.prefs.seen_version != here && s.prefs.kept() {
+            // (Only a newer one: going back to the version before, or one
+            // put back because an update didn't open, isn't an update.)
+            s.updater.updated = crate::update::newer_than(&s.prefs.seen_version);
+            s.prefs.seen_version = here.to_string();
+            s.prefs.save();
+        }
         crate::ui_scale::install(&cc.egui_ctx, s.prefs.ui_size);
         s.apply_prefs();
         s.apply_agent_log();
@@ -444,6 +474,10 @@ impl Studio {
                     s.dock.reveal(PanelId::Agent);
                     s.dock_ui.peek_menu = Some(PanelId::Agent);
                 }
+                // A Sequence row's After menu.
+                Ok("row-command") => s.dock_ui.peek_command = true,
+                // Every text's letters listed under it.
+                Ok("letters") => s.dock_ui.peek_letters = true,
                 // File › Share… on the design.
                 Ok("share") => {
                     s.open_share();
@@ -617,26 +651,90 @@ impl Studio {
                         Entry::Done("1 turn · 48 s".into()),
                     ];
                 }
-                // (The update window, offering a release that isn't out.)
-                Ok("update") => {
-                    let mut v = crate::update::this_version();
+                // (The update window, offering a release that isn't out; or
+                // the toolbar's button alone at one of its steps:
+                // `update-btn-offer`, `update-btn-downloading`,
+                // `update-btn-checking`, `update-btn-ready`,
+                // `update-btn-failed`, `update-btn-menu` (ready, its menu
+                // open), `update-updated`; `update-ready` and
+                // `update-whats-new` for those windows; or the window
+                // at another of its steps: `update-checking`,
+                // `update-downloading`, `update-installing`,
+                // `update-relaunch`, `update-up-to-date`, `update-go-back`
+                // (up to date, with the version before kept),
+                // `update-going-back`, `update-put-back`, `update-failed`,
+                // `update-failed-download` (with the release to get by
+                // hand).)
+                Ok(w) if w == "update" || w.starts_with("update-") => {
+                    use crate::update::Status;
+                    let here = crate::update::this_version();
+                    let mut v = here;
                     v[2] += 1;
-                    s.updater
-                        .show(crate::update::Status::Available(crate::update::Release {
-                            version: v,
-                            notes: std::env::var("ZIGZAG_CAPTURE_NOTES")
-                                .ok()
-                                .and_then(|f| std::fs::read_to_string(f).ok())
-                                .unwrap_or_default(),
-                            page: crate::update::DOWNLOAD_PAGE.into(),
-                            asset: Some(crate::update::Asset {
-                                name: "ZigZag.dmg".into(),
-                                url: String::new(),
-                                size: 25_000_000,
-                            }),
-                            sums: None,
-                        }));
-                    s.updater.open = true;
+                    let mut before = here;
+                    before[2] = before[2].saturating_sub(1);
+                    let release = crate::update::Release {
+                        version: v,
+                        notes: std::env::var("ZIGZAG_CAPTURE_NOTES")
+                            .ok()
+                            .and_then(|f| std::fs::read_to_string(f).ok())
+                            .unwrap_or_default(),
+                        page: crate::update::DOWNLOAD_PAGE.into(),
+                        asset: Some(crate::update::Asset {
+                            name: "ZigZag.dmg".into(),
+                            url: String::new(),
+                            size: 25_000_000,
+                        }),
+                        sums: None,
+                    };
+                    let why = "The download didn't finish (the connection was lost). Nothing was changed.";
+                    s.updater.show(match w {
+                        "update-checking" => Status::Checking,
+                        "update-downloading" | "update-btn-downloading" => Status::Downloading {
+                            release,
+                            got: 9_400_000,
+                        },
+                        "update-installing" | "update-btn-checking" => Status::Installing(release),
+                        "update-ready" | "update-btn-ready" | "update-btn-menu" => Status::Ready {
+                            release,
+                            stage: std::path::PathBuf::new(),
+                        },
+                        "update-btn-failed" => Status::Failed {
+                            release: Some(release),
+                            why: why.into(),
+                        },
+                        "update-relaunch" => Status::Relaunch,
+                        "update-up-to-date" | "update-go-back" => Status::UpToDate,
+                        "update-going-back" => Status::GoingBack(before),
+                        "update-put-back" => Status::PutBack(v),
+                        "update-failed" => Status::Failed {
+                            release: None,
+                            why: why.into(),
+                        },
+                        "update-failed-download" => Status::Failed {
+                            release: Some(release),
+                            why: why.into(),
+                        },
+                        _ => Status::Available(release),
+                    });
+                    match w {
+                        "update-updated" => {
+                            s.updater.show(Status::Idle);
+                            s.updater.updated = true;
+                        }
+                        "update-whats-new" => {
+                            s.updater.show(Status::Idle);
+                            s.updater.whats_new = true;
+                        }
+                        "update-btn-menu" => {
+                            s.updater.show_menu = true;
+                            s.updater.show_previous(before);
+                        }
+                        w if w.starts_with("update-btn-") => {}
+                        _ => s.updater.open = true,
+                    }
+                    if w == "update-go-back" {
+                        s.updater.show_previous(before);
+                    }
                 }
                 // (The Wi-Fi Send window, on a simulated machine: found,
                 // sent to, or on another network so none is found.
@@ -821,6 +919,7 @@ impl Studio {
             route_edit: None,
             route_drag: None,
             route_active: None,
+            route_hover: None,
             what_ifs: Default::default(),
             agent_set: Default::default(),
             person_choosing: false,
@@ -876,6 +975,10 @@ impl Studio {
             capture: None,
             bounds_memo: Default::default(),
             satin_memo: Default::default(),
+            snap_memo: None,
+            connections_memo: Default::default(),
+            stops_memo: Default::default(),
+            sel_memo: Default::default(),
             lettering: Default::default(),
             font_store: Default::default(),
             view_tools: Default::default(),
@@ -892,6 +995,7 @@ impl Studio {
             player_acc: 0.0,
             undo: Vec::new(),
             redo: Vec::new(),
+            redo_cleared: 0,
             editing: false,
             pending_history: None,
             file_dialog: None,
@@ -1005,7 +1109,7 @@ impl Studio {
         self.view_tools.lasso.clear();
         self.view_tools.build.cancel();
         self.undo.clear();
-        self.redo.clear();
+        self.clear_redo();
         self.player = None;
         self.playing = false;
         self.dirty = true;
@@ -1076,10 +1180,6 @@ impl Studio {
     pub(crate) fn follow_plan(&mut self, was: usize) {
         let now = self.design.stitch_count();
         self.player = self.player.filter(|&p| p < was && p < now);
-    }
-
-    fn snapshot(&self) -> Snap {
-        snapshot_of(&self.doc)
     }
 
     /// Draw a design's stitches: on the GPU, or by the painter (tests, or
@@ -1190,6 +1290,12 @@ impl Studio {
     /// `m`, as a stand-in until they're planned again (a drop while the
     /// worker is still planning: the stitches stay with their objects).
     pub(crate) fn shift_planned(&mut self, indices: &[usize], m: zigzag::geom::Affine) {
+        let mut in_indices = vec![false; self.doc.shapes.len()];
+        for &i in indices {
+            if let Some(slot) = in_indices.get_mut(i) {
+                *slot = true;
+            }
+        }
         let mut any = false;
         for (k, blk) in self.design.blocks.iter_mut().enumerate() {
             let shapes = self
@@ -1198,7 +1304,11 @@ impl Studio {
                 .get(k)
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
-            if shapes.is_empty() || !shapes.iter().all(|i| indices.contains(i)) {
+            if shapes.is_empty()
+                || !shapes
+                    .iter()
+                    .all(|&i| in_indices.get(i).copied().unwrap_or(false))
+            {
                 continue;
             }
             for r in &mut blk.runs {
@@ -1237,6 +1347,11 @@ impl Studio {
         }
     }
 
+    pub(crate) fn clear_redo(&mut self) {
+        self.redo.clear();
+        self.redo_cleared = self.redo_cleared.wrapping_add(1);
+    }
+
     /// Apply a structural change (add, delete, replace…) as one undo step.
     pub fn structural(
         &mut self,
@@ -1250,7 +1365,7 @@ impl Studio {
             Ok(()) => {
                 self.drop_planned_gone(&before);
                 self.push_undo(before);
-                self.redo.clear();
+                self.clear_redo();
                 self.stable = self.doc.clone();
                 self.dirty = true;
                 self.modified = true;
@@ -1597,8 +1712,9 @@ impl Studio {
 
     /// Where the objects with these uids are among the objects now.
     pub(crate) fn uid_indices(&self, uids: &[usize]) -> Vec<usize> {
+        let wanted: std::collections::HashSet<usize> = uids.iter().copied().collect();
         (0..self.doc.shapes.len())
-            .filter(|&i| uids.contains(&self.doc.shapes[i].uid))
+            .filter(|&i| wanted.contains(&self.doc.shapes[i].uid))
             .collect()
     }
 
@@ -1606,9 +1722,10 @@ impl Studio {
     /// `before` (none: to the end) in `d`'s sewing order, keeping their own
     /// order among themselves.
     pub(crate) fn reorder(d: &mut Document, uids: &[usize], before: Option<usize>) {
+        let wanted: std::collections::HashSet<usize> = uids.iter().copied().collect();
         let (moving, stays): (Vec<_>, Vec<_>) = std::mem::take(&mut d.shapes)
             .into_iter()
-            .partition(|s| uids.contains(&s.uid));
+            .partition(|s| wanted.contains(&s.uid));
         let at = before
             .and_then(|u| stays.iter().position(|s| s.uid == u))
             .unwrap_or(stays.len());
@@ -1632,9 +1749,15 @@ impl Studio {
             .filter_map(|&i| self.doc.shapes.get(i))
             .map(|s| s.uid)
             .collect();
+        let mut in_moving = vec![false; self.doc.shapes.len()];
+        for &i in moving {
+            if let Some(slot) = in_moving.get_mut(i) {
+                *slot = true;
+            }
+        }
         // (The first that isn't moving, from there on: where they go.)
         let before = (before..self.doc.shapes.len())
-            .find(|i| !moving.contains(i))
+            .find(|&i| !in_moving[i])
             .map(|i| self.doc.shapes[i].uid);
         let label = match moving {
             [i] => self.names.get(*i).cloned().unwrap_or_default(),
@@ -1733,7 +1856,11 @@ impl Studio {
             return false;
         }
         let before = before.min(n);
-        let stays = |i: &usize| !moving.contains(i);
+        let mut in_moving = vec![false; n];
+        for &i in &moving {
+            in_moving[i] = true;
+        }
+        let stays = |i: &usize| !in_moving[*i];
         let mut order: Vec<usize> = (0..before).filter(stays).collect();
         order.extend(&moving);
         order.extend((before..n).filter(stays));
@@ -1992,11 +2119,11 @@ impl Studio {
             }
         }
         if self.mid_gesture() {
-            return false;
+            return !self.mcp.as_ref().is_some_and(|s| s.has_pending());
         }
         // One at a time: a call that leaves its answer waiting on the
         // worker holds the rest back, in order.
-        while let Some(call) = self.mcp.as_ref().and_then(|s| s.rx.try_recv().ok()) {
+        while let Some(call) = self.mcp.as_ref().and_then(|s| s.try_recv()) {
             let at = Instant::now();
             // Its client gave up waiting (a dialog was open): it was told
             // the call failed, so running it now would surprise it.
@@ -2115,7 +2242,10 @@ impl Studio {
             ctx.send_viewport_cmd(ViewportCommand::Focus);
         }
         if self.mid_gesture() {
-            return false;
+            let pending = self.inbox.as_ref().is_some_and(|i| i.has_pending())
+                || crate::open_documents::has_pending()
+                || crate::link::has_pending();
+            return !pending;
         }
         self.take_links(ctx);
         let mut requests = match &self.inbox {
@@ -2264,7 +2394,13 @@ impl Studio {
         self.agent_tick(&ctx);
         self.update_title(&ctx);
 
-        let before = self.snapshot();
+        if !self
+            .snap_memo
+            .as_ref()
+            .is_some_and(|m| snap_matches(&self.doc, m))
+        {
+            self.snap_memo = Some(snapshot_of(&self.doc));
+        }
         crate::profile::mark("snapshot");
 
         let pal = crate::theme::pal(&ctx);
@@ -2299,6 +2435,14 @@ impl Studio {
         // The docks' resizable edges, for their grabbers (painted after the
         // canvas, which would cover the half of each over it).
         let mut grabbers = Vec::new();
+        // Window › Reset Panels: the docks back to the widths they start
+        // at, in both layouts (egui keeps each as it was left, by its id).
+        if std::mem::take(&mut self.dock_ui.reset_widths) {
+            for id in ["left-dock", "left-dock-compact", "right-dock", "right-dock-compact"] {
+                let id = ui.scope_id().with(id);
+                ctx.data_mut(|d| d.remove::<egui::PanelState>(id));
+            }
+        }
         for side in [Place::Left, Place::Right] {
             if !self.dock_shown(side) {
                 continue;
@@ -2333,9 +2477,10 @@ impl Studio {
                     .min_size(RIGHT_DOCK_NARROWEST)
                     .max_size(460.0)
             } else {
-                // (Room for the stitch types in one row, and the Transform
-                // panel's rows side by side; narrower, they wrap.)
-                panel.default_size(400.0).min_size(270.0).max_size(460.0)
+                // (The stitch types in one row, those that don't fit
+                // under its "…"; wider, there's room for them all and for
+                // the Transform panel's rows side by side.)
+                panel.default_size(RIGHT_DOCK_START).min_size(270.0).max_size(460.0)
             };
             // A wider band to take hold of the edge in (a finger's, on a
             // touch screen) than egui's few points; the contents keep theirs.
@@ -2427,12 +2572,20 @@ impl Studio {
         }
 
         // Coalesce a slider drag (or any burst of edits) into one undo step.
-        let after = self.snapshot();
+        let changed_this_frame = !self
+            .snap_memo
+            .as_ref()
+            .is_some_and(|m| snap_matches(&self.doc, m));
+        if changed_this_frame {
+            self.snap_memo = Some(snapshot_of(&self.doc));
+        }
+        let differs_stable = (changed_this_frame || self.review.annotating)
+            && !docs_snap_eq(&self.doc, &self.stable);
         // Structural edits (delete, move, paste…) push their own undo step and
         // update `stable`; only in-place edits are coalesced here. (Not a
         // dialog's preview: that isn't an edit until it's kept.)
-        let edited = after != before
-            && after != snapshot_of(&self.stable)
+        let edited = changed_this_frame
+            && differs_stable
             && self.drag.is_none()
             && !self.previewing();
         if edited {
@@ -2452,7 +2605,7 @@ impl Studio {
         // Pinning comments ends with another tool or an edit of one's own.
         // (Settings changed in place don't make a new revision: those are
         // told by what the last undo step left.)
-        let edited = edited || (self.review.annotating && after != snapshot_of(&self.stable));
+        let edited = edited || (self.review.annotating && differs_stable);
         self.watch_annotating(edited);
         crate::profile::mark("undo+session");
         crate::profile::end();
@@ -2654,6 +2807,7 @@ impl Studio {
         let [r, g, b] = crate::tools::ROUTE_RGB;
         let yellow = Color32::from_rgb(r, g, b);
         let edge = Color32::from_rgba_unmultiplied(0, 0, 0, 150);
+        self.route_hover = None;
         let editing = matches!(self.tool, Tool::Select | Tool::Direct)
             && !self.review.annotating
             && self.drag.is_none()
@@ -2676,9 +2830,10 @@ impl Studio {
         // One under the pointer: lit, and a click takes it in hand.
         if self.route_drag.is_none()
             && let Some(at) = ui.ctx().pointer_hover_pos().filter(|p| rect.contains(*p))
-            && let Some(c) = self.connector_at(rect, at)
+            && let Some(c) = self.connector_at(rect, at, &ways)
             && self.route_active != Some(c.uid)
         {
+            self.route_hover = Some(c.uid);
             let pts: Vec<Pos2> = c
                 .way
                 .iter()
@@ -2703,12 +2858,12 @@ impl Studio {
             }
         }
         // The ones in hand: clicked, or their object selected.
-        let selected: Vec<usize> = self
+        let selected: std::collections::HashSet<usize> = self
             .sel_indices()
             .iter()
             .filter_map(|&i| self.doc.shapes.get(i).map(|s| s.uid))
             .collect();
-        for c in &ways {
+        for c in ways.iter() {
             let shown = self.route_active == Some(c.uid) || (c.kept && selected.contains(&c.uid));
             if !shown {
                 continue;
@@ -2850,20 +3005,30 @@ impl Studio {
     /// The thread's connections from one object to another, each with the
     /// object it leads to: the routes kept with objects (as sewn), and
     /// the ones the planner made by itself.
-    fn connections(&self) -> Vec<Connection> {
+    pub(crate) fn connections(&self) -> std::rc::Rc<[Connection]> {
+        let key = (self.replans, self.doc.rev(), self.doc.shapes.len());
+        if let Some((k, ways)) = self.connections_memo.borrow().as_ref()
+            && *k == key
+        {
+            return std::rc::Rc::clone(ways);
+        }
         use zigzag::design::TravelHow;
         let d = &self.design;
+        let mut seen = std::collections::HashSet::with_capacity(d.routes.len() + d.travels.len());
         let mut out: Vec<Connection> = d
             .routes
             .iter()
             .filter_map(|(si, way)| {
                 let s = self.doc.shapes.get(*si)?;
                 // (A plan a step behind the document is left for next frame.)
-                (s.params.via.as_ref()?.len() + 2 == way.len()).then(|| Connection {
-                    uid: s.uid,
-                    way: way.clone(),
-                    kept: true,
-                    open: true,
+                (s.params.via.as_ref()?.len() + 2 == way.len()).then(|| {
+                    seen.insert(s.uid);
+                    Connection {
+                        uid: s.uid,
+                        way: way.clone(),
+                        kept: true,
+                        open: true,
+                    }
                 })
             })
             .collect();
@@ -2898,7 +3063,7 @@ impl Studio {
             let Some(shape) = self.doc.shapes.get(t.shape) else {
                 continue;
             };
-            if shape.params.via.is_some() || out.iter().any(|c| c.uid == shape.uid) {
+            if shape.params.via.is_some() || !seen.insert(shape.uid) {
                 continue;
             }
             out.push(Connection {
@@ -2908,30 +3073,39 @@ impl Studio {
                 open: matches!(t.how, TravelHow::Open | TravelHow::Blend),
             });
         }
-        out
+        let ways: std::rc::Rc<[Connection]> = out.into();
+        *self.connections_memo.borrow_mut() = Some((key, std::rc::Rc::clone(&ways)));
+        ways
     }
 
     /// The connection under screen point `at`, if one is. One sewn in
     /// the open (a kept route, or the document's Connect or Blend) with
     /// either selection tool; one out of sight under stitches with Direct
     /// Selection alone, where a click isn't taken from what's over it.
-    pub(crate) fn connector_at(&self, rect: Rect, at: Pos2) -> Option<Connection> {
-        self.connections().into_iter().find(|c| {
-            (c.open || self.tool == Tool::Direct)
-                && c.way.windows(2).any(|w| {
-                    let (a, b) = (
-                        self.view.to_screen(rect, w[0]),
-                        self.view.to_screen(rect, w[1]),
-                    );
-                    let ab = b - a;
-                    let t = if ab.length_sq() > 0.0 {
-                        ((at - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    (a + ab * t).distance(at) <= 5.0
-                })
-        })
+    pub(crate) fn connector_at(
+        &self,
+        rect: Rect,
+        at: Pos2,
+        ways: &[Connection],
+    ) -> Option<Connection> {
+        ways.iter()
+            .find(|c| {
+                (c.open || self.tool == Tool::Direct)
+                    && c.way.windows(2).any(|w| {
+                        let (a, b) = (
+                            self.view.to_screen(rect, w[0]),
+                            self.view.to_screen(rect, w[1]),
+                        );
+                        let ab = b - a;
+                        let t = if ab.length_sq() > 0.0 {
+                            ((at - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        (a + ab * t).distance(at) <= 5.0
+                    })
+            })
+            .cloned()
     }
 
     /// Give the object `uid` the thread route `via` (mm): one undo step.
@@ -3215,7 +3389,10 @@ impl Studio {
         let (shift, alt) = ctx.input(|i| (i.modifiers.shift, i.modifiers.alt));
 
         // Space: hold and drag to pan (any tool); tap to play the stitch-out.
-        let space_down = !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_down(Key::Space));
+        // (Nor while text is being typed on the canvas: there Space is a
+        // space, and it neither pans nor plays.)
+        let typing = ctx.egui_wants_keyboard_input() || self.lettering.typing.is_some();
+        let space_down = !typing && ctx.input(|i| i.key_down(Key::Space));
         // (Not while the pen is placing a point: there Space moves the point.)
         if space_down
             && self.space_pan.is_none()
@@ -3226,7 +3403,8 @@ impl Studio {
             self.space_pan = Some(false);
         }
         if !space_down {
-            if self.space_pan == Some(false)
+            if !typing
+                && self.space_pan == Some(false)
                 && self.action_enabled(crate::commands::Action::PlayPause)
             {
                 self.toggle_play();
@@ -3561,9 +3739,38 @@ impl Studio {
             self.paint_stitches(&painter, rect, &self.design, &opts, 0, self.replans)
         };
         crate::profile::mark("c:stitches");
+        // What a Sequence row's command place is about, while it's
+        // pointed at: the way the thread goes on (yellow), or where it's
+        // cut (a red point).
+        if let Some(link) = self.dock_ui.link_shown.take()
+            && self.plan_is_current()
+        {
+            let p = crate::theme::pal(painter.ctx());
+            let edge = Color32::from_rgba_unmultiplied(0, 0, 0, 170);
+            match link {
+                crate::dock::Link::Cut(at) => {
+                    let q = self.view.to_screen(rect, at);
+                    painter.circle_filled(q, 7.0, edge);
+                    painter.circle_filled(q, 5.0, p.error);
+                }
+                crate::dock::Link::Way(way) => {
+                    let pts: Vec<Pos2> = way.iter().map(|&q| self.view.to_screen(rect, q)).collect();
+                    if let Some((&a, &b)) = pts.first().zip(pts.last()) {
+                        painter.add(egui::Shape::line(pts.clone(), egui::Stroke::new(5.0, edge)));
+                        painter.add(egui::Shape::line(pts, egui::Stroke::new(2.5, p.warning)));
+                        for q in [a, b] {
+                            painter.circle_filled(q, 4.5, edge);
+                            painter.circle_filled(q, 3.0, p.warning);
+                        }
+                    }
+                }
+            }
+        }
         if sewing.is_none() && self.plan_is_current() && self.drag.is_none() {
             self.draw_bridges(&painter, rect);
             self.route_handles(ui, &painter, rect);
+        } else {
+            self.route_hover = None;
         }
         self.draw_isolation(&painter, rect);
         if self.view_tools.density {
@@ -3575,12 +3782,18 @@ impl Studio {
         if self.view_tools.points {
             crate::view_tools::draw_points(&painter, rect, &self.view, &self.design, opts.limit);
         }
-        if let Some(i) = self.hovered.filter(|&h| Some(h) != self.sel_index()) {
+        // (One that's still there: an edit can take the hovered object
+        // away before the pointer next moves.)
+        if let Some(shape) = self
+            .hovered
+            .filter(|&h| Some(h) != self.sel_index())
+            .and_then(|i| self.doc.shapes.get(i))
+        {
             canvas::draw_outline(
                 &painter,
                 rect,
                 &self.view,
-                &self.doc.shapes[i],
+                shape,
                 Stroke::new(1.0, Color32::from_gray(60)),
             );
         }
@@ -3695,7 +3908,7 @@ impl Studio {
         if self.tool == Tool::Direct {
             self.draw_guides(&painter, rect);
             // Lettering can't be edited point by point: say so (no hint otherwise).
-            if self.sel_index().is_some() && self.editable_path().is_none() {
+            if self.sel_index().is_some() && !self.has_editable_path() {
                 self.hud(
                     &painter,
                     rect,
@@ -3777,6 +3990,28 @@ pub(crate) fn snapshot_of(d: &Document) -> Snap {
     )
 }
 
+/// Zero-allocation comparison between a live `Document` and a previously captured `Snap`.
+pub(crate) fn snap_matches(d: &Document, snap: &Snap) -> bool {
+    d.settings == snap.1
+        && d.shapes.len() == snap.0.len()
+        && d.shapes
+            .iter()
+            .zip(&snap.0)
+            .all(|(s, (uid, params, color))| {
+                s.uid == *uid && s.color == *color && s.params == *params
+            })
+}
+
+/// Zero-allocation snapshot-level equality between two `Document`s.
+pub(crate) fn docs_snap_eq(a: &Document, b: &Document) -> bool {
+    a.settings == b.settings
+        && a.shapes.len() == b.shapes.len()
+        && a.shapes
+            .iter()
+            .zip(&b.shapes)
+            .all(|(x, y)| x.uid == y.uid && x.color == y.color && x.params == y.params)
+}
+
 /// `src`'s stitch type and settings onto `shape` (the type only if a shape
 /// like it can be sewn that way). It keeps its own thread, its place in
 /// the sewing order, where it starts and ends, its trim and stop, and
@@ -3796,11 +4031,18 @@ pub(crate) fn give_settings(shape: &mut Shape, src: &Params) {
         trim: own.trim,
         trim_before: own.trim_before,
         stop: own.stop,
+        keep: own.keep,
         lock: own.lock,
         hide: own.hide,
         ..src.clone()
     };
 }
+
+/// How wide the right dock starts (until its edge is dragged: then it's as
+/// it was left): just wide enough for eight stitch types in the Stitch
+/// panel's row and its "…" (nine 30 point buttons 4 apart, within the
+/// panel's margins), with no more room after the "…" than before the first.
+pub const RIGHT_DOCK_START: f32 = 329.0;
 
 /// The right dock at its narrowest in the Compact layout: two rows of five
 /// stitch types, its panels' settings stacked under their names (see
@@ -4490,6 +4732,8 @@ mod tests {
                 |ui, s: &mut Studio| s.frame(ui),
                 Studio::with_file(Some(path), None),
             );
+        // (Layers in front, as this is about its list.)
+        h.state_mut().dock.active[crate::dock::PanelId::Objects.index()] = Some(crate::dock::PanelId::Objects);
         h.run_steps(4);
         assert_eq!(h.state().doc.shapes.len(), 7);
         let petal = 0;

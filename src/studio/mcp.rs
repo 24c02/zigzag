@@ -10,6 +10,7 @@
 use serde_json::{Value, json};
 use std::io::Read;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -86,6 +87,21 @@ pub struct Server {
     /// Who has connected and when the server last heard from anyone
     /// (written by the HTTP threads, read by the status bar's MCP chip).
     pub activity: Arc<Mutex<Activity>>,
+    pending: Arc<AtomicUsize>,
+}
+
+impl Server {
+    /// Whether any tool calls are queued for the UI thread.
+    pub fn has_pending(&self) -> bool {
+        self.pending.load(Ordering::Acquire) > 0
+    }
+
+    /// Take the next queued tool call, if any.
+    pub fn try_recv(&self) -> Option<Call> {
+        let call = self.rx.try_recv().ok()?;
+        self.pending.fetch_sub(1, Ordering::AcqRel);
+        Some(call)
+    }
 }
 
 /// What the HTTP side has seen.
@@ -168,24 +184,34 @@ pub fn start(
         .ok_or_else(|| std::io::Error::other("no IP address"))?;
     let (tx, rx) = mpsc::channel::<Call>();
     let wake = std::sync::Arc::new(wake);
+    let tools = Arc::new(tools);
+    let instructions: Arc<str> = Arc::from(instructions);
     let activity = Arc::new(Mutex::new(Activity::default()));
+    let pending = Arc::new(AtomicUsize::new(0));
     let seen = activity.clone();
+    let pending_tx = pending.clone();
     std::thread::Builder::new()
         .name("mcp-http".into())
         .spawn(move || {
             for req in server.incoming_requests() {
                 let tx = tx.clone();
-                let tools = tools.clone();
+                let tools = Arc::clone(&tools);
                 let wake = wake.clone();
-                let instructions = instructions.clone();
+                let instructions = Arc::clone(&instructions);
                 let seen = seen.clone();
+                let pending = Arc::clone(&pending_tx);
                 // One thread per request: a slow tool call mustn't block pings.
                 std::thread::spawn(move || {
-                    handle_http(req, &tools, &instructions, &tx, &*wake, &seen)
+                    handle_http(req, &tools, &instructions, &tx, &*wake, &seen, &pending)
                 });
             }
         })?;
-    Ok(Server { rx, addr, activity })
+    Ok(Server {
+        rx,
+        addr,
+        activity,
+        pending,
+    })
 }
 
 fn header(req: &tiny_http::Request, name: &'static str) -> Option<String> {
@@ -215,6 +241,7 @@ fn handle_http(
     tx: &Sender<Call>,
     wake: &(dyn Fn() + Send + Sync),
     seen: &Mutex<Activity>,
+    pending: &AtomicUsize,
 ) {
     // Web pages mustn't drive the studio (its tools write files). Browsers
     // say where a request comes from: only pages on this machine pass.
@@ -298,6 +325,7 @@ fn handle_http(
     // Tool calls go to the UI thread, which answers when it has applied them.
     let mut call = |name: String, args: Value| -> ToolResult {
         let (rtx, rrx) = mpsc::channel();
+        pending.fetch_add(1, Ordering::AcqRel);
         if tx
             .send(Call {
                 name,
@@ -308,6 +336,7 @@ fn handle_http(
             })
             .is_err()
         {
+            pending.fetch_sub(1, Ordering::AcqRel);
             return ToolResult::error("the studio is shutting down");
         }
         wake();

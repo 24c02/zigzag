@@ -210,6 +210,14 @@ pub fn layers(cols: &[Rails]) -> usize {
     let outlines: Vec<Vec<Polyline>> = cols.iter().map(column_rings).collect();
     let mut b = Bounds::empty();
     outlines.iter().flatten().flatten().for_each(|&p| b.add(p));
+    if b.is_empty()
+        || !b.min.x.is_finite()
+        || !b.min.y.is_finite()
+        || !b.max.x.is_finite()
+        || !b.max.y.is_finite()
+    {
+        return 0;
+    }
     let mut count = 0;
     let (x0, y0) = (b.min.x.floor() as i64, b.min.y.floor() as i64);
     let (x1, y1) = (b.max.x.ceil() as i64, b.max.y.ceil() as i64);
@@ -406,22 +414,21 @@ pub fn measured(shapes: &[Shape], within: &[Shape], opt: &PlanOptions) -> Letter
     l.owed = parts.saturating_sub(1);
     // (Every needle point, against every letter's outline.)
     let held = outlines(shapes, within);
-    let fills: Vec<&Vec<Polyline>> = held.iter().map(|(rings, _)| *rings).collect();
-    l.outside = d
-        .blocks
-        .iter()
-        .flat_map(|b| &b.runs)
-        .flat_map(|r| &r.pts)
-        .filter(|&&p| {
-            fills.iter().all(|rings| {
-                !crate::geom::point_inside(rings, FillRule::NonZero, p)
-                    && rings.iter().all(|r| dist_to_ring(r, p) > OUTSIDE)
+    l.outside = if held.is_empty() {
+        0
+    } else {
+        d.blocks
+            .iter()
+            .flat_map(|b| &b.runs)
+            .flat_map(|r| &r.pts)
+            .filter(|&&p| {
+                held.iter().all(|(rings, rule)| {
+                    !crate::geom::point_inside(rings, *rule, p)
+                        && rings.iter().all(|r| dist_to_ring(r, p) > OUTSIDE)
+                })
             })
-        })
-        .count();
-    if fills.is_empty() {
-        l.outside = 0;
-    }
+            .count()
+    };
     l.crowded = crowded(&d);
     // The stitches stamped onto a grid of 0.1 mm cells, 0.2 mm either
     // side of each; and the cells well inside the shapes that none
@@ -469,4 +476,69 @@ pub fn measured(shapes: &[Shape], within: &[Shape], opt: &PlanOptions) -> Letter
         }
     }
     l
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn measured_outside_respects_even_odd_hole() {
+        // Outer and inner rings wound the same direction (CCW): NonZero treats
+        // the hole as inside, while EvenOdd treats it as outside.
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| {
+            vec![
+                P::new(x0, y0),
+                P::new(x1, y0),
+                P::new(x1, y1),
+                P::new(x0, y1),
+            ]
+        };
+        let frame = Shape {
+            id: "frame".into(),
+            part: Part::Fill,
+            label: "frame".into(),
+            color: [0, 0, 0],
+            paint: [0, 0, 0],
+            geometry: Geometry::Fill {
+                rings: vec![rect(0.0, 0.0, 200.0, 200.0), rect(40.0, 40.0, 160.0, 160.0)],
+                rule: FillRule::EvenOdd,
+            },
+            params: Params {
+                kind: Some(Kind::Fill),
+                ..Params::default()
+            },
+            uid: 0,
+            groups: Vec::new(),
+            outline: false,
+            origin: P::default(),
+            joined: Vec::new(),
+        };
+        // A drawn satin column placed strictly inside the EvenOdd hole (> OUTSIDE from hole edge).
+        let stray_col = Shape {
+            id: "col".into(),
+            part: Part::Stroke,
+            label: "col".into(),
+            color: [0, 0, 0],
+            paint: [0, 0, 0],
+            geometry: Geometry::Stroke {
+                lines: vec![
+                    (vec![P::new(80.0, 80.0), P::new(120.0, 80.0)], false),
+                    (vec![P::new(80.0, 120.0), P::new(120.0, 120.0)], false),
+                ],
+                width: 4.0,
+            },
+            params: Params {
+                kind: Some(Kind::Satin),
+                ..Params::default()
+            },
+            uid: 1,
+            groups: Vec::new(),
+            outline: false,
+            origin: P::default(),
+            joined: Vec::new(),
+        };
+        let m = measured(&[stray_col], &[frame], &PlanOptions::default());
+        assert!(m.outside > 0, "stitches in EvenOdd hole must count as outside");
+    }
 }

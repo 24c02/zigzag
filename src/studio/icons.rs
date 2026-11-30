@@ -159,6 +159,10 @@ pub enum Icon {
     /// A frame with its left half filled: before; its right: after.
     BeforeHalf,
     AfterHalf,
+    /// A rocket, off up and to the right: relaunch into an update.
+    Rocket,
+    /// A wrapped present: what's new in a version.
+    Gift,
 }
 
 /// An icon's line weight in a box `side` points across: a whole number of
@@ -1259,6 +1263,44 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, c: Color32) {
                 eframe::egui::StrokeKind::Middle,
             );
             line(&[(0.5, 0.06), (0.5, 0.94)]);
+        }
+        Icon::Rocket => {
+            // Nose up and to the right: a rounded body, a fin either side
+            // of its base, and its trail. (Along `u`, across `v`.)
+            let (u, v) = ((0.7071, -0.7071), (0.7071, 0.7071));
+            let base = (0.38, 0.62);
+            let on = |along: f32, across: f32| {
+                (
+                    base.0 + u.0 * along + v.0 * across,
+                    base.1 + u.1 * along + v.1 * across,
+                )
+            };
+            let (long, wide, n) = (0.76, 0.15, 10);
+            let side = |sign: f32, k: usize| {
+                let t = k as f32 / n as f32;
+                on(long * t, sign * wide * (1.0 - t * t).sqrt())
+            };
+            let body: Vec<(f32, f32)> = (0..=n)
+                .map(|k| side(-1.0, k))
+                .chain((0..n).rev().map(|k| side(1.0, k)))
+                .collect();
+            closed(&body, None);
+            for sign in [-1.0, 1.0] {
+                line(&[
+                    on(0.2, sign * wide),
+                    on(-0.04, sign * (wide + 0.13)),
+                    on(0.0, sign * wide),
+                ]);
+            }
+            line(&[on(-0.1, 0.0), on(-0.34, 0.0)]);
+        }
+        Icon::Gift => {
+            // The box and its lid, the ribbon down the middle, the bow.
+            closed(&[(0.16, 0.44), (0.84, 0.44), (0.84, 0.9), (0.16, 0.9)], None);
+            closed(&[(0.08, 0.28), (0.92, 0.28), (0.92, 0.44), (0.08, 0.44)], None);
+            line(&[(0.5, 0.28), (0.5, 0.9)]);
+            line(&[(0.5, 0.28), (0.3, 0.08), (0.2, 0.2), (0.5, 0.28)]);
+            line(&[(0.5, 0.28), (0.7, 0.08), (0.8, 0.2), (0.5, 0.28)]);
         }
         Icon::BeforeHalf | Icon::AfterHalf => {
             let frame = Rect::from_min_max(at(0.08, 0.16), at(0.92, 0.84));

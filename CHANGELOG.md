@@ -1,5 +1,77 @@
 # Changelog
 
+## 0.1.15 — unreleased
+
+- A Sequence panel beside Layers lists the design as it sews: a bar for
+  each color block, in the machine's order, with its objects under it.
+  Drag a row or a whole block to sew it somewhere else. It opens in front
+  of Layers in a new layout. Thanks to wesleydanieell for the idea and
+  the feedback on it
+  ([#49](https://github.com/simpsoka/zigzag/issues/49)).
+- Each row says what the thread does after its object, and lets you say
+  it: Trim, Jump (carried to the next object uncut, to snip by hand), Run
+  (sewn on to the next) or Stop, as the connectors of Wilcom and Hatch.
+  What you set shows in blue; what ZigZag decides (a cut, a connection, a
+  thread change) shows in gray for the row you point at or select, or for
+  every row with the panel menu's Always Show Trims. Pointing at one
+  shows it on the canvas: a red point for a cut, the yellow line for a
+  connection. The same settings are in the Stitch panel, under Trim and
+  Connect, and Layers rows have them too.
+- A text's row opens to its letters, in the order sewn, each with the
+  same place for the thread after it: cut between two letters, or run or
+  jump from one to the next, and the text stays editable.
+- Fills can fade: the rows open up across the shape until what's sewn
+  under it shows through, for soft shading in thread. The agent shades
+  with faded fills when asked.
+- The stitch-out bar shows the design's stops in their thread colors;
+  hover one for its thread or a break for the change there, and step from
+  stop to stop with the arrows, View › Previous Stop / Next Stop, or `,`
+  and `.`. It opens up while it plays. Thanks to MarcoDjallo for the idea
+  ([#51](https://github.com/simpsoka/zigzag/issues/51)).
+- Updates download in the background and wait for Relaunch to Update.
+  The new copy is checked before it replaces the old one, which is kept
+  so you can go back; Help › What's New shows what changed.
+- Opens and places Coloreel CSE files, in the colors their threads are
+  given. A gradient or stripes along a thread, which only a Coloreel unit
+  can sew, comes in as one flat color.
+- Direct Selection: Shift-click picks several objects, and a drag moves
+  them together.
+- Open from Cloud opens on what's kept on this computer, sorts, shows a
+  list or pictures, and goes to the tab a design is already open in.
+- Send to Machine names the machine that wasn't found and lets you change
+  it from there; the Wi-Fi search says how many it found.
+- Threads lists each thread once. Connect and Blend are in Object ›
+  Simplify Design. A hidden color block keeps its place in the Sequence,
+  its name struck through, and its thread leaves the Threads list.
+- Faster where it was felt most (measured on a Mac, on a traced logo of
+  16,000 stitches; the stitches themselves are unchanged):
+  - Typing on the canvas: a keystroke takes about 10 ms where it took
+    about 29, nearly 3× faster.
+  - Changing a text's font: the switch is about 5× faster (1 to 2 ms
+    from 8) and the frame after it about 6× (2 to 3 ms from 15 to 20).
+  - The first shape drawn in a design with no text no longer waits for
+    every font on the computer to be read: under 10 ms, where it could
+    stall for a second.
+- Typing a space into text on the canvas no longer starts the stitch-out
+  playing, and text of only spaces no longer makes the object vanish.
+  Thanks to Ansuman Samal for the fix
+  ([#53](https://github.com/simpsoka/zigzag/pull/53)) and Ron Nabuurs for
+  the report ([#52](https://github.com/simpsoka/zigzag/issues/52)).
+- Machine files: a JEF file cuts the thread before a short move where it
+  used to carry it across, and a PES or PEC file no longer marks every
+  move as a trim.
+- Agents: a batch takes up to 256 steps, and one step can change any
+  number of objects; a cut, stop or connection an agent sets shows in
+  gray, as ZigZag's own do, and leaves the sewing order as it was.
+- Fixes: the trace window stays on screen and can be moved; the Issues
+  list shows all of itself; recovery files are written off the window's
+  thread, so saving them no longer holds up a frame; Clean Up leaves live
+  lettering alone; VP3 files' trims are read as trims; and several rare
+  crashes on malformed files and settings are gone.
+
+[Full release notes](packaging/releases/0.1.15.md)
+· [Downloads](https://github.com/simpsoka/zigzag/releases/tag/v0.1.15)
+
 ## 0.1.14 — 2026-11-28
 
 - macOS: menu commands and keyboard shortcuts keep working after changing

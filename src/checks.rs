@@ -42,6 +42,11 @@ pub struct Exposed {
 /// is said in the checks: a couple of millimetres across a fill's rows.
 pub const EXPOSED_ROWS: usize = 8;
 
+/// Inside a fill that fades, travel in plain sight is said once this
+/// much of it shows, mm: less is a hop among the fill's own open rows,
+/// over what's under them (see [`check`]).
+const FADE_SHOWS_MM: f64 = 5.0;
+
 /// Stitches a travel path crosses closer together than this (units: a
 /// satin's stitches at 0.4 mm, over and back, are this far apart along
 /// it) count by the distance they take up, not one each.
@@ -144,6 +149,171 @@ pub fn exposed_travel(design: &Design) -> Vec<Exposed> {
         }
         bases.push(of_block);
     }
+    if design.travels.is_empty() || segs.is_empty() {
+        return Vec::new();
+    }
+    // Index `segs` in a 2D uniform spatial grid (with cell >= COVER and a safe
+    // cell cap) so `by` queries and 3x3 `near` checks stay local.
+    let mut seg_bounds = Bounds::empty();
+    for s in &segs {
+        seg_bounds.add(s.a);
+        seg_bounds.add(s.b);
+    }
+    const MAX_GRID_CELLS: usize = 262_144;
+    const MAX_SEG_CELLS: usize = 64;
+    let bw = (seg_bounds.max.x - seg_bounds.min.x).max(1.0);
+    let bh = (seg_bounds.max.y - seg_bounds.min.y).max(1.0);
+    let grid_ok = seg_bounds.min.x.is_finite()
+        && seg_bounds.min.y.is_finite()
+        && seg_bounds.max.x.is_finite()
+        && seg_bounds.max.y.is_finite();
+    let (origin, cell, gw, gh) = if grid_ok {
+        let cell = COVER
+            .max(10.0)
+            .max((bw * bh / MAX_GRID_CELLS as f64).sqrt())
+            .max(bw / 4096.0)
+            .max(bh / 4096.0);
+        let gw = ((seg_bounds.max.x - seg_bounds.min.x) / cell).floor() as usize + 1;
+        let gh = ((seg_bounds.max.y - seg_bounds.min.y) / cell).floor() as usize + 1;
+        if gw.checked_mul(gh).is_some_and(|n| n <= MAX_GRID_CELLS * 2) {
+            (seg_bounds.min, cell, gw, gh)
+        } else {
+            (seg_bounds.min, COVER.max(10.0), 0, 0)
+        }
+    } else {
+        (P::default(), COVER.max(10.0), 0, 0)
+    };
+    let mut grid: Vec<Vec<usize>> = vec![Vec::new(); gw * gh];
+    let mut overflow: Vec<usize> = Vec::new();
+    if gw > 0 && gh > 0 {
+        for (si, s) in segs.iter().enumerate() {
+            let x0 = (((s.a.x.min(s.b.x) - origin.x) / cell).floor() as i64)
+                .clamp(0, gw as i64 - 1) as usize;
+            let x1 = (((s.a.x.max(s.b.x) - origin.x) / cell).floor() as i64)
+                .clamp(0, gw as i64 - 1) as usize;
+            let y0 = (((s.a.y.min(s.b.y) - origin.y) / cell).floor() as i64)
+                .clamp(0, gh as i64 - 1) as usize;
+            let y1 = (((s.a.y.max(s.b.y) - origin.y) / cell).floor() as i64)
+                .clamp(0, gh as i64 - 1) as usize;
+            if (x1 - x0 + 1).saturating_mul(y1 - y0 + 1) > MAX_SEG_CELLS {
+                overflow.push(si);
+            } else {
+                for cy in y0..=y1 {
+                    let row = cy * gw;
+                    for cx in x0..=x1 {
+                        grid[row + cx].push(si);
+                    }
+                }
+            }
+        }
+    } else {
+        overflow.extend(0..segs.len());
+    }
+    struct SegGrid<'a> {
+        segs: &'a [Seg],
+        origin: P,
+        cell: f64,
+        gw: usize,
+        gh: usize,
+        grid: Vec<Vec<usize>>,
+        overflow: Vec<usize>,
+    }
+    impl<'a> SegGrid<'a> {
+        fn near(q: P, s: &Seg) -> bool {
+            let ab = s.b - s.a;
+            let len2 = ab.x * ab.x + ab.y * ab.y;
+            let t = if len2 > 0.0 {
+                (((q.x - s.a.x) * ab.x + (q.y - s.a.y) * ab.y) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            s.a.lerp(s.b, t).dist(q) <= COVER
+        }
+
+        fn near_any(&self, q: P, mut pred: impl FnMut(&Seg) -> bool) -> bool {
+            if self.gw > 0 && self.gh > 0 {
+                let qx = ((q.x - self.origin.x) / self.cell).floor() as i64;
+                let qy = ((q.y - self.origin.y) / self.cell).floor() as i64;
+                let y0 = (qy - 1).max(0);
+                let y1 = (qy + 1).min(self.gh as i64 - 1);
+                let x0 = (qx - 1).max(0);
+                let x1 = (qx + 1).min(self.gw as i64 - 1);
+                if y0 <= y1 && x0 <= x1 {
+                    for cy in y0..=y1 {
+                        let row = cy as usize * self.gw;
+                        for cx in x0..=x1 {
+                            for &si in &self.grid[row + cx as usize] {
+                                let s = &self.segs[si];
+                                if pred(s) && Self::near(q, s) {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for &si in &self.overflow {
+                let s = &self.segs[si];
+                if pred(s) && Self::near(q, s) {
+                    return true;
+                }
+            }
+            false
+        }
+
+        fn near_two(&self, q: P, mut pred: impl FnMut(&Seg) -> bool) -> bool {
+            let mut first_match: Option<usize> = None;
+            if self.gw > 0 && self.gh > 0 {
+                let qx = ((q.x - self.origin.x) / self.cell).floor() as i64;
+                let qy = ((q.y - self.origin.y) / self.cell).floor() as i64;
+                let y0 = (qy - 1).max(0);
+                let y1 = (qy + 1).min(self.gh as i64 - 1);
+                let x0 = (qx - 1).max(0);
+                let x1 = (qx + 1).min(self.gw as i64 - 1);
+                if y0 <= y1 && x0 <= x1 {
+                    for cy in y0..=y1 {
+                        let row = cy as usize * self.gw;
+                        for cx in x0..=x1 {
+                            for &si in &self.grid[row + cx as usize] {
+                                if first_match == Some(si) {
+                                    continue;
+                                }
+                                let s = &self.segs[si];
+                                if pred(s) && Self::near(q, s) {
+                                    if first_match.is_some() {
+                                        return true;
+                                    }
+                                    first_match = Some(si);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for &si in &self.overflow {
+                if first_match == Some(si) {
+                    continue;
+                }
+                let s = &self.segs[si];
+                if pred(s) && Self::near(q, s) {
+                    if first_match.is_some() {
+                        return true;
+                    }
+                    first_match = Some(si);
+                }
+            }
+            false
+        }
+    }
+    let seg_grid = SegGrid {
+        segs: &segs,
+        origin,
+        cell,
+        gw,
+        gh,
+        grid,
+        overflow,
+    };
     let side = |a: P, b: P, c: P| (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
     // (How far along a to b it's crossed, if it is.)
     let crosses = |a: P, b: P, s: &Seg| {
@@ -151,16 +321,9 @@ pub fn exposed_travel(design: &Design) -> Vec<Exposed> {
         (side(a, b, s.a) * side(a, b, s.b) < 0.0 && sa * sb < 0.0)
             .then(|| a.dist(b) * sa / (sa - sb))
     };
-    let near = |q: P, s: &Seg| {
-        let ab = s.b - s.a;
-        let len2 = ab.x * ab.x + ab.y * ab.y;
-        let t = if len2 > 0.0 {
-            (((q.x - s.a.x) * ab.x + (q.y - s.a.y) * ab.y) / len2).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        s.a.lerp(s.b, t).dist(q) <= COVER
-    };
+    let mut stamp: Vec<u32> = vec![0; segs.len()];
+    let mut epoch: u32 = 0;
+    let mut by: Vec<usize> = Vec::new();
     let mut out = Vec::new();
     for t in &design.travels {
         // (Sewn across what its thread blends into, by the document's
@@ -191,15 +354,51 @@ pub fn exposed_travel(design: &Design) -> Vec<Exposed> {
         let mut b = Bounds::empty();
         way.iter().for_each(|&q| b.add(q));
         let (lo, hi) = (b.min - P::new(COVER, COVER), b.max + P::new(COVER, COVER));
-        let by: Vec<&Seg> = segs
-            .iter()
-            .filter(|s| {
-                s.a.x.max(s.b.x) >= lo.x
-                    && s.a.x.min(s.b.x) <= hi.x
-                    && s.a.y.max(s.b.y) >= lo.y
-                    && s.a.y.min(s.b.y) <= hi.y
-            })
-            .collect();
+        epoch = epoch.wrapping_add(1);
+        if epoch == 0 {
+            stamp.fill(0);
+            epoch = 1;
+        }
+        by.clear();
+        let mut add_if_in = |si: usize| {
+            if stamp[si] == epoch {
+                return;
+            }
+            stamp[si] = epoch;
+            let s = &segs[si];
+            if s.a.x.max(s.b.x) >= lo.x
+                && s.a.x.min(s.b.x) <= hi.x
+                && s.a.y.max(s.b.y) >= lo.y
+                && s.a.y.min(s.b.y) <= hi.y
+            {
+                by.push(si);
+            }
+        };
+        if seg_grid.gw > 0 && seg_grid.gh > 0 {
+            let x0 = ((lo.x - seg_grid.origin.x) / seg_grid.cell).floor() as i64;
+            let x1 = ((hi.x - seg_grid.origin.x) / seg_grid.cell).floor() as i64;
+            let y0 = ((lo.y - seg_grid.origin.y) / seg_grid.cell).floor() as i64;
+            let y1 = ((hi.y - seg_grid.origin.y) / seg_grid.cell).floor() as i64;
+            let cy0 = y0.max(0);
+            let cy1 = y1.min(seg_grid.gh as i64 - 1);
+            let cx0 = x0.max(0);
+            let cx1 = x1.min(seg_grid.gw as i64 - 1);
+            if cy0 <= cy1 && cx0 <= cx1 {
+                for cy in cy0..=cy1 {
+                    let row = cy as usize * seg_grid.gw;
+                    for cx in cx0..=cx1 {
+                        for &si in &seg_grid.grid[row + cx as usize] {
+                            add_if_in(si);
+                        }
+                    }
+                }
+            }
+        }
+        for &si in &seg_grid.overflow {
+            add_if_in(si);
+        }
+        // Preserve exact segment order for bit-identical `bare` summation.
+        by.sort_unstable();
         let (g0, g1) = (base + from, base + to);
         // Where the way from a to b crosses stitch `s`, if it shows there:
         // `s` was sewn before it, and no layer of stitching sewn since
@@ -214,22 +413,30 @@ pub fn exposed_travel(design: &Design) -> Vec<Exposed> {
             let d = crosses(a, b, s)?;
             let q = a + (b - a).norm() * d;
             let along = (s.b - s.a).norm();
-            let buried = by
-                .iter()
-                .filter(|t| {
-                    t.first >= s.last
-                        && t.last <= g0
-                        && near(q, t)
-                        && cross_sin(along, t.b - t.a) > BURIES
-                })
-                .take(2)
-                .count()
-                >= 2;
+            let buried = seg_grid.near_two(q, |t| {
+                t.first >= s.last && t.last <= g0 && cross_sin(along, t.b - t.a) > BURIES
+            });
             (!buried).then_some(d)
         };
         let (mut mm, mut rows, mut at) = (0.0, 0, None);
         for w in way.windows(2) {
-            let over = rows_worth(by.iter().filter_map(|s| seen(w[0], w[1], s)).collect());
+            let (wx0, wx1) = (w[0].x.min(w[1].x), w[0].x.max(w[1].x));
+            let (wy0, wy1) = (w[0].y.min(w[1].y), w[0].y.max(w[1].y));
+            let crossed: Vec<f64> = by
+                .iter()
+                .filter_map(|&si| {
+                    let s = &segs[si];
+                    if s.a.x.max(s.b.x) < wx0
+                        || s.a.x.min(s.b.x) > wx1
+                        || s.a.y.max(s.b.y) < wy0
+                        || s.a.y.min(s.b.y) > wy1
+                    {
+                        return None;
+                    }
+                    seen(w[0], w[1], s)
+                })
+                .collect();
+            let over = rows_worth(crossed.clone());
             // (Travel along the rows, or nearly, crosses one now and
             // then and lies among them like another row: it's across
             // them, a row or more every 0.7 mm, that it shows.)
@@ -240,7 +447,7 @@ pub fn exposed_travel(design: &Design) -> Vec<Exposed> {
             // of what was sewn last and what's sewn next.)
             let covered = (1..=3).all(|k| {
                 let q = w[0].lerp(w[1], k as f64 / 4.0);
-                by.iter().any(|s| s.first >= g1 && near(q, s))
+                seg_grid.near_any(q, |s| s.first >= g1)
             });
             // Or it lies along a row already sewn, like another stitch
             // of it: what it crosses there is underneath that row.
@@ -249,11 +456,9 @@ pub fn exposed_travel(design: &Design) -> Vec<Exposed> {
                 let len = w[0].dist(w[1]);
                 (1..=3).all(|k| {
                     let q = w[0].lerp(w[1], k as f64 / 4.0);
-                    by.iter().any(|s| {
+                    seg_grid.near_any(q, |s| {
                         let e = s.b - s.a;
-                        s.last <= g0
-                            && near(q, s)
-                            && (d.x * e.y - d.y * e.x).abs() <= 0.26 * len * s.a.dist(s.b)
+                        s.last <= g0 && (d.x * e.y - d.y * e.x).abs() <= 0.26 * len * s.a.dist(s.b)
                     })
                 })
             };
@@ -263,13 +468,12 @@ pub fn exposed_travel(design: &Design) -> Vec<Exposed> {
                 // goes on under the column sewn next shows for its first
                 // part alone.
                 let (len, dir) = (w[0].dist(w[1]), (w[1] - w[0]).norm());
-                let crossed: Vec<f64> = by.iter().filter_map(|s| seen(w[0], w[1], s)).collect();
                 let bare: Vec<f64> = crossed
                     .iter()
                     .copied()
                     .filter(|&d| {
                         let q = w[0] + dir * d;
-                        !by.iter().any(|s| s.first >= g1 && near(q, s))
+                        !seg_grid.near_any(q, |s| s.first >= g1)
                     })
                     .collect();
                 if bare.is_empty() {
@@ -331,7 +535,8 @@ pub fn machine_issues(design: &Design, opt: &PlanOptions) -> Vec<Issue> {
     // Whose stitch point `k` of run `ri` of block `bi` is.
     let owner = |bi: usize, ri: usize, k: usize| -> Option<usize> {
         let spans = design.stitch_shapes.get(bi)?.get(ri)?;
-        spans.iter().rev().find(|s| s.0 <= k).map(|s| s.1)
+        let i = spans.partition_point(|s| s.0 <= k);
+        i.checked_sub(1).map(|j| spans[j].1)
     };
     let at = |p: P| format!("{:.1}, {:.1} mm", p.x / 10.0, p.y / 10.0);
     // Counted per object, with where the first (or worst) one is.
@@ -371,10 +576,10 @@ pub fn machine_issues(design: &Design, opt: &PlanOptions) -> Vec<Issue> {
     };
     let (first, last) = (spot_of(b.min), spot_of(b.max));
     let (gw, gh) = (
-        (last.0 - first.0 + 1).max(1) as usize,
-        (last.1 - first.1 + 1).max(1) as usize,
+        last.0.saturating_sub(first.0).saturating_add(1).max(1) as usize,
+        last.1.saturating_sub(first.1).saturating_add(1).max(1) as usize,
     );
-    let dense = gw.saturating_mul(gh) <= 16_000_000;
+    let dense = gw.checked_mul(gh).is_some_and(|n| n <= 16_000_000);
     let mut grid = vec![0u16; if dense { gw * gh } else { 0 }];
     let mut sparse: std::collections::HashMap<(i64, i64), u16> = std::collections::HashMap::new();
     let in_grid = |cell: (i64, i64)| -> Option<usize> {
@@ -383,12 +588,25 @@ pub fn machine_issues(design: &Design, opt: &PlanOptions) -> Vec<Issue> {
             .then(|| y as usize * gw + x as usize)
     };
     let mut piled: Vec<((i64, i64), Point)> = Vec::new();
-    let (w, h) = (
-        (b.width() / DENSE_CELL).ceil() as usize + 1,
-        (b.height() / DENSE_CELL).ceil() as usize + 1,
-    );
-    let mut thread = vec![0f32; w * h];
-    let mut thread_at: Vec<Option<Point>> = vec![None; w * h];
+    let wf = (b.width() / DENSE_CELL).ceil().max(0.0);
+    let hf = (b.height() / DENSE_CELL).ceil().max(0.0);
+    let (w, h, dense_thread) = if wf.is_finite()
+        && hf.is_finite()
+        && wf < 16_000_000.0
+        && hf < 16_000_000.0
+        && (wf as usize + 1)
+            .checked_mul(hf as usize + 1)
+            .is_some_and(|n| n <= 16_000_000)
+    {
+        (wf as usize + 1, hf as usize + 1, true)
+    } else {
+        (0, 0, false)
+    };
+    let mut thread = vec![0f32; if dense_thread { w * h } else { 0 }];
+    let mut thread_at: Vec<Option<Point>> = vec![None; if dense_thread { w * h } else { 0 }];
+    let mut sparse_thread: std::collections::HashMap<(i64, i64), (f32, Point)> =
+        std::collections::HashMap::new();
+    let mut sparse_thread_order: Vec<(i64, i64)> = Vec::new();
     for (bi, block) in design.blocks.iter().enumerate() {
         // A piece: the runs from one cut to the next.
         let mut piece: Option<(usize, f64, (usize, usize))> = None;
@@ -430,14 +648,33 @@ pub fn machine_issues(design: &Design, opt: &PlanOptions) -> Vec<Issue> {
                 }
                 // The thread of this stitch, shared among the squares it
                 // lies over.
-                let n = (d / (DENSE_CELL * 0.25)).ceil().max(1.0) as usize;
+                if !d.is_finite() {
+                    continue;
+                }
+                let n = ((d / (DENSE_CELL * 0.25)).ceil().max(1.0) as usize).min(4096);
+                let add = (d / n as f64) as f32;
                 for j in 0..n {
                     let q = s[0].lerp(s[1], (j as f64 + 0.5) / n as f64);
-                    let c = ((q.y - b.min.y) / DENSE_CELL) as usize * w
-                        + ((q.x - b.min.x) / DENSE_CELL) as usize;
-                    if let Some(t) = thread.get_mut(c) {
-                        *t += (d / n as f64) as f32;
-                        thread_at[c].get_or_insert((bi, ri, k + 1));
+                    if dense_thread {
+                        let gx = ((q.x - b.min.x) / DENSE_CELL) as usize;
+                        let gy = ((q.y - b.min.y) / DENSE_CELL) as usize;
+                        if gx < w && gy < h {
+                            let c = gy * w + gx;
+                            thread[c] += add;
+                            thread_at[c].get_or_insert((bi, ri, k + 1));
+                        }
+                    } else if q.x.is_finite() && q.y.is_finite() {
+                        let cell = (
+                            ((q.x - b.min.x) / DENSE_CELL).floor() as i64,
+                            ((q.y - b.min.y) / DENSE_CELL).floor() as i64,
+                        );
+                        sparse_thread
+                            .entry(cell)
+                            .and_modify(|(t, _)| *t += add)
+                            .or_insert_with(|| {
+                                sparse_thread_order.push(cell);
+                                (add, (bi, ri, k + 1))
+                            });
                     }
                 }
             }
@@ -481,7 +718,7 @@ pub fn machine_issues(design: &Design, opt: &PlanOptions) -> Vec<Issue> {
     });
     say(pieces, Level::Warning, &|n, p, how| {
         format!(
-            "{} of thread between cuts with under {SHORT_PIECE_STITCHES} stitches or {:.0} mm of sewing (the shortest is {:.1} mm, at {}): a trimmer can miss a piece that short. Join it to what's beside it (Connect, in the Document panel) or make it longer.",
+            "{} of thread between cuts with under {SHORT_PIECE_STITCHES} stitches or {:.0} mm of sewing (the shortest is {:.1} mm, at {}): a trimmer can miss a piece that short. Join it to what's beside it (Connect, in Object › Simplify Design…) or make it longer.",
             plural(n, "piece", "pieces"),
             SHORT_PIECE / 10.0,
             -how / 10.0,
@@ -514,16 +751,30 @@ pub fn machine_issues(design: &Design, opt: &PlanOptions) -> Vec<Issue> {
     // Thread piled thick, each square millimetre once.
     let mut thick = Tally::default();
     let square = DENSE_CELL * DENSE_CELL / 100.0;
-    for (c, &t) in thread.iter().enumerate() {
-        let per = t as f64 / 10.0 / square;
-        if per > DENSE
-            && let Some((bi, ri, k)) = thread_at[c]
-        {
-            let p = P::new(
-                b.min.x + ((c % w) as f64 + 0.5) * DENSE_CELL,
-                b.min.y + ((c / w) as f64 + 0.5) * DENSE_CELL,
-            );
-            thick.add(owner(bi, ri, k), p, per);
+    if dense_thread {
+        for (c, &t) in thread.iter().enumerate() {
+            let per = t as f64 / 10.0 / square;
+            if per > DENSE
+                && let Some((bi, ri, k)) = thread_at[c]
+            {
+                let p = P::new(
+                    b.min.x + ((c % w) as f64 + 0.5) * DENSE_CELL,
+                    b.min.y + ((c / w) as f64 + 0.5) * DENSE_CELL,
+                );
+                thick.add(owner(bi, ri, k), p, per);
+            }
+        }
+    } else {
+        for cell in sparse_thread_order {
+            let (t, (bi, ri, k)) = sparse_thread[&cell];
+            let per = t as f64 / 10.0 / square;
+            if per > DENSE {
+                let p = P::new(
+                    b.min.x + (cell.0 as f64 + 0.5) * DENSE_CELL,
+                    b.min.y + (cell.1 as f64 + 0.5) * DENSE_CELL,
+                );
+                thick.add(owner(bi, ri, k), p, per);
+            }
         }
     }
     say(thick, Level::Info, &|n, p, how| {
@@ -605,33 +856,49 @@ pub fn check(
     // Travel that shows: running stitch over stitches already sewn, with
     // nothing sewn later to cover it. (The planner keeps travel out of
     // sight; this is what it couldn't, measured from the stitches.)
+    static TRAVEL_DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let travel_debug = *TRAVEL_DEBUG.get_or_init(|| std::env::var_os("ZIGZAG_TRAVEL_DEBUG").is_some());
     let mut shows: Vec<(usize, usize)> = Vec::new();
-    for e in exposed_travel(design) {
-        if std::env::var_os("ZIGZAG_TRAVEL_DEBUG").is_some() {
-            eprintln!(
-                "exposed: shape {} {:?} {:.1} mm over {} rows at ({:.1}, {:.1})",
-                e.shape,
-                e.how,
-                e.mm,
-                e.rows,
-                e.at.x / 10.0,
-                e.at.y / 10.0
-            );
-        }
-        // (A few rows at an edge is a hop, and travel along the rows
-        // crosses hardly any: neither is worth a line.)
-        if e.rows < EXPOSED_ROWS {
-            continue;
-        }
-        // (Nor what a trim setting sews in sight by choice: a gap sewn
-        // across by Connect, or anything with Sew over fill on. Those
-        // lines are the person's trade for fewer cuts, not a fault.)
-        if opt.over_sewn || e.how == crate::design::TravelHow::Open {
-            continue;
-        }
-        match shows.iter_mut().find(|(s, _)| *s == e.shape) {
-            Some((_, rows)) => *rows += e.rows,
-            None => shows.push((e.shape, e.rows)),
+    if !opt.over_sewn || travel_debug {
+        for e in exposed_travel(design) {
+            if travel_debug {
+                eprintln!(
+                    "exposed: shape {} {:?} {:.1} mm over {} rows at ({:.1}, {:.1})",
+                    e.shape,
+                    e.how,
+                    e.mm,
+                    e.rows,
+                    e.at.x / 10.0,
+                    e.at.y / 10.0
+                );
+            }
+            // (A few rows at an edge is a hop, and travel along the rows
+            // crosses hardly any: neither is worth a line.)
+            if e.rows < EXPOSED_ROWS {
+                continue;
+            }
+            // (Nor what a trim setting sews in sight by choice: a gap sewn
+            // across by Connect, or anything with Sew over fill on. Those
+            // lines are the person's trade for fewer cuts, not a fault.)
+            if opt.over_sewn || e.how == crate::design::TravelHow::Open {
+                continue;
+            }
+            // (Nor a short way inside a fill that fades. What's under it is
+            // left whole, since it shows through, so its travel lies on those
+            // rows wherever it goes, as its own rows do, in the same thread:
+            // a hop along its edge is lost among them. A long way across
+            // where its rows are far apart is still a line of its own.)
+            if e.mm < FADE_SHOWS_MM
+                && shapes
+                    .get(e.shape)
+                    .is_some_and(|s| s.params.fill_fade() != 0.0)
+            {
+                continue;
+            }
+            match shows.iter_mut().find(|(s, _)| *s == e.shape) {
+                Some((_, rows)) => *rows += e.rows,
+                None => shows.push((e.shape, e.rows)),
+            }
         }
     }
     for (shape, rows) in shows {
@@ -889,6 +1156,39 @@ mod tests {
         let opt = PlanOptions::default();
         let d = plan("t", shapes, &opt);
         check(shapes, &d, &opt, hoop)
+    }
+
+    /// A comb that fades, over a square: the comb's travel from tooth to
+    /// tooth lies on the square's rows, which aren't cut away under it.
+    fn faded_comb(fade: &str) -> Vec<Shape> {
+        let svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="90mm" height="90mm" viewBox="0 0 90 90">
+<rect id="under" x="0" y="0" width="90" height="90" fill="#203060"/>
+<path id="comb {fade} angle=55" fill="#c03030" d="M10 10 H80 V80 H65 V25 H53 V80 H38 V25 H25 V80 H10 Z"/>
+</svg>"##
+        );
+        crate::svg::load(svg.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn a_hop_inside_a_fill_that_fades_isnt_travel_that_shows() {
+        let shapes = faded_comb("fade=-94");
+        let opt = PlanOptions::default();
+        let d = plan("t", &shapes, &opt);
+        // The hop is there, across the square's rows, and short.
+        let hops: Vec<Exposed> = exposed_travel(&d)
+            .into_iter()
+            .filter(|e| e.shape == 1 && e.rows >= EXPOSED_ROWS)
+            .collect();
+        assert!(!hops.is_empty(), "{:?}", exposed_travel(&d));
+        assert!(hops.iter().all(|e| e.mm < FADE_SHOWS_MM), "{hops:?}");
+        let said = check(&shapes, &d, &opt, None);
+        assert!(
+            said.iter()
+                .all(|i| !i.message.contains("rows of stitches already sewn")),
+            "{:?}",
+            said.iter().map(|i| &i.message).collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -1310,11 +1610,36 @@ mod tests {
             },
             Kind::Fill,
         );
-        let i = issues(&[under, over], None);
+        let i = issues(&[under.clone(), over.clone()], None);
         assert!(
             i.iter()
                 .any(|x| x.shape == Some(0) && x.message.contains("Completely covered")),
             "{i:?}"
+        );
+        // Under a fill that fades it shows through: still sewn, nothing said.
+        let mut shading = over;
+        shading.params.fade = Some(80.0);
+        let i = issues(&[under, shading], None);
+        assert!(i.is_empty(), "{i:?}");
+    }
+
+    #[test]
+    fn machine_issues_handles_outlier_stitch_without_oom() {
+        let d = sewn(vec![(
+            vec![
+                P::new(0.0, 0.0),
+                P::new(20.0, 0.0),
+                P::new(1e6, 1e6),
+                P::new(1e6 + 20.0, 1e6),
+            ],
+            false,
+        )]);
+        let issues = machine_issues(&d, &PlanOptions::default());
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.message.contains("more than a machine sews")),
+            "{issues:?}"
         );
     }
 }

@@ -1,10 +1,10 @@
 # Vendored from https://github.com/storytold/vectorcraft (crates/trace) at
-# f05c33cdfc0de6bd3f7d71e2a1628622af9a50f8. MIT OR Apache-2.0; see the
-# license files here. Only the manifest is changed (no workspace inheritance)
-# and the image-quality harness (tests/quality) is left out.
+# a3b93d585b3458c9296776a32fe6924c748ec3f7. MIT OR Apache-2.0; see the
+# license files here. What differs from upstream (the manifest, image decoding
+# in src/raster.rs, src/opaque.rs left out) is listed in vendor/README.md.
 [package]
 name = "vectorcraft-trace"
-version = "0.17.0"
+version = "0.25.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "VectorCraft Image Trace: raster to vector tracing (quantize, boundary follow, polygon, Bezier fit)"

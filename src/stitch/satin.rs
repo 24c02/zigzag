@@ -942,8 +942,9 @@ pub type Laps = [Option<(P, P)>; 2];
 /// A column sewn from one of its ends to the other and no further.
 pub const NO_LAPS: Laps = [None, None];
 
-/// [`column`], its top stitches run on past its ends where `laps` says.
-pub fn column_lapped(r: &Rails, p: &SatinParams, laps: &Laps) -> Polyline {
+/// Underlay passes (tracking which end the needle finishes at) and unlapped,
+/// unsplit top stitches for `column_lapped` and `column_with_laps`.
+fn underlay_and_top(r: &Rails, p: &SatinParams) -> (Polyline, bool, Polyline) {
     let mut out: Polyline = Vec::new();
     // Where the needle is: start (false) or end (true) of the column.
     let mut at_end = false;
@@ -1001,12 +1002,15 @@ pub fn column_lapped(r: &Rails, p: &SatinParams, laps: &Laps) -> Polyline {
         SatinStyle::Zigzag => p.spacing * 3.0,
         _ => p.spacing,
     };
-    let mut top = if p.even {
+    let top = if p.even {
         top_even(r, spacing, p)
     } else {
         top_square(r, spacing, p)
     };
-    lap_rows(&mut top, r, p, laps);
+    (out, at_end, top)
+}
+
+fn finish_top(mut top: Polyline, p: &SatinParams, at_end: bool) -> Polyline {
     match p.style {
         SatinStyle::Plain => {
             if let Some(max) = p.split.filter(|m| *m > 0.0) {
@@ -1019,8 +1023,38 @@ pub fn column_lapped(r: &Rails, p: &SatinParams, laps: &Laps) -> Polyline {
     if at_end {
         top.reverse();
     }
-    out.extend(top);
+    top
+}
+
+/// [`column`], its top stitches run on past its ends where `laps` says.
+pub fn column_lapped(r: &Rails, p: &SatinParams, laps: &Laps) -> Polyline {
+    let (mut out, at_end, mut top) = underlay_and_top(r, p);
+    lap_rows(&mut top, r, p, laps);
+    out.extend(finish_top(top, p, at_end));
     out
+}
+
+/// Sew a column both plain and (when `laps != NO_LAPS`) with laps, sharing
+/// underlay and base top stitch computation. Bit-identical to
+/// `(column(r, p), (*laps != NO_LAPS).then(|| column_lapped(r, p, laps)))`.
+pub fn column_with_laps(
+    r: &Rails,
+    p: &SatinParams,
+    laps: &Laps,
+) -> (Polyline, Option<Polyline>) {
+    let (underlay_pts, at_end, base_top) = underlay_and_top(r, p);
+    let lapped = if *laps != NO_LAPS {
+        let mut top = base_top.clone();
+        lap_rows(&mut top, r, p, laps);
+        let mut out = underlay_pts.clone();
+        out.extend(finish_top(top, p, at_end));
+        Some(out)
+    } else {
+        None
+    };
+    let mut plain = underlay_pts;
+    plain.extend(finish_top(base_top, p, at_end));
+    (plain, lapped)
 }
 
 /// Run a column's top stitches on past its ends where `laps` says: after
@@ -1779,6 +1813,9 @@ pub fn components(rings: &[Polyline], rule: FillRule) -> Vec<Vec<Polyline>> {
     let inside = |j: usize, p: P| in_box(j, p) && point_inside(&rings[j..=j], FillRule::NonZero, p);
     let depth: Vec<usize> = (0..n)
         .map(|i| {
+            if rings[i].len() < 3 {
+                return 0;
+            }
             (0..n)
                 .filter(|&j| j != i && rings[j].len() >= 3 && inside(j, rings[i][0]))
                 .count()
@@ -1786,10 +1823,10 @@ pub fn components(rings: &[Polyline], rule: FillRule) -> Vec<Vec<Polyline>> {
         .collect();
     let mut comps: Vec<Vec<Polyline>> = Vec::new();
     for i in 0..n {
-        if depth[i].is_multiple_of(2) {
+        if rings[i].len() >= 3 && depth[i].is_multiple_of(2) {
             let mut comp = vec![rings[i].clone()];
             for j in 0..n {
-                if depth[j] == depth[i] + 1 && inside(i, rings[j][0]) {
+                if rings[j].len() >= 3 && depth[j] == depth[i] + 1 && inside(i, rings[j][0]) {
                     comp.push(rings[j].clone());
                 }
             }
@@ -3006,6 +3043,82 @@ mod tests {
                 "{order:?}: the rungs taken for rails"
             );
             assert_eq!(r.sync.len(), 2, "{order:?}");
+        }
+    }
+
+    #[test]
+    fn components_skips_empty_and_degenerate_rings_without_panicking() {
+        let sq = vec![
+            P::new(0.0, 0.0),
+            P::new(100.0, 0.0),
+            P::new(100.0, 100.0),
+            P::new(0.0, 100.0),
+        ];
+        let hole = vec![
+            P::new(25.0, 25.0),
+            P::new(75.0, 25.0),
+            P::new(75.0, 75.0),
+            P::new(25.0, 75.0),
+        ];
+        let comps = components(
+            &[vec![], vec![P::new(10.0, 10.0)], sq.clone(), hole.clone()],
+            FillRule::EvenOdd,
+        );
+        assert_eq!(comps.len(), 1);
+        assert_eq!(comps[0], vec![sq, hole]);
+    }
+
+    #[test]
+    fn column_with_laps_is_bit_identical_to_column_and_column_lapped() {
+        let r = rails_from_centerline(
+            &[P::new(0.0, 0.0), P::new(60.0, 10.0), P::new(120.0, 0.0)],
+            false,
+            40.0,
+        );
+        let lap0 = Some((P::new(-4.0, 20.0), P::new(-4.0, -20.0)));
+        let lap1 = Some((P::new(124.0, 20.0), P::new(124.0, -20.0)));
+        let assert_bits_eq = |a: &[P], b: &[P]| {
+            assert_eq!(a.len(), b.len());
+            for (pa, pb) in a.iter().zip(b) {
+                assert_eq!(pa.x.to_bits(), pb.x.to_bits());
+                assert_eq!(pa.y.to_bits(), pb.y.to_bits());
+            }
+        };
+        for style in [SatinStyle::Plain, SatinStyle::SStitch, SatinStyle::Zigzag] {
+            for even in [false, true] {
+                for ul in [
+                    0,
+                    underlay::CENTER,
+                    underlay::CENTER | underlay::CONTOUR,
+                    underlay::CENTER | underlay::ZIGZAG,
+                ] {
+                    for split in [None, Some(25.0)] {
+                        let p = SatinParams {
+                            spacing: 4.0,
+                            pull: 1.5,
+                            underlay: ul,
+                            run_len: 20.0,
+                            short_stitches: true,
+                            split,
+                            style,
+                            lean: 0.1,
+                            even,
+                        };
+                        for laps in [NO_LAPS, [lap0, None], [None, lap1], [lap0, lap1]] {
+                            let (plain, lapped) = column_with_laps(&r, &p, &laps);
+                            assert_bits_eq(&plain, &column(&r, &p));
+                            if laps == NO_LAPS {
+                                assert!(lapped.is_none());
+                            } else {
+                                assert_bits_eq(
+                                    lapped.as_ref().unwrap(),
+                                    &column_lapped(&r, &p, &laps),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

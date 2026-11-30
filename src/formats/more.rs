@@ -154,11 +154,30 @@ pub fn write_jef_with(d: &Design, opt: &ExportOptions) -> Vec<u8> {
     f.extend_from_slice(b"20260101000000");
     f.extend_from_slice(&[0, 0]);
     i32le(&mut f, colors as i64);
+    // A cut is said in JEF as it is in DST, by jumps in a row (three: the
+    // machines' usual setting, and `read::JUMPS_FOR_TRIM`). A cut before a
+    // move too short to be three jumps by itself is made up to three with
+    // jumps that go nowhere, or the machine would carry the thread there
+    // uncut. (And a move that's not a cut but long enough for three is
+    // one to the machine: the format can't say otherwise.)
+    let pad: Vec<usize> = cmds
+        .iter()
+        .enumerate()
+        .map(|(k, c)| {
+            if c.op != Op::Trim {
+                return 0;
+            }
+            let moves = cmds[k + 1..].iter().take_while(|n| n.op == Op::Jump).count();
+            if moves == 0 { 0 } else { crate::formats::read::JUMPS_FOR_TRIM.saturating_sub(moves) }
+        })
+        .collect();
     let points: i64 = 1 + cmds
         .iter()
-        .map(|c| match c.op {
+        .zip(&pad)
+        .map(|(c, pad)| match c.op {
             Op::Stitch => 1,
             Op::Jump | Op::ColorChange => 2,
+            Op::Trim => 2 * *pad as i64,
             _ => 0,
         })
         .sum::<i64>();
@@ -190,12 +209,16 @@ pub fn write_jef_with(d: &Design, opt: &ExportOptions) -> Vec<u8> {
     for _ in 0..palette.len() {
         i32le(&mut f, 0x0D);
     }
-    for (dx, dy, op) in deltas(&cmds) {
+    for ((dx, dy, op), pad) in deltas(&cmds).zip(&pad) {
         match op {
             Op::Stitch => f.extend_from_slice(&[dx as u8, (-dy) as u8]),
             Op::ColorChange => f.extend_from_slice(&[0x80, 0x01, dx as u8, (-dy) as u8]),
             Op::Jump => f.extend_from_slice(&[0x80, 0x02, dx as u8, (-dy) as u8]),
-            Op::Trim => {}
+            Op::Trim => {
+                for _ in 0..*pad {
+                    f.extend_from_slice(&[0x80, 0x02, 0, 0]);
+                }
+            }
             Op::End => break,
         }
     }

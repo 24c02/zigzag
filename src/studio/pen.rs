@@ -274,16 +274,17 @@ impl Studio {
                         }
                     }
                     Spot::Continue(s, at_start) => {
-                        let path = self.editable_path().unwrap_or_default();
-                        let sp = if at_start {
-                            bezier::reversed(&path[s])
-                        } else {
-                            path[s].clone()
-                        };
-                        let uid = self.sel_index().map(|i| self.doc.shapes[i].uid);
-                        self.view_tools.pen = sp.anchors;
-                        self.view_tools.pen_continue = uid.map(|u| (u, s));
-                        self.view_tools.pen_press = Some(PenPress::Last);
+                        if let Some(path) = self.editable_path() {
+                            let sp = if at_start {
+                                bezier::reversed(&path[s])
+                            } else {
+                                path[s].clone()
+                            };
+                            let uid = self.sel_index().map(|i| self.doc.shapes[i].uid);
+                            self.view_tools.pen = sp.anchors;
+                            self.view_tools.pen_continue = uid.map(|u| (u, s));
+                            self.view_tools.pen_press = Some(PenPress::Last);
+                        }
                     }
                     Spot::Convert(a) => self.view_tools.pen_press = Some(PenPress::Convert(a)),
                     Spot::Join(e) => {
@@ -473,7 +474,8 @@ impl Studio {
                 }
                 PenPress::Reshape => self.alt_reshape_end(moved),
                 PenPress::Convert((s, k)) => {
-                    if let Some(mut path) = self.editable_path() {
+                    if let Some(path) = self.editable_path() {
+                        let mut path = (*path).clone();
                         let at = path[s].anchors[k].p;
                         let end = pos.map(|p| {
                             self.snap_point(self.view.to_design(rect, p), Some(at), false, &[])

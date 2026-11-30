@@ -365,10 +365,10 @@ impl StitchGpu {
         if !fresh {
             self.keys[slot] = Some((generation, d.blocks.iter().map(block_key).collect()));
         }
-        let keys = self.keys[slot]
+        let keys: &[u64] = self.keys[slot]
             .as_ref()
-            .map(|(_, k)| k.clone())
-            .unwrap_or_default();
+            .map(|(_, k)| k.as_slice())
+            .unwrap_or(&[]);
 
         let s = view.scale as f64 / 10.0;
         let w = (opt.thread_mm * view.scale).max(1.0);
