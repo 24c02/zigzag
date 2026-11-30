@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.15 — unreleased
+## 0.1.15 — 2026-11-29
 
 - A Sequence panel beside Layers lists the design as it sews: a bar for
   each color block, in the machine's order, with its objects under it.
