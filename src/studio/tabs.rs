@@ -49,6 +49,7 @@ pub struct Tab {
     pub(crate) modified: bool,
     pub(crate) selected: Option<usize>,
     multi: Vec<usize>,
+    images: Vec<String>,
     isolated: Vec<String>,
     expanded: HashSet<String>,
     open_runs: std::collections::HashMap<String, HashSet<usize>>,
@@ -84,6 +85,7 @@ impl Tab {
             modified: false,
             selected: None,
             multi: Vec::new(),
+            images: Vec::new(),
             isolated: Vec::new(),
             expanded: HashSet::new(),
             open_runs: Default::default(),
@@ -238,6 +240,8 @@ impl Studio {
         self.doc.path.is_none()
             && !self.modified
             && self.doc.shapes.is_empty()
+            && self.doc.references.is_empty()
+            && !self.images.import_busy()
             && self.undo.is_empty()
     }
 
@@ -255,6 +259,7 @@ impl Studio {
         swap(&mut self.modified, &mut t.modified);
         swap(&mut self.selected, &mut t.selected);
         swap(&mut self.layout.multi, &mut t.multi);
+        swap(&mut self.layout.images, &mut t.images);
         swap(&mut self.layout.isolated, &mut t.isolated);
         swap(&mut self.layout.expanded, &mut t.expanded);
         swap(&mut self.layout.open_runs, &mut t.open_runs);
@@ -344,6 +349,7 @@ impl Studio {
         self.lettering.edit = None;
         self.close_picker();
         self.drag = None;
+        self.dock_ui.image_drag = None;
         self.backing = None;
         self.panning = false;
         self.gesture = Default::default();
@@ -475,6 +481,7 @@ impl Studio {
         } else {
             self.tabs.list[i].rec
         };
+        self.images.cancel_import_for(rec);
         if self.tab_count() == 1 {
             self.leave_tab();
             // (Its chat goes with it.)

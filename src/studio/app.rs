@@ -192,6 +192,7 @@ pub struct Studio {
     /// A tap without dragging plays the stitch-out instead.
     pub(crate) space_pan: Option<bool>,
     pub(crate) layout: crate::layout::LayoutState,
+    pub(crate) images: crate::reference_images::Images,
     pub(crate) path_edit: crate::path_edit::PathEdit,
     pub(crate) shapes: crate::shapes::ShapeState,
     pub(crate) brush: crate::brush::BrushState,
@@ -941,6 +942,7 @@ impl Studio {
             wheel: false,
             space_pan: None,
             layout: Default::default(),
+            images: Default::default(),
             path_edit: Default::default(),
             shapes: Default::default(),
             brush: Default::default(),
@@ -1091,6 +1093,8 @@ impl Studio {
 
     /// Replace the whole document (open, new). Clears history.
     pub fn set_document(&mut self, doc: Document) {
+        self.images.cancel_import_for(self.session.rec);
+        self.dock_ui.image_drag = None;
         self.hoop_custom = false;
         // (A point drag was on the document this replaces.)
         self.path_edit.drag = None;
@@ -1098,6 +1102,8 @@ impl Studio {
         self.stable = self.doc.clone();
         self.selected = None;
         self.layout.multi.clear();
+        self.layout.images.clear();
+        self.images.geometry.borrow_mut().take();
         // Which groups are open in Layers was the last document's.
         self.layout.expanded.clear();
         self.layout.open_runs.clear();
@@ -1413,6 +1419,7 @@ impl Studio {
     }
 
     pub fn select_index(&mut self, i: Option<usize>) {
+        self.layout.images.clear();
         self.selected = i.and_then(|i| self.doc.shapes.get(i)).map(|s| s.uid);
     }
 
@@ -1920,6 +1927,8 @@ impl Studio {
                 return;
             }
         };
+        let omitted_images = zigzag::document::references::reference_free_svg(&text)
+            .is_ok_and(|clean| clean != text);
         let mut added = Vec::new();
         match self.structural(|d| {
             added = d.add_svg(&text, zigzag::document::Placement::default())?;
@@ -1939,6 +1948,12 @@ impl Studio {
                         file = path.display(),
                         percent = format!("{:.0}", s * 100.0)
                     );
+                }
+                if omitted_images {
+                    self.status = tr!(
+                        "Placed the vector artwork. Open the SVG to keep its reference images."
+                    )
+                    .into();
                 }
             }
             Err(e) => {
@@ -2314,6 +2329,7 @@ impl Studio {
     /// One UI frame. Separate from `eframe::App::ui` so tests can drive it with plain egui.
     pub fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        self.poll_images(&ctx);
         // Settings that follow you, while signed in (see `sync`).
         self.take_account_news();
         self.sync_tick(&ctx);
@@ -3514,6 +3530,11 @@ impl Studio {
                         self.click_select(i, shift, direct);
                     }
                     self.begin_drag(None, p);
+                } else if let Some(id) = self.pick_image(p) {
+                    if !self.layout.images.contains(&id) {
+                        self.select_image(id, shift);
+                    }
+                    self.begin_drag(None, p);
                 } else {
                     // Over nothing: a box to select with.
                     self.marquee = Some((p, p));
@@ -3558,7 +3579,36 @@ impl Studio {
                             hit.push(i);
                         }
                     }
-                    self.set_selection(&hit);
+                    use crate::layout::SelectionId;
+                    let mut ids: Vec<_> = hit
+                        .into_iter()
+                        .map(|i| SelectionId::Shape(self.doc.shapes[i].uid))
+                        .collect();
+                    let (lo, hi) = (
+                        P::new(a.x.min(b.x), a.y.min(b.y)),
+                        P::new(a.x.max(b.x), a.y.max(b.y)),
+                    );
+                    ids.extend(
+                        self.image_placements()
+                            .into_iter()
+                            .filter(|i| {
+                                let bounds = i.bounds();
+                                self.image_selectable_on_canvas(i)
+                                    && bounds.min.x <= hi.x
+                                    && bounds.max.x >= lo.x
+                                    && bounds.min.y <= hi.y
+                                    && bounds.max.y >= lo.y
+                            })
+                            .map(|i| SelectionId::Image(i.id)),
+                    );
+                    if shift {
+                        for id in self.selection_ids() {
+                            if !ids.contains(&id) {
+                                ids.push(id);
+                            }
+                        }
+                    }
+                    self.set_selection_ids(&ids);
                 }
             }
             let text_under = self.hovered.filter(|&i| self.doc.lettering(i).is_some());
@@ -3583,7 +3633,16 @@ impl Studio {
                 let direct = ctx.input(|inp| inp.modifiers.command);
                 match self.hovered {
                     Some(i) => self.click_select(i, shift, direct),
-                    None => self.set_selection(&[]),
+                    None => {
+                        let image = resp
+                            .interact_pointer_pos()
+                            .and_then(|p| self.pick_image(self.view.to_design(rect, p)));
+                        if let Some(id) = image {
+                            self.select_image(id, shift);
+                        } else {
+                            self.set_selection(&[]);
+                        }
+                    }
                 }
             }
         }
@@ -3654,7 +3713,7 @@ impl Studio {
         resp.context_menu(|ui| {
             ui.set_min_width(240.0);
             ui.spacing_mut().item_spacing.y = 0.0;
-            if self.sel_index().is_some() {
+            if self.has_selection() {
                 self.object_menu_items(ui);
             } else {
                 use crate::commands::Action as A;
@@ -3688,6 +3747,7 @@ impl Studio {
         if self.view_tools.grid {
             crate::view_tools::draw_grid(&painter, rect, &self.view);
         }
+        self.paint_images(&painter, rect);
         let opts = DrawOptions {
             show_jumps: self.prefs.show_jumps && self.drag.is_none() && !self.plan_cut,
             limit: self.player.unwrap_or(usize::MAX),

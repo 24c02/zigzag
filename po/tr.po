@@ -31,6 +31,10 @@ msgstr "Menüyü Temizle"
 msgid "Place…"
 msgstr "Yerleştir…"
 
+#: src/studio/commands.rs
+msgid "Import Reference Image…"
+msgstr "Referans görseli içe aktar…"
+
 #: src/studio/commands.rs src/studio/library.rs src/studio/share.rs src/studio/threads.rs src/studio/update.rs
 msgid "Close"
 msgstr "Kapat"
@@ -2450,6 +2454,10 @@ msgid "Placed {file}. It was bigger than the hoop, so it's scaled to {percent}%.
 msgstr "{file} yerleştirildi. Kasnaktan büyüktü, bu yüzden %{percent} ölçeğine küçültüldü. Geri Al tam boyutuna döndürür."
 
 #: src/studio/app.rs
+msgid "Placed the vector artwork. Open the SVG to keep its reference images."
+msgstr "Vektör çizimi yerleştirildi. Referans görsellerini korumak için SVG dosyasını açın."
+
+#: src/studio/app.rs
 msgid "Couldn't place {file}: {error}"
 msgstr "{file} yerleştirilemedi: {error}"
 
@@ -2810,6 +2818,10 @@ msgstr "{agent} ajanından bunları tasarımda düzeltmesini isteyin"
 msgid "The agent is working"
 msgstr "Ajan çalışıyor"
 
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs src/studio/reference_images.rs
+msgid "Couldn't change it: {error}"
+msgstr "Değiştirilemedi: {error}"
+
 #: src/studio/commands.rs src/studio/tabs.rs
 msgid "New document."
 msgstr "Yeni belge."
@@ -2837,6 +2849,10 @@ msgstr "Çizim ve makine dosyaları"
 #: src/studio/commands.rs
 msgid "Artwork"
 msgstr "Çizim"
+
+#: src/studio/commands.rs src/studio/dock.rs src/studio/history.rs
+msgid "Image"
+msgstr "Görsel"
 
 #: src/studio/commands.rs
 msgid "Stitch settings copied. Select other objects and Paste Stitch Settings."
@@ -4051,10 +4067,6 @@ msgstr[0] "{n} gün önce"
 msgstr[1] "{n} gün önce"
 
 #: src/studio/history.rs
-msgid "Image"
-msgstr "Görsel"
-
-#: src/studio/history.rs
 msgid "The agent is working: open an earlier chat once it's done."
 msgstr "Ajan çalışıyor: bitince önceki bir sohbeti açın."
 
@@ -4097,10 +4109,6 @@ msgstr "Seçim, {hoop} kasnağına sığması için %{percent} ölçeğine ({siz
 #: src/studio/layout.rs
 msgid "Scaled the design to {percent}% ({size}) to fit the {hoop} hoop."
 msgstr "Tasarım, {hoop} kasnağına sığması için %{percent} ölçeğine ({size}) getirildi."
-
-#: src/studio/layout.rs
-msgid "Couldn't change it: {error}"
-msgstr "Değiştirilemedi: {error}"
 
 #: src/studio/layout.rs
 msgid "object"
@@ -5749,6 +5757,10 @@ msgstr[1] "Kaldığınız yerden devam edildi: {n} belge."
 #: src/studio/session.rs
 msgid "Couldn't read the unsaved changes to {name} ({error}); they're kept in {file}."
 msgstr "{name} belgesinin kaydedilmemiş değişiklikleri okunamadı ({error}); şurada tutuluyorlar: {file}."
+
+#: src/studio/session.rs
+msgid "Recovered without reference images. Save as a new file to keep the original."
+msgstr "Referans görselleri olmadan kurtarıldı. Orijinali korumak için yeni bir dosya olarak kaydedin."
 
 #: src/studio/session.rs
 msgid "Picked up where you left off: {name}, with its unsaved changes."

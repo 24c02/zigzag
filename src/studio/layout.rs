@@ -18,6 +18,14 @@ use zigzag::i18n::tr;
 use zigzag::svg::Geometry;
 use zigzag::{tr, trn};
 
+/// Stable object identity. Stitch-only tools continue to ask for shape indices;
+/// layout tools carry both kinds without inventing stitch shapes for images.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SelectionId {
+    Shape(usize),
+    Image(String),
+}
+
 /// Grab handles on the selection box. Scale handles carry which sides move.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Handle {
@@ -41,6 +49,7 @@ pub struct Drag {
     /// The document before the gesture.
     pub base: Document,
     pub indices: Vec<usize>,
+    pub images: Vec<String>,
     /// Every object the gesture carries: those, and the other half of
     /// each one's element (a shape's outline goes where the shape goes,
     /// selected with it or not).
@@ -112,6 +121,9 @@ pub(crate) struct SelMemo {
 #[derive(Default, Clone)]
 pub struct LayoutState {
     pub multi: Vec<usize>,
+    /// SVG image identities in the ordinary object selection. Shape identities
+    /// remain stable uids; image identities are stable SVG element ids.
+    pub images: Vec<String>,
     /// The Pathfinder operation applied last, for Repeat Pathfinder.
     pub last_pathfinder: Option<zigzag::document::Pathfinder>,
     /// The task bar's outline row is tucked away (the outline itself is
@@ -576,7 +588,9 @@ impl Studio {
                     .collect::<Vec<_>>(),
             );
         }
+        let images = std::mem::take(&mut self.layout.images);
         self.set_selection(&sel);
+        self.layout.images = images;
     }
 
     /// Double-click on object `i`: go one level into its group, so clicks
@@ -674,6 +688,9 @@ impl Studio {
     /// Whether at least one object is selected (fast check without allocating
     /// the full index list when a primary selection exists).
     pub fn has_selection(&self) -> bool {
+        if !self.selected_images().is_empty() {
+            return true;
+        }
         if let Some(m) = self.sel_memo.borrow().as_ref()
             && self.sel_memo_valid(m)
         {
@@ -749,10 +766,81 @@ impl Studio {
         } else {
             sel.push(i);
         }
+        let images = std::mem::take(&mut self.layout.images);
         self.set_selection(&sel);
+        self.layout.images = images;
+    }
+
+    pub(crate) fn selection_ids(&self) -> Vec<SelectionId> {
+        let mut ids: Vec<_> = self
+            .sel_indices()
+            .into_iter()
+            .map(|i| SelectionId::Shape(self.doc.shapes[i].uid))
+            .collect();
+        ids.extend(
+            self.image_placements()
+                .into_iter()
+                .filter(|i| !i.hidden && !i.locked && self.layout.images.contains(&i.id))
+                .map(|i| SelectionId::Image(i.id)),
+        );
+        ids
+    }
+
+    pub(crate) fn set_selection_ids(&mut self, ids: &[SelectionId]) {
+        let indices: Vec<_> = ids
+            .iter()
+            .filter_map(|id| match id {
+                SelectionId::Shape(uid) => self.doc.shapes.iter().position(|s| s.uid == *uid),
+                SelectionId::Image(_) => None,
+            })
+            .collect();
+        self.set_selection(&indices);
+        self.layout.images = ids
+            .iter()
+            .filter_map(|id| match id {
+                SelectionId::Image(id) => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+    }
+
+    pub fn selected_images(&self) -> Vec<String> {
+        if self.layout.images.is_empty() {
+            return Vec::new();
+        }
+        self.image_placements()
+            .into_iter()
+            .filter(|i| !i.hidden && !i.locked && self.layout.images.contains(&i.id))
+            .map(|i| i.id)
+            .collect()
     }
 
     pub fn selection_bounds(&self) -> Bounds {
+        if !self.layout.images.is_empty() {
+            let mut b = Bounds::empty();
+            for i in self.sel_indices() {
+                let sb = shape_bounds(&self.doc.shapes[i]);
+                if !sb.is_empty() {
+                    b.add(sb.min);
+                    b.add(sb.max);
+                }
+            }
+            for image in self
+                .image_placements()
+                .into_iter()
+                .filter(|i| !i.hidden && !i.locked && self.layout.images.contains(&i.id))
+            {
+                for mut p in image.corners {
+                    if let Some(drag) = &self.drag
+                        && drag.images.contains(&image.id)
+                    {
+                        p = zigzag::geom::affine_apply(drag.m, p);
+                    }
+                    b.add(p);
+                }
+            }
+            return b;
+        }
         let bypass = self.drag.is_some() || self.dirty || self.path_edit.drag.is_some();
         if !bypass
             && let Some(m) = self.sel_memo.borrow().as_ref()
@@ -799,13 +887,27 @@ impl Studio {
     /// hoop, less a small margin, and center it. With `only_shrink`, artwork
     /// that already fits is left alone. Returns the scale applied.
     pub fn fit_to_hoop(&mut self, only_shrink: bool) -> Option<f64> {
-        let had_sel = !self.sel_indices().is_empty();
+        let had_sel = self.has_selection();
         if !had_sel {
             let all: Vec<usize> = (0..self.doc.shapes.len()).collect();
             self.set_selection(&all);
         }
         let idx = self.sel_indices();
-        let b = self.art_bounds(&idx);
+        let mut b = self.art_bounds(&idx);
+        if had_sel {
+            let selected = self.selected_images();
+            for image in self
+                .image_placements()
+                .iter()
+                .filter(|i| selected.contains(&i.id))
+            {
+                let bounds = image.bounds();
+                if !bounds.is_empty() {
+                    b.add(bounds.min);
+                    b.add(bounds.max);
+                }
+            }
+        }
         let (hw, hh) = self.hoop_dims();
         let room = |mm: f64| (mm - 2.0 * HOOP_MARGIN_MM) * 10.0;
         let s = (room(hw) / b.width().max(1e-9)).min(room(hh) / b.height().max(1e-9));
@@ -820,7 +922,31 @@ impl Studio {
         }
         let c = b.center();
         let m = affine_mul(translation(P::default() - c), scale_about(c, s, s));
-        let ok = self.transform_selected(m, "Fitted");
+        // Opening an oversized SVG resizes its artwork. Keep any backdrop
+        // aligned with that artwork in the same undo step, including a locked
+        // backdrop: this is a whole-document import adjustment, not a drag.
+        let refs = if only_shrink && !had_sel && !idx.is_empty() {
+            self.image_placements()
+                .into_iter()
+                .map(|i| i.id)
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let ok = if refs.is_empty() {
+            self.transform_selected(m, "Fitted")
+        } else {
+            match self.structural(|d| {
+                d.transform(&idx, m)?;
+                d.transform_images(&refs, m)
+            }) {
+                Ok(()) => true,
+                Err(e) => {
+                    self.status = tr!("Couldn't change it: {error}", error = format!("{e:#}"));
+                    false
+                }
+            }
+        };
         done(self);
         if !ok {
             return None;
@@ -851,15 +977,24 @@ impl Studio {
     /// Transform the selection by `m` (design units) as one undo step.
     pub fn transform_selected(&mut self, m: Affine, what: &str) -> bool {
         let idx = self.sel_indices();
-        if idx.is_empty() || m == IDENTITY {
+        let images = self.selected_images();
+        if (idx.is_empty() && images.is_empty()) || m == IDENTITY {
             return false;
         }
-        let uids: Vec<usize> = idx.iter().map(|&i| self.doc.shapes[i].uid).collect();
+        let selection = self.selection_ids();
         let from = self.selection_bounds();
-        match self.structural(|d| d.transform(&idx, m)) {
+        match self.structural(|d| {
+            if !idx.is_empty() {
+                d.transform(&idx, m)?;
+            }
+            if !images.is_empty() {
+                d.transform_images(&images, m)?;
+            }
+            Ok(())
+        }) {
             Ok(()) => {
-                self.status = did(what, &self.selection_label(idx.len()));
-                self.restore_selection(&uids);
+                self.status = did(what, &self.selection_label(idx.len() + images.len()));
+                self.set_selection_ids(&selection);
                 self.layout.last = Some(LastTransform {
                     m,
                     from,
@@ -1419,7 +1554,7 @@ impl Studio {
         if ok {
             let after = std::mem::replace(&mut self.doc, d.base.clone());
             // (Nothing changed, the radius the corners had: no undo step.)
-            let changed = d.cut > 0 && after.to_svg().ok() != d.base.to_svg().ok();
+            let changed = d.cut > 0 && after.to_svg_without_references().ok() != d.base.to_svg_without_references().ok();
             if changed {
                 let _ = self.structural(|doc| {
                     *doc = after;
@@ -1500,7 +1635,7 @@ impl Studio {
     /// Again, ⌘D): after Option-dragging a copy, each ⌘D makes another one
     /// the same distance on. With nothing to repeat it duplicates.
     pub fn transform_again(&mut self) {
-        if self.sel_indices().is_empty() {
+        if !self.has_selection() {
             return;
         }
         let Some(last) = self.layout.last.clone() else {
@@ -1580,13 +1715,22 @@ impl Studio {
 
     pub fn delete_selection(&mut self) {
         let idx = self.sel_indices();
-        if idx.is_empty() {
+        let images = self.selected_images();
+        if idx.is_empty() && images.is_empty() {
             return;
         }
         // (A shape's outline goes with it: named for the shapes alone.)
-        let label = self.selection_label(self.subjects().len());
+        let label = self.selection_label(self.subjects().len() + images.len());
         let idx = self.doc.with_outlines(&idx);
-        match self.structural(|d| d.delete_many(&idx)) {
+        match self.structural(|d| {
+            if !idx.is_empty() {
+                d.delete_many(&idx)?;
+            }
+            if !images.is_empty() {
+                d.delete_images(&images)?;
+            }
+            Ok(())
+        }) {
             Ok(()) => self.status = tr!("Deleted {object}.", object = label),
             Err(e) => self.status = tr!("Couldn't delete: {error}", error = format!("{e:#}")),
         }
@@ -1747,7 +1891,8 @@ impl Studio {
     /// Start a move/scale/rotate gesture at design point `p`.
     pub fn begin_drag(&mut self, handle: Option<Handle>, p: P) {
         let indices = self.sel_indices();
-        if indices.is_empty() {
+        let images = self.selected_images();
+        if indices.is_empty() && images.is_empty() {
             return;
         }
         let b = self.selection_bounds();
@@ -1798,6 +1943,7 @@ impl Studio {
             start: p,
             base: self.doc.clone(),
             indices,
+            images,
             carried,
             split: false,
             m: IDENTITY,
@@ -1983,7 +2129,9 @@ impl Studio {
         }
         drag.m = m;
         drag.guides = guides;
-        drag.copy = mods.alt && (matches!(drag.mode, DragMode::Move) || drag.tool);
+        drag.copy = drag.images.is_empty()
+            && mods.alt
+            && (matches!(drag.mode, DragMode::Move) || drag.tool);
         // The outlines follow the pointer (only the moved shapes' points
         // are rewritten, from the document as it was when the gesture
         // began); the stitches are drawn through the transform (see
@@ -1994,7 +2142,7 @@ impl Studio {
         // block at a time: any that share a block with stitches staying
         // put (one thread, sewn one after another) get blocks of their own
         // on show, or they'd stay where they were until the drop.
-        if !drag.split && m != IDENTITY {
+        if !drag.indices.is_empty() && !drag.split && m != IDENTITY {
             drag.split = true;
             if self.design.per_shape.len() == self.doc.shapes.len() {
                 let removed = !self.plan_cut && !self.planner.pending && !self.dirty
@@ -2262,11 +2410,13 @@ impl Studio {
                 if icon_button(ui, Icon::ZoomFit, tr("Fit to Hoop"), false, PANEL_ICON).clicked() {
                     self.fit_to_hoop(false);
                 }
-                if icon_button(ui, Icon::Duplicate, tr("Duplicate"), false, PANEL_ICON).clicked() {
+                if self.selected_images().is_empty()
+                    && icon_button(ui, Icon::Duplicate, tr("Duplicate"), false, PANEL_ICON).clicked()
+                {
                     self.duplicate_selected();
                 }
             });
-            if self.subjects().len() >= 2 {
+            if self.selected_images().is_empty() && self.subjects().len() >= 2 {
                 use zigzag::document::Pathfinder;
                 for (row, ops) in [
                     (tr("Shape Modes"), &Pathfinder::SHAPE_MODES[..]),

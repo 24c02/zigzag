@@ -31,6 +31,10 @@ msgstr "メニューを消去"
 msgid "Place…"
 msgstr "配置…"
 
+#: src/studio/commands.rs
+msgid "Import Reference Image…"
+msgstr "参照画像を読み込む…"
+
 #: src/studio/commands.rs src/studio/library.rs src/studio/share.rs src/studio/threads.rs src/studio/update.rs
 msgid "Close"
 msgstr "閉じる"
@@ -2440,6 +2444,10 @@ msgid "Placed {file}. It was bigger than the hoop, so it's scaled to {percent}%.
 msgstr "{file} を配置しました。枠より大きかったため {percent}% に縮小しました。取り消すと元のサイズに戻ります。"
 
 #: src/studio/app.rs
+msgid "Placed the vector artwork. Open the SVG to keep its reference images."
+msgstr "ベクターアートを配置しました。参照画像を保持するには SVG を開いてください。"
+
+#: src/studio/app.rs
 msgid "Couldn't place {file}: {error}"
 msgstr "{file} を配置できませんでした：{error}"
 
@@ -2796,6 +2804,10 @@ msgstr "{agent} にデザインのこれらの問題を直してもらう"
 msgid "The agent is working"
 msgstr "エージェントが作業中です"
 
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs src/studio/reference_images.rs
+msgid "Couldn't change it: {error}"
+msgstr "変更できませんでした：{error}"
+
 #: src/studio/commands.rs src/studio/tabs.rs
 msgid "New document."
 msgstr "新しい書類。"
@@ -2823,6 +2835,10 @@ msgstr "アートワークとミシン用ファイル"
 #: src/studio/commands.rs
 msgid "Artwork"
 msgstr "アートワーク"
+
+#: src/studio/commands.rs src/studio/dock.rs src/studio/history.rs
+msgid "Image"
+msgstr "画像"
 
 #: src/studio/commands.rs
 msgid "Stitch settings copied. Select other objects and Paste Stitch Settings."
@@ -4018,10 +4034,6 @@ msgid_plural "{n} days ago"
 msgstr[0] "{n} 日前"
 
 #: src/studio/history.rs
-msgid "Image"
-msgstr "画像"
-
-#: src/studio/history.rs
 msgid "The agent is working: open an earlier chat once it's done."
 msgstr "エージェントが作業中です：終わってから以前のチャットを開いてください。"
 
@@ -4062,10 +4074,6 @@ msgstr "{hoop} の枠に収まるよう、選択範囲を {percent}%（{size}）
 #: src/studio/layout.rs
 msgid "Scaled the design to {percent}% ({size}) to fit the {hoop} hoop."
 msgstr "{hoop} の枠に収まるよう、デザインを {percent}%（{size}）に拡大・縮小しました。"
-
-#: src/studio/layout.rs
-msgid "Couldn't change it: {error}"
-msgstr "変更できませんでした：{error}"
 
 #: src/studio/layout.rs
 msgid "object"
@@ -5676,6 +5684,10 @@ msgstr[0] "前回の続きから再開しました：{n} 個の書類。"
 #: src/studio/session.rs
 msgid "Couldn't read the unsaved changes to {name} ({error}); they're kept in {file}."
 msgstr "{name} の未保存の変更を読み込めませんでした（{error}）。変更は {file} に保存されています。"
+
+#: src/studio/session.rs
+msgid "Recovered without reference images. Save as a new file to keep the original."
+msgstr "参照画像なしで復元しました。元のファイルを保持するには、新しいファイルとして保存してください。"
 
 #: src/studio/session.rs
 msgid "Picked up where you left off: {name}, with its unsaved changes."

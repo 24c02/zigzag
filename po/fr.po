@@ -31,6 +31,10 @@ msgstr "Effacer le menu"
 msgid "Place…"
 msgstr "Importer…"
 
+#: src/studio/commands.rs
+msgid "Import Reference Image…"
+msgstr "Importer une image de référence…"
+
 #: src/studio/commands.rs src/studio/library.rs src/studio/share.rs src/studio/threads.rs src/studio/update.rs
 msgid "Close"
 msgstr "Fermer"
@@ -2450,6 +2454,10 @@ msgid "Placed {file}. It was bigger than the hoop, so it's scaled to {percent}%.
 msgstr "{file} importé. Il était plus grand que le cadre, il a donc été réduit à {percent} %. Annuler le remet à sa taille réelle."
 
 #: src/studio/app.rs
+msgid "Placed the vector artwork. Open the SVG to keep its reference images."
+msgstr "Le dessin vectoriel a été placé. Ouvrez le SVG pour conserver ses images de référence."
+
+#: src/studio/app.rs
 msgid "Couldn't place {file}: {error}"
 msgstr "Impossible d’importer {file} : {error}"
 
@@ -2810,6 +2818,10 @@ msgstr "Demander à {agent} de les corriger dans le dessin"
 msgid "The agent is working"
 msgstr "L’agent travaille"
 
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs src/studio/reference_images.rs
+msgid "Couldn't change it: {error}"
+msgstr "Impossible de le modifier : {error}"
+
 #: src/studio/commands.rs src/studio/tabs.rs
 msgid "New document."
 msgstr "Nouveau document."
@@ -2837,6 +2849,10 @@ msgstr "Illustrations et fichiers machine"
 #: src/studio/commands.rs
 msgid "Artwork"
 msgstr "Illustration"
+
+#: src/studio/commands.rs src/studio/dock.rs src/studio/history.rs
+msgid "Image"
+msgstr "Image"
 
 #: src/studio/commands.rs
 msgid "Stitch settings copied. Select other objects and Paste Stitch Settings."
@@ -4051,10 +4067,6 @@ msgstr[0] "il y a {n} jour"
 msgstr[1] "il y a {n} jours"
 
 #: src/studio/history.rs
-msgid "Image"
-msgstr "Image"
-
-#: src/studio/history.rs
 msgid "The agent is working: open an earlier chat once it's done."
 msgstr "L’agent travaille : ouvrez une discussion précédente quand il aura fini."
 
@@ -4097,10 +4109,6 @@ msgstr "Sélection mise à {percent} % ({size}) pour tenir dans le cadre {hoop}.
 #: src/studio/layout.rs
 msgid "Scaled the design to {percent}% ({size}) to fit the {hoop} hoop."
 msgstr "Dessin mis à {percent} % ({size}) pour tenir dans le cadre {hoop}."
-
-#: src/studio/layout.rs
-msgid "Couldn't change it: {error}"
-msgstr "Impossible de le modifier : {error}"
 
 #: src/studio/layout.rs
 msgid "object"
@@ -5749,6 +5757,10 @@ msgstr[1] "Reprise là où vous en étiez : {n} documents."
 #: src/studio/session.rs
 msgid "Couldn't read the unsaved changes to {name} ({error}); they're kept in {file}."
 msgstr "Impossible de lire les modifications non enregistrées de {name} ({error}) ; elles sont conservées dans {file}."
+
+#: src/studio/session.rs
+msgid "Recovered without reference images. Save as a new file to keep the original."
+msgstr "Récupéré sans images de référence. Enregistrez dans un nouveau fichier pour conserver l’original."
 
 #: src/studio/session.rs
 msgid "Picked up where you left off: {name}, with its unsaved changes."

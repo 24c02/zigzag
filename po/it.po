@@ -31,6 +31,10 @@ msgstr "Cancella menu"
 msgid "Place…"
 msgstr "Inserisci…"
 
+#: src/studio/commands.rs
+msgid "Import Reference Image…"
+msgstr "Importa immagine di riferimento…"
+
 #: src/studio/commands.rs src/studio/library.rs src/studio/share.rs src/studio/threads.rs src/studio/update.rs
 msgid "Close"
 msgstr "Chiudi"
@@ -2450,6 +2454,10 @@ msgid "Placed {file}. It was bigger than the hoop, so it's scaled to {percent}%.
 msgstr "Inserito {file}. Era più grande del telaio, quindi è ridotto al {percent}%. Annulla lo riporta a grandezza intera."
 
 #: src/studio/app.rs
+msgid "Placed the vector artwork. Open the SVG to keep its reference images."
+msgstr "La grafica vettoriale è stata posizionata. Apri il file SVG per conservare le immagini di riferimento."
+
+#: src/studio/app.rs
 msgid "Couldn't place {file}: {error}"
 msgstr "Impossibile inserire {file}: {error}"
 
@@ -2810,6 +2818,10 @@ msgstr "Chiedi a {agent} di correggerli nel disegno"
 msgid "The agent is working"
 msgstr "L'agente è al lavoro"
 
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs src/studio/reference_images.rs
+msgid "Couldn't change it: {error}"
+msgstr "Impossibile modificarlo: {error}"
+
 #: src/studio/commands.rs src/studio/tabs.rs
 msgid "New document."
 msgstr "Nuovo documento."
@@ -2837,6 +2849,10 @@ msgstr "Grafica e file per macchina"
 #: src/studio/commands.rs
 msgid "Artwork"
 msgstr "Grafica"
+
+#: src/studio/commands.rs src/studio/dock.rs src/studio/history.rs
+msgid "Image"
+msgstr "Immagine"
 
 #: src/studio/commands.rs
 msgid "Stitch settings copied. Select other objects and Paste Stitch Settings."
@@ -4051,10 +4067,6 @@ msgstr[0] "{n} giorno fa"
 msgstr[1] "{n} giorni fa"
 
 #: src/studio/history.rs
-msgid "Image"
-msgstr "Immagine"
-
-#: src/studio/history.rs
 msgid "The agent is working: open an earlier chat once it's done."
 msgstr "L'agente è al lavoro: apri una chat precedente quando ha finito."
 
@@ -4097,10 +4109,6 @@ msgstr "Selezione ridimensionata al {percent}% ({size}) per entrare nel telaio {
 #: src/studio/layout.rs
 msgid "Scaled the design to {percent}% ({size}) to fit the {hoop} hoop."
 msgstr "Disegno ridimensionato al {percent}% ({size}) per entrare nel telaio {hoop}."
-
-#: src/studio/layout.rs
-msgid "Couldn't change it: {error}"
-msgstr "Impossibile modificarlo: {error}"
 
 #: src/studio/layout.rs
 msgid "object"
@@ -5749,6 +5757,10 @@ msgstr[1] "Ripreso da dove avevi lasciato: {n} documenti."
 #: src/studio/session.rs
 msgid "Couldn't read the unsaved changes to {name} ({error}); they're kept in {file}."
 msgstr "Impossibile leggere le modifiche non salvate di {name} ({error}); sono conservate in {file}."
+
+#: src/studio/session.rs
+msgid "Recovered without reference images. Save as a new file to keep the original."
+msgstr "Recuperato senza immagini di riferimento. Salva in un nuovo file per conservare l’originale."
 
 #: src/studio/session.rs
 msgid "Picked up where you left off: {name}, with its unsaved changes."

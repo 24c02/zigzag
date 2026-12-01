@@ -31,6 +31,10 @@ msgstr "메뉴 지우기"
 msgid "Place…"
 msgstr "가져오기…"
 
+#: src/studio/commands.rs
+msgid "Import Reference Image…"
+msgstr "참조 이미지 가져오기…"
+
 #: src/studio/commands.rs src/studio/library.rs src/studio/share.rs src/studio/threads.rs src/studio/update.rs
 msgid "Close"
 msgstr "닫기"
@@ -2440,6 +2444,10 @@ msgid "Placed {file}. It was bigger than the hoop, so it's scaled to {percent}%.
 msgstr "{file} 가져옴. 자수틀보다 커서 {percent}%로 축소했습니다. 실행 취소하면 원래 크기로 돌아갑니다."
 
 #: src/studio/app.rs
+msgid "Placed the vector artwork. Open the SVG to keep its reference images."
+msgstr "벡터 아트워크를 배치했습니다. 참조 이미지를 유지하려면 SVG를 여세요."
+
+#: src/studio/app.rs
 msgid "Couldn't place {file}: {error}"
 msgstr "{file}을(를) 가져올 수 없습니다: {error}"
 
@@ -2796,6 +2804,10 @@ msgstr "{agent}에게 디자인의 이 문제 수정 요청"
 msgid "The agent is working"
 msgstr "에이전트 작업 중"
 
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs src/studio/reference_images.rs
+msgid "Couldn't change it: {error}"
+msgstr "바꿀 수 없습니다: {error}"
+
 #: src/studio/commands.rs src/studio/tabs.rs
 msgid "New document."
 msgstr "새 문서."
@@ -2823,6 +2835,10 @@ msgstr "아트워크 및 자수기 파일"
 #: src/studio/commands.rs
 msgid "Artwork"
 msgstr "아트워크"
+
+#: src/studio/commands.rs src/studio/dock.rs src/studio/history.rs
+msgid "Image"
+msgstr "이미지"
 
 #: src/studio/commands.rs
 msgid "Stitch settings copied. Select other objects and Paste Stitch Settings."
@@ -4018,10 +4034,6 @@ msgid_plural "{n} days ago"
 msgstr[0] "{n}일 전"
 
 #: src/studio/history.rs
-msgid "Image"
-msgstr "이미지"
-
-#: src/studio/history.rs
 msgid "The agent is working: open an earlier chat once it's done."
 msgstr "에이전트 작업 중: 끝나면 이전 채팅을 여십시오."
 
@@ -4062,10 +4074,6 @@ msgstr "{hoop} 자수틀에 맞도록 선택 항목을 {percent}%({size})로 조
 #: src/studio/layout.rs
 msgid "Scaled the design to {percent}% ({size}) to fit the {hoop} hoop."
 msgstr "{hoop} 자수틀에 맞도록 디자인을 {percent}%({size})로 조절했습니다."
-
-#: src/studio/layout.rs
-msgid "Couldn't change it: {error}"
-msgstr "바꿀 수 없습니다: {error}"
 
 #: src/studio/layout.rs
 msgid "object"
@@ -5676,6 +5684,10 @@ msgstr[0] "이전 작업을 이어서 엽니다: 문서 {n}개."
 #: src/studio/session.rs
 msgid "Couldn't read the unsaved changes to {name} ({error}); they're kept in {file}."
 msgstr "저장하지 않은 변경 사항을 읽을 수 없습니다: {name}({error}). {file}에 보관되어 있습니다."
+
+#: src/studio/session.rs
+msgid "Recovered without reference images. Save as a new file to keep the original."
+msgstr "참조 이미지 없이 복구했습니다. 원본을 보존하려면 새 파일로 저장하세요."
 
 #: src/studio/session.rs
 msgid "Picked up where you left off: {name}, with its unsaved changes."

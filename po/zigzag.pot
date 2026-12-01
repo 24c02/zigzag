@@ -28,6 +28,10 @@ msgstr ""
 msgid "Place…"
 msgstr ""
 
+#: src/studio/commands.rs
+msgid "Import Reference Image…"
+msgstr ""
+
 #: src/studio/commands.rs src/studio/library.rs src/studio/share.rs src/studio/threads.rs src/studio/update.rs
 msgid "Close"
 msgstr ""
@@ -2447,6 +2451,10 @@ msgid "Placed {file}. It was bigger than the hoop, so it's scaled to {percent}%.
 msgstr ""
 
 #: src/studio/app.rs
+msgid "Placed the vector artwork. Open the SVG to keep its reference images."
+msgstr ""
+
+#: src/studio/app.rs
 msgid "Couldn't place {file}: {error}"
 msgstr ""
 
@@ -2807,6 +2815,10 @@ msgstr ""
 msgid "The agent is working"
 msgstr ""
 
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs src/studio/reference_images.rs
+msgid "Couldn't change it: {error}"
+msgstr ""
+
 #: src/studio/commands.rs src/studio/tabs.rs
 msgid "New document."
 msgstr ""
@@ -2833,6 +2845,10 @@ msgstr ""
 
 #: src/studio/commands.rs
 msgid "Artwork"
+msgstr ""
+
+#: src/studio/commands.rs src/studio/dock.rs src/studio/history.rs
+msgid "Image"
 msgstr ""
 
 #: src/studio/commands.rs
@@ -4048,10 +4064,6 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: src/studio/history.rs
-msgid "Image"
-msgstr ""
-
-#: src/studio/history.rs
 msgid "The agent is working: open an earlier chat once it's done."
 msgstr ""
 
@@ -4093,10 +4105,6 @@ msgstr ""
 
 #: src/studio/layout.rs
 msgid "Scaled the design to {percent}% ({size}) to fit the {hoop} hoop."
-msgstr ""
-
-#: src/studio/layout.rs
-msgid "Couldn't change it: {error}"
 msgstr ""
 
 #: src/studio/layout.rs
@@ -5745,6 +5753,10 @@ msgstr[1] ""
 
 #: src/studio/session.rs
 msgid "Couldn't read the unsaved changes to {name} ({error}); they're kept in {file}."
+msgstr ""
+
+#: src/studio/session.rs
+msgid "Recovered without reference images. Save as a new file to keep the original."
 msgstr ""
 
 #: src/studio/session.rs

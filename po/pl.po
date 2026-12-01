@@ -31,6 +31,10 @@ msgstr "Wyczyść menu"
 msgid "Place…"
 msgstr "Umieść…"
 
+#: src/studio/commands.rs
+msgid "Import Reference Image…"
+msgstr "Importuj obraz referencyjny…"
+
 #: src/studio/commands.rs src/studio/library.rs src/studio/share.rs src/studio/threads.rs src/studio/update.rs
 msgid "Close"
 msgstr "Zamknij"
@@ -2460,6 +2464,10 @@ msgid "Placed {file}. It was bigger than the hoop, so it's scaled to {percent}%.
 msgstr "Umieszczono {file}. Był większy niż tamborek, więc przeskalowano go do {percent}%. Cofnij przywraca pełny rozmiar."
 
 #: src/studio/app.rs
+msgid "Placed the vector artwork. Open the SVG to keep its reference images."
+msgstr "Umieszczono grafikę wektorową. Otwórz SVG, aby zachować obrazy referencyjne."
+
+#: src/studio/app.rs
 msgid "Couldn't place {file}: {error}"
 msgstr "Nie można umieścić {file}: {error}"
 
@@ -2824,6 +2832,10 @@ msgstr "Poproś {agent} o naprawienie ich w projekcie"
 msgid "The agent is working"
 msgstr "Agent pracuje"
 
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs src/studio/reference_images.rs
+msgid "Couldn't change it: {error}"
+msgstr "Nie udało się tego zmienić: {error}"
+
 #: src/studio/commands.rs src/studio/tabs.rs
 msgid "New document."
 msgstr "Nowy dokument."
@@ -2851,6 +2863,10 @@ msgstr "Grafika i pliki maszyny"
 #: src/studio/commands.rs
 msgid "Artwork"
 msgstr "Grafika"
+
+#: src/studio/commands.rs src/studio/dock.rs src/studio/history.rs
+msgid "Image"
+msgstr "Obraz"
 
 #: src/studio/commands.rs
 msgid "Stitch settings copied. Select other objects and Paste Stitch Settings."
@@ -4084,10 +4100,6 @@ msgstr[1] "{n} dni temu"
 msgstr[2] "{n} dni temu"
 
 #: src/studio/history.rs
-msgid "Image"
-msgstr "Obraz"
-
-#: src/studio/history.rs
 msgid "The agent is working: open an earlier chat once it's done."
 msgstr "Agent pracuje: otwórz wcześniejszy czat, gdy skończy."
 
@@ -4132,10 +4144,6 @@ msgstr "Przeskalowano zaznaczenie do {percent}% ({size}), aby zmieściło się w
 #: src/studio/layout.rs
 msgid "Scaled the design to {percent}% ({size}) to fit the {hoop} hoop."
 msgstr "Przeskalowano projekt do {percent}% ({size}), aby zmieścił się w tamborku {hoop}."
-
-#: src/studio/layout.rs
-msgid "Couldn't change it: {error}"
-msgstr "Nie udało się tego zmienić: {error}"
 
 #: src/studio/layout.rs
 msgid "object"
@@ -5822,6 +5830,10 @@ msgstr[2] "Wznowiono w miejscu, w którym przerwano: {n} dokumentów."
 #: src/studio/session.rs
 msgid "Couldn't read the unsaved changes to {name} ({error}); they're kept in {file}."
 msgstr "Nie można odczytać niezachowanych zmian w {name} ({error}); są przechowywane w {file}."
+
+#: src/studio/session.rs
+msgid "Recovered without reference images. Save as a new file to keep the original."
+msgstr "Odzyskano bez obrazów referencyjnych. Zapisz jako nowy plik, aby zachować oryginał."
 
 #: src/studio/session.rs
 msgid "Picked up where you left off: {name}, with its unsaved changes."

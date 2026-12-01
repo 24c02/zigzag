@@ -30,6 +30,7 @@ pub enum Action {
     NextTab,
     PreviousTab,
     Place,
+    ImportReference,
     Save,
     SaveAs,
     Export(&'static str),
@@ -280,6 +281,7 @@ pub fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Item(Action::Open, "Open…", cmd(Key::O)),
                 RecentMenu,
                 Item(Action::Place, "Place…", cmd_shift(Key::P)),
+                Item(Action::ImportReference, "Import Reference Image…", None),
                 Sep,
                 Item(Action::CloseTab, "Close", cmd(Key::W)),
                 Item(Action::Save, "Save", cmd(Key::S)),
@@ -697,7 +699,32 @@ impl Studio {
                 .into_iter()
                 .filter(|&i| self.free(i))
                 .collect();
+            let images = std::mem::take(&mut self.layout.images);
             self.set_selection(&keep);
+            self.layout.images = images;
+        }
+    }
+
+    fn flag_objects(&mut self, of: &[usize], images: &[String], flag: Flag, on: bool) {
+        if images.is_empty() {
+            self.set_flag(of, flag, on);
+            return;
+        }
+        let result = self.structural(|d| {
+            for &i in of {
+                if let Some(s) = d.shapes.get_mut(i) {
+                    match flag {
+                        Flag::Lock => s.params.lock = on.then_some(true),
+                        Flag::Hide => s.params.hide = on.then_some(true),
+                    }
+                }
+            }
+            d.image_flag(images, flag == Flag::Lock, on)
+        });
+        if let Err(e) = result {
+            self.status = tr!("Couldn't change it: {error}", error = e);
+        } else if on {
+            self.set_selection(&[]);
         }
     }
 
@@ -718,6 +745,7 @@ impl Studio {
 /// `subjects()` / shape scans per item).
 pub struct MenuState {
     has_sel: bool,
+    has_objects: bool,
     has_design: bool,
     has_locked: bool,
     has_hidden: bool,
@@ -738,9 +766,11 @@ impl Studio {
     pub fn menu_state(&self) -> MenuState {
         let sel = self.sel_indices();
         let has_sel = !sel.is_empty();
+        let has_objects = self.has_selection();
         let has_design = !self.design.blocks.is_empty();
-        let mut has_locked = false;
-        let mut has_hidden = false;
+        let images = self.image_placements();
+        let mut has_locked = images.iter().any(|i| i.locked);
+        let mut has_hidden = images.iter().any(|i| i.hidden);
         let mut stroke_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
         for s in &self.doc.shapes {
             has_locked |= s.params.locked();
@@ -779,6 +809,7 @@ impl Studio {
         let has_motif_pair = sel.len() >= 2 && self.motif_pair().is_some();
         MenuState {
             has_sel,
+            has_objects,
             has_design,
             has_locked,
             has_hidden,
@@ -798,16 +829,19 @@ impl Studio {
 
     pub fn action_enabled_with(&self, a: Action, ms: &MenuState) -> bool {
         let has_sel = ms.has_sel;
+        let has_objects = ms.has_objects;
         let has_design = ms.has_design;
         match a {
-            Action::Lock | Action::Hide => has_sel,
+            Action::ImportReference => !self.images.import_busy(),
+            Action::Lock | Action::Hide => has_objects,
             Action::UnlockAll => ms.has_locked,
             Action::ShowAll => ms.has_hidden,
             Action::OpenRecent(i) => i < self.recent.files().len(),
             Action::ClearRecent => !self.recent.files().is_empty(),
             Action::Undo => !self.undo.is_empty(),
             Action::Redo => !self.redo.is_empty(),
-            Action::Copy | Action::Duplicate | Action::Delete | Action::Deselect => has_sel,
+            Action::Copy | Action::Duplicate => has_sel,
+            Action::Delete | Action::Deselect => has_objects,
             Action::CopySettings
             | Action::SelectSameKind
             | Action::ReversePath
@@ -822,11 +856,11 @@ impl Studio {
             Action::UseAsMotif => ms.has_motif_pair,
             Action::EditRoute | Action::ClearRoute => ms.has_via,
             Action::Paste => !self.layout.clipboard.is_empty(),
-            Action::SelectAll
-            | Action::GroupColors
-            | Action::FitToHoop
-            | Action::CleanUp
-            | Action::SimplifyDesign => !self.doc.shapes.is_empty(),
+            Action::SelectAll => !self.doc.shapes.is_empty() || !self.image_placements().is_empty(),
+            Action::FitToHoop => has_objects || !self.doc.shapes.is_empty(),
+            Action::GroupColors | Action::CleanUp | Action::SimplifyDesign => {
+                !self.doc.shapes.is_empty()
+            }
             Action::Export(_) | Action::PrintWorksheet | Action::PlayPause => has_design,
             Action::PrevStop => has_design && self.player != Some(0),
             Action::NextStop => has_design && self.player.is_some(),
@@ -839,8 +873,8 @@ impl Studio {
             | Action::RotateRight
             | Action::CenterInHoop
             | Action::TransformAgain
-            | Action::RotateDialog
-            | Action::OffsetPath
+            | Action::RotateDialog => has_objects,
+            Action::OffsetPath
             | Action::OutlineStroke
             | Action::AddOutline
             | Action::BreakIntoColumns
@@ -874,17 +908,26 @@ impl Studio {
     }
 
     pub fn action_enabled(&self, a: Action) -> bool {
-        let has_sel = self.has_selection();
+        let has_sel = !self.sel_indices().is_empty();
+        let has_objects = self.has_selection();
         let has_design = !self.design.blocks.is_empty();
         match a {
-            Action::Lock | Action::Hide => has_sel,
-            Action::UnlockAll => self.doc.shapes.iter().any(|s| s.params.locked()),
-            Action::ShowAll => self.doc.shapes.iter().any(|s| s.params.hidden()),
+            Action::ImportReference => !self.images.import_busy(),
+            Action::Lock | Action::Hide => has_objects,
+            Action::UnlockAll => {
+                self.doc.shapes.iter().any(|s| s.params.locked())
+                    || self.image_placements().iter().any(|i| i.locked)
+            }
+            Action::ShowAll => {
+                self.doc.shapes.iter().any(|s| s.params.hidden())
+                    || self.image_placements().iter().any(|i| i.hidden)
+            }
             Action::OpenRecent(i) => i < self.recent.files().len(),
             Action::ClearRecent => !self.recent.files().is_empty(),
             Action::Undo => !self.undo.is_empty(),
             Action::Redo => !self.redo.is_empty(),
-            Action::Copy | Action::Duplicate | Action::Delete | Action::Deselect => has_sel,
+            Action::Copy | Action::Duplicate => has_sel,
+            Action::Delete | Action::Deselect => has_objects,
             Action::CopySettings
             | Action::SelectSameKind
             | Action::ReversePath
@@ -911,11 +954,11 @@ impl Studio {
                 .iter()
                 .any(|&i| self.doc.shapes[i].params.via.is_some()),
             Action::Paste => !self.layout.clipboard.is_empty(),
-            Action::SelectAll
-            | Action::GroupColors
-            | Action::FitToHoop
-            | Action::CleanUp
-            | Action::SimplifyDesign => !self.doc.shapes.is_empty(),
+            Action::SelectAll => !self.doc.shapes.is_empty() || !self.image_placements().is_empty(),
+            Action::FitToHoop => has_objects || !self.doc.shapes.is_empty(),
+            Action::GroupColors | Action::CleanUp | Action::SimplifyDesign => {
+                !self.doc.shapes.is_empty()
+            }
             Action::Export(_) | Action::PrintWorksheet | Action::PlayPause => has_design,
             Action::PrevStop => has_design && self.player != Some(0),
             Action::NextStop => has_design && self.player.is_some(),
@@ -928,8 +971,8 @@ impl Studio {
             | Action::RotateRight
             | Action::CenterInHoop
             | Action::TransformAgain
-            | Action::RotateDialog
-            | Action::OffsetPath
+            | Action::RotateDialog => has_objects,
+            Action::OffsetPath
             | Action::OutlineStroke
             | Action::AddOutline
             | Action::BreakIntoColumns
@@ -1076,6 +1119,11 @@ impl Studio {
                     .filter(tr("Machine files"), &zigzag::formats::READABLE_FORMATS);
                 self.file_dialog(req, crate::file_dialog::Then::Place);
             }
+            Action::ImportReference => {
+                let req = crate::file_dialog::Request::open()
+                    .filter(tr("Image"), &zigzag::trace::IMAGE_FORMATS);
+                self.file_dialog(req, crate::file_dialog::Then::ImportReference);
+            }
             Action::Save => {
                 if self.doc.path.is_some() {
                     self.save(None);
@@ -1103,6 +1151,12 @@ impl Studio {
                     .filter(|&i| self.in_scope(i) && self.free(i))
                     .collect();
                 self.set_selection(&idx);
+                self.layout.images = self
+                    .image_placements()
+                    .into_iter()
+                    .filter(|i| !i.hidden && !i.locked)
+                    .map(|i| i.id)
+                    .collect();
             }
             Action::Deselect => self.set_selection(&[]),
             Action::Kind(k) => self.set_kind_selected(k),
@@ -1216,19 +1270,23 @@ impl Studio {
             Action::Quit => self.request_quit(),
             Action::Lock => {
                 let sel = self.sel_indices();
-                self.set_flag(&sel, Flag::Lock, true);
+                let images = self.selected_images();
+                self.flag_objects(&sel, &images, Flag::Lock, true);
             }
             Action::Hide => {
                 let sel = self.sel_indices();
-                self.set_flag(&sel, Flag::Hide, true);
+                let images = self.selected_images();
+                self.flag_objects(&sel, &images, Flag::Hide, true);
             }
             Action::UnlockAll => {
                 let all: Vec<usize> = (0..self.doc.shapes.len()).collect();
-                self.set_flag(&all, Flag::Lock, false);
+                let images: Vec<_> = self.image_placements().into_iter().map(|i| i.id).collect();
+                self.flag_objects(&all, &images, Flag::Lock, false);
             }
             Action::ShowAll => {
                 let all: Vec<usize> = (0..self.doc.shapes.len()).collect();
-                self.set_flag(&all, Flag::Hide, false);
+                let images: Vec<_> = self.image_placements().into_iter().map(|i| i.id).collect();
+                self.flag_objects(&all, &images, Flag::Hide, false);
             }
             Action::CheckForUpdates => {
                 let ctx = self.egui_ctx.clone().unwrap_or_default();
