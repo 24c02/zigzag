@@ -712,7 +712,7 @@ pub fn tool_specs() -> Value {
         }),
         json!({
             "name": "get_svg",
-            "description": "The document as SVG, with every object's stitch settings written into its id (what Save writes).",
+            "description": "The embroidery document as SVG, with every object's stitch settings written into its id. Local reference images are omitted.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true }
         }),
@@ -2336,7 +2336,7 @@ impl Studio {
             }
             "get_svg" => self
                 .doc
-                .to_svg()
+                .to_svg_without_references()
                 .map(ToolResult::text)
                 .map_err(|e| format!("{e:#}")),
             "select" => match args.get("object") {
@@ -8496,6 +8496,17 @@ mod tests {
             );
         }
         assert_eq!(s.hoop_dims(), (150.0, 220.5));
+    }
+
+    #[test]
+    fn reference_privacy_agent_svg_excludes_local_sources() {
+        let mut s = Studio::with_file(None, None);
+        let source = "data:image/png;base64,PRIVATE_IMAGE";
+        s.set_document(zigzag::document::Document::from_svg(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><image width="20" height="20" href="{source}"/><rect width="10" height="10"/></svg>"#), "test", None).unwrap());
+        let svg = text(&s.run_tool("get_svg", &json!({})));
+        assert!(!svg.contains(source));
+        assert!(!svg.contains("<image"));
+        assert!(s.doc.to_svg().unwrap().contains(source));
     }
 
     #[test]

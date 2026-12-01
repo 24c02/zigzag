@@ -43,6 +43,7 @@ struct TabMetaKey {
     path: Option<PathBuf>,
     name: String,
     recovery: bool,
+    references_omitted: bool,
     rec: u32,
     view: (f64, f64, f32),
     selected: Option<usize>,
@@ -386,6 +387,7 @@ fn tab_meta(
         "path": doc.path.as_ref().map(|p| p.to_string_lossy()),
         "name": doc.name,
         "recovery": recovery,
+        "references_omitted": recovery && !doc.references.is_empty(),
         "recovery_file": recovery_file(rec),
         "view": [view.center.x, view.center.y, view.scale],
         "selected": selected,
@@ -403,6 +405,7 @@ fn tab_meta_key(
         path: doc.path.clone(),
         name: doc.name.clone(),
         recovery,
+        references_omitted: recovery && !doc.references.is_empty(),
         rec,
         view: (view.center.x, view.center.y, view.scale),
         selected,
@@ -418,6 +421,7 @@ fn tab_meta_matches(
     saved: &TabMetaKey,
 ) -> bool {
     saved.recovery == recovery
+        && saved.references_omitted == (recovery && !doc.references.is_empty())
         && saved.rec == rec
         && saved.selected == selected
         && saved.view == (view.center.x, view.center.y, view.scale)
@@ -730,7 +734,7 @@ impl Studio {
         // Front tab recovery SVG + plan cache.
         if self.doc_unsaved_changed() {
             if recovery {
-                let text = self.doc.to_svg().ok()?;
+                let text = self.doc.to_svg_without_references().ok()?;
                 let plan_key = crate::plan_keep::key_of(&text);
                 ops.push(FileOp::Write {
                     path: svg.clone(),
@@ -802,7 +806,7 @@ impl Studio {
                     .as_ref()
                     .is_none_or(|(rev, snap)| *rev != t.doc.rev() || !snap_matches(&t.doc, snap));
                 if stale {
-                    let text = t.doc.to_svg().ok()?;
+                    let text = t.doc.to_svg_without_references().ok()?;
                     let plan_key = crate::plan_keep::key_of(&text);
                     ops.push(FileOp::Write {
                         path: f.clone(),
@@ -1102,13 +1106,16 @@ impl Studio {
         let path = e["path"].as_str().map(PathBuf::from);
         let name = e["name"].as_str().unwrap_or("untitled").to_string();
         let recovery = e["recovery"].as_bool().unwrap_or(false);
+        let references_omitted = e["references_omitted"].as_bool().unwrap_or(false);
         let recovery_file = recovery
             .then(|| self.session.file(&recovery_file(self.session.rec)))
             .flatten();
         let mut unreadable = None;
         let recovered = recovery_file.as_ref().and_then(|f| {
             let xml = std::fs::read_to_string(f).ok()?;
-            match Document::from_svg(&xml, &name, path.clone()) {
+            // A sanitized recovery must never overwrite the original local file.
+            let recovered_path = if references_omitted { None } else { path.clone() };
+            match Document::from_svg(&xml, &name, recovered_path) {
                 Ok(doc) => {
                     // Its stitches as they were, if they were kept for it.
                     let key = crate::plan_keep::key_of(&xml);
@@ -1149,10 +1156,15 @@ impl Studio {
                 self.replans += 1;
                 self.planner.expect_slow();
             }
-            self.status = tr!(
-                "Picked up where you left off: {name}, with its unsaved changes.",
-                name = name
-            );
+            self.status = if references_omitted {
+                tr!("Recovered without reference images. Save as a new file to keep the original.")
+                    .into()
+            } else {
+                tr!(
+                    "Picked up where you left off: {name}, with its unsaved changes.",
+                    name = name
+                )
+            };
             true
         } else if let Some(p) = path.filter(|p| p.exists()) {
             self.load(&p);
@@ -1359,6 +1371,57 @@ mod tests {
 <rect id="box" x="5" y="5" width="30" height="20" fill="#c0392b"/>
 <circle id="dot" cx="45" cy="20" r="8" fill="#2c3e50"/>
 </svg>"##;
+
+    #[test]
+    fn reference_privacy_recovery_excludes_sources() {
+        let dir = temp_dir("reference-privacy");
+        let mut s = studio_in(&dir);
+        let source = "data:image/png;base64,PRIVATE_IMAGE";
+        let svg = SVG.replace(
+            "</svg>",
+            &format!(r#"<image width="20" height="20" href="{source}"/></svg>"#),
+        );
+        s.doc = zigzag::document::Document::from_svg(&svg, "test", None).unwrap();
+        s.modified = true;
+        let job = s.build_session_job(1, None).unwrap();
+        let mut checked = false;
+        for op in job.ops {
+            if let FileOp::Write { path, bytes } = op {
+                if path.extension().is_some_and(|ext| ext == "svg") {
+                    let text = String::from_utf8(bytes).unwrap();
+                    assert!(!text.contains(source));
+                    assert!(!text.contains("<image"));
+                    checked = true;
+                }
+            }
+        }
+        assert!(checked);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reference_privacy_recovery_does_not_overwrite_original() {
+        let dir = temp_dir("reference-recovery-original");
+        let file = dir.join("logo.svg");
+        let source = "data:image/png;base64,PRIVATE_IMAGE";
+        let original = SVG.replace(
+            "</svg>",
+            &format!(r#"<image width="20" height="20" href="{source}"/></svg>"#),
+        );
+        std::fs::write(&file, &original).unwrap();
+        let mut a = studio_in(&dir);
+        a.load(&file);
+        a.structural(|d| d.delete(0)).unwrap();
+        a.write_session();
+        drop(a);
+        let mut b = studio_in(&dir);
+        assert!(b.restore_session());
+        assert!(b.modified);
+        assert!(b.doc.path.is_none(), "recovered file must use Save As");
+        assert!(b.doc.references.is_empty());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn unsaved_changes_come_back_after_a_crash() {

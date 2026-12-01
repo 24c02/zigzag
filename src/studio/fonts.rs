@@ -833,13 +833,13 @@ impl crate::app::Studio {
                     continue;
                 };
                 if resets.iter().any(|f| f.eq_ignore_ascii_case(&spec.font)) {
-                    before.get_or_insert_with(|| self.doc.to_svg().ok());
+                    before.get_or_insert_with(|| self.doc.to_svg_without_references().ok());
                     if self.doc.set_lettering(i, &spec).is_ok() {
                         any_reset = true;
                     }
                 }
             }
-            if any_reset && let Some(before) = before && self.doc.to_svg().ok() != before {
+            if any_reset && let Some(before) = before && self.doc.to_svg_without_references().ok() != before {
                 changed = true;
             }
             self.font_store
