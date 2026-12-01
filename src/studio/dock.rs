@@ -6587,48 +6587,6 @@ fn eye_and_lock(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn text_in_separate_layers_and_sequence_has_no_widget_id_clashes() {
-        let mut s = Studio::with_file(None, None);
-        assert!(
-            !s.run_mcp_call(
-                "add_text",
-                &serde_json::json!({"text":"CAMP","size_mm":15.0})
-            )
-            .is_error
-        );
-        s.replan();
-        s.dock.separate(PanelId::Sequence);
-        s.dock
-            .move_panel(PanelId::Sequence, Place::Right, Some(PanelId::Objects));
-        s.dock.reveal(PanelId::Sequence);
-        s.dock.reveal(PanelId::Objects);
-        let mut h = Harness::builder()
-            .with_size(egui::vec2(1800., 1100.))
-            .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
-        fn clashes(shape: &egui::Shape) -> Vec<String> {
-            match shape {
-                egui::Shape::Text(t) if t.galley.text().contains("use of widget ID") => {
-                    vec![t.galley.text().to_owned()]
-                }
-                egui::Shape::Vec(v) => v.iter().flat_map(clashes).collect(),
-                _ => Vec::new(),
-            }
-        }
-        h.ctx
-            .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
-        h.run_steps(8);
-        assert_eq!(h.query_all_by_label("Letters").count(), 2);
-        let errors: Vec<_> = h
-            .output()
-            .shapes
-            .iter()
-            .flat_map(|s| clashes(&s.shape))
-            .collect();
-        assert!(errors.is_empty(), "{errors:?}");
-    }
-
-
     use super::*;
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
@@ -7736,6 +7694,56 @@ mod tests {
         s.doc.shapes[text].params.letters = Some(vec![(0, Link::Run), (2, Link::Trim)]);
         let again = zigzag::document::Document::from_svg(&s.doc.to_svg().unwrap(), "t", None).unwrap();
         assert_eq!(again.shapes[text].params.letters, Some(vec![(0, Link::Run), (2, Link::Trim)]));
+    }
+
+    #[test]
+    fn text_in_separate_layers_and_sequence_has_no_widget_id_clashes() {
+        let mut s = Studio::with_file(None, None);
+        assert!(
+            !s.run_mcp_call(
+                "add_text",
+                &serde_json::json!({"text":"CAMP","size_mm":15.0})
+            )
+            .is_error
+        );
+        s.replan();
+        s.dock.separate(PanelId::Sequence);
+        s.dock
+            .move_panel(PanelId::Sequence, Place::Right, Some(PanelId::Objects));
+        s.dock.reveal(PanelId::Sequence);
+        s.dock.reveal(PanelId::Objects);
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1800., 1100.))
+            .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
+        fn clashes(shape: &egui::Shape) -> Vec<String> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text().contains("use of widget ID") => {
+                    vec![t.galley.text().to_owned()]
+                }
+                egui::Shape::Vec(v) => v.iter().flat_map(clashes).collect(),
+                _ => Vec::new(),
+            }
+        }
+        h.ctx
+            .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+        h.ctx.options_mut(|o| o.warn_on_id_clash = true);
+        h.run_steps(8);
+        assert_eq!(h.query_all_by_label("Letters").count(), 2);
+        let assert_no_clashes = |h: &Harness<Studio>| {
+            let errors: Vec<_> = h
+                .output()
+                .shapes
+                .iter()
+                .flat_map(|s| clashes(&s.shape))
+                .collect();
+            assert!(errors.is_empty(), "{errors:?}");
+        };
+        assert_no_clashes(&h);
+        // Both lists share the text's expanded state, but not widget IDs.
+        h.query_all_by_label("Letters").next().unwrap().click();
+        h.run_steps(4);
+        assert_eq!(h.query_all_by_label("After this letter").count(), 6);
+        assert_no_clashes(&h);
     }
 
     #[test]
