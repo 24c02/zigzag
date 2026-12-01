@@ -22,6 +22,7 @@ mod groups;
 mod lettering;
 mod pathfinder;
 mod paths;
+pub mod references;
 mod simplify;
 pub use build::Face;
 pub use cleanup::{CleanUp, CleanUpReport};
@@ -289,6 +290,8 @@ pub struct Placement {
 pub struct Document {
     /// SVG source with a stable id on every drawable element.
     pub xml: String,
+    /// Opaque image sources shared by document/undo clones.
+    pub references: std::sync::Arc<[references::ReferenceSource]>,
     pub path: Option<PathBuf>,
     pub name: String,
     /// Subtracted from imported coordinates so the hoop center is (0, 0).
@@ -404,12 +407,14 @@ impl Document {
 
     /// Load SVG text, centering its artwork on the hoop.
     pub fn from_svg(xml: &str, name: &str, path: Option<PathBuf>) -> Result<Document> {
-        let (xml, _) = prepare_ids(xml, &mut 0)?;
+        let (xml, references) = references::extract(xml)?;
+        let (xml, _) = prepare_ids(&xml, &mut 0)?;
         let settings = root_settings(&xml);
         // (What's added from here on is numbered after what's in the file.)
         let next_group = highest_numbered_id(&xml);
         let mut d = Document {
             xml,
+            references,
             path,
             name: name.to_string(),
             offset: P::default(),
@@ -429,7 +434,26 @@ impl Document {
             rev: next_rev(),
         };
         d.import(&HashMap::new())?;
-        let b = svg::shapes_bounds(&d.shapes);
+        let mut b = svg::shapes_bounds(&d.shapes);
+        if b.is_empty() && !d.references.is_empty() {
+            let xml = roxmltree::Document::parse(&d.xml)?;
+            if hoop_canvas(xml.root_element()).is_some() {
+                // Like a new document: the native hoop's center is its origin,
+                // not the center of a moved reference. Reopening must not undo a move.
+                let ts = d.root_transform()?;
+                d.offset = P::new((ts[4] * PX_TO_UNITS).round(), (ts[5] * PX_TO_UNITS).round());
+            } else {
+                for image in d
+                    .images()?
+                    .into_iter()
+                    .filter(|i| i.source.embedded_raster && !i.hidden)
+                {
+                    for p in image.corners {
+                        b.add(p);
+                    }
+                }
+            }
+        }
         if !b.is_empty() {
             // On a whole 0.1 mm unit, so points on the machine's grid stay
             // on it (an opened stitch file exports unchanged).
@@ -629,7 +653,23 @@ impl Document {
 
     /// The SVG with every object's settings written into its id.
     pub fn to_svg(&self) -> Result<String> {
-        Ok(self.render_xml()?.0)
+        let xml = self.render_xml()?.0;
+        if self.references.is_empty() {
+            return Ok(xml);
+        }
+        references::restore(&xml, &self.references)
+    }
+
+    /// Opaque source of an ordinary SVG image by its stable element id.
+    /// Geometry, transforms and presentation remain in `xml`; this never
+    /// decodes or fetches the source.
+    pub fn reference_source(&self, id: &str) -> Result<Option<&references::ReferenceSource>> {
+        references::source_for_id(&self.xml, &self.references, id)
+    }
+
+    /// SVG for sharing, cloud and recovery: excludes all image elements.
+    pub fn to_svg_without_references(&self) -> Result<String> {
+        references::reference_free_svg(&self.render_xml()?.0)
     }
 
     pub fn save(&mut self, path: Option<&Path>) -> Result<PathBuf> {
@@ -638,7 +678,13 @@ impl Document {
             None => bail!("no file name yet; use Save As"),
         };
         self.sync()?;
-        std::fs::write(&path, &self.xml).with_context(|| format!("writing {}", path.display()))?;
+        let xml = if self.references.is_empty() {
+            std::borrow::Cow::Borrowed(self.xml.as_str())
+        } else {
+            std::borrow::Cow::Owned(references::restore(&self.xml, &self.references)?)
+        };
+        std::fs::write(&path, xml.as_bytes())
+            .with_context(|| format!("writing {}", path.display()))?;
         if self.path.as_deref() != Some(path.as_path()) {
             self.name = path
                 .file_stem()
@@ -752,6 +798,7 @@ impl Document {
 
     /// Add SVG artwork (a complete `<svg>` document) to the canvas. Returns
     /// the indices of the new shapes. Stitch settings in the artwork's ids apply.
+    /// Place imports vector artwork; open the document to keep its references.
     pub fn add_svg(&mut self, fragment: &str, place: Placement) -> Result<Vec<usize>> {
         self.sync()?;
         let frag = svg::parse_tree(fragment.as_bytes()).context("parsing the added SVG")?;
@@ -1733,10 +1780,10 @@ fn prepare_ids(xml: &str, counter: &mut usize) -> Result<(String, usize)> {
             n.range().start + 1 + n.tag_name().name().len() + root_prefix_len(xml, n.range().start);
         edits.push((at..at, format!(" id=\"{id}\"")));
     }
-    for n in doc
-        .descendants()
-        .filter(|n| n.is_element() && DRAWABLE.contains(&n.tag_name().name()))
-    {
+    for n in doc.descendants().filter(|n| {
+        n.is_element()
+            && (DRAWABLE.contains(&n.tag_name().name()) || n.tag_name().name() == "image")
+    }) {
         if n.ancestors()
             .any(|a| a.is_element() && NON_RENDERED.contains(&a.tag_name().name()))
         {
