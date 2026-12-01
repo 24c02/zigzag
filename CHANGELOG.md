@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Import a reference image beneath stitches as a dimmed backdrop. Select, move and
+  scale it with the normal tools, undo edits, and hide or lock it in Layers.
+  Embedded SVG images render too. Images stay in local SVG files and are
+  left out of shared, cloud and recovery copies. Recovered designs and cloud
+  downloads do not overwrite the local original containing reference images.
+
 ## 0.1.15 — 2026-11-29
 
 - A Sequence panel beside Layers lists the design as it sews: a bar for
