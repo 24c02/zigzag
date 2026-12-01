@@ -1539,44 +1539,40 @@ impl Studio {
         {
             self.switch_tab(i);
         }
-        // A reference-free cloud download must not silently replace a local
-        // original with images. Open the cloud version separately and leave
-        // the original (including any unsaved tab) untouched and unlinked.
-        let local_has_references = match std::fs::read_to_string(path) {
-            Ok(svg) if !svg.contains("image") && !svg.contains("feImage") => false,
-            Ok(svg) => match zigzag::document::references::reference_free_svg(&svg) {
-                Ok(clean) => clean != svg,
-                Err(e) => {
-                    self.library.error = Some(format!("Couldn't keep yours beside it: {e}"));
-                    return;
-                }
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-            Err(e) => {
-                self.library.error = Some(format!("Couldn't keep yours beside it: {e}"));
-                return;
+        // Build and validate everything before changing the original or its link.
+        let incoming = (|| -> anyhow::Result<Option<String>> {
+            let xml = std::str::from_utf8(bytes)?;
+            let mut doc = zigzag::document::Document::from_svg(xml, &item.name, None)?;
+            let local = if unsaved {
+                Some(self.doc.clone())
+            } else if path.exists() {
+                Some(zigzag::document::Document::open(path)?)
+            } else {
+                None
+            };
+            if let Some(local) = local.filter(|d| !d.references.is_empty()) {
+                doc.merge_references_from(&local)?;
+                let svg = doc.to_svg()?;
+                // Validate the merged file too, before it takes the original's place.
+                zigzag::document::Document::from_svg(&svg, &item.name, None)?;
+                Ok(Some(svg))
+            } else {
+                Ok(None)
             }
-        };
-        if local_has_references || (unsaved && !self.doc.references.is_empty()) {
-            let cloud = distinct_copy_path(path, "cloud");
-            if let Err(e) = std::fs::write(&cloud, bytes) {
+        })();
+        let incoming = match incoming {
+            Ok(svg) => svg,
+            Err(e) => {
                 self.library.error = Some(format!("Couldn't keep a copy of it: {e}"));
                 return;
             }
-            self.library.links().map.remove(&path.display().to_string());
-            self.library.links().set(&cloud, &item.id, &theirs);
-            self.load(&cloud);
-            self.status = tr!(
-                "Opened theirs. Yours is kept beside it as {file}.",
-                file = path.file_name().unwrap_or_default().to_string_lossy()
-            );
-            return;
-        }
+        };
+        let bytes = incoming.as_ref().map_or(bytes, |svg| svg.as_bytes());
         // Yours: the tab's unsaved changes and all, else the file.
         let mine = if !keep_mine {
             None
         } else if unsaved {
-            match self.doc.to_svg_without_references() {
+            match self.doc.to_svg() {
                 Ok(svg) => Some(svg),
                 Err(e) => {
                     self.library.error = Some(format!("Couldn't keep yours beside it: {e}"));
@@ -1584,10 +1580,7 @@ impl Studio {
                 }
             }
         } else {
-            match std::fs::read_to_string(path)
-                .map_err(anyhow::Error::from)
-                .and_then(|svg| zigzag::document::references::reference_free_svg(&svg))
-            {
+            match std::fs::read_to_string(path).map_err(anyhow::Error::from) {
                 Ok(svg) => Some(svg),
                 Err(e) => {
                     self.library.error = Some(format!("Couldn't keep yours beside it: {e}"));
@@ -1609,7 +1602,16 @@ impl Studio {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if let Err(e) = std::fs::write(path, bytes) {
+        let write = (|| -> anyhow::Result<()> {
+            let target = if path.is_symlink() {
+                std::fs::canonicalize(path)?
+            } else {
+                path.to_owned()
+            };
+            crate::session::write_atomic(&target, std::str::from_utf8(bytes)?)?;
+            Ok(())
+        })();
+        if let Err(e) = write {
             self.library.error = Some(format!("Couldn't keep a copy of it: {e}"));
             return;
         }
@@ -2398,6 +2400,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("image.svg");
         std::fs::write(&file, &raw).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
         let mut s = Studio::with_file(Some(file.clone()), None);
         s.library.use_links(dir.join("links.json"));
         assert_eq!(sum_of(&file), sum);
@@ -2426,14 +2433,68 @@ mod tests {
             "unchanged download must not make a duplicate"
         );
         let theirs = uploaded.replace("<path", "<path fill=\"blue\"");
-        s.take_theirs(&file, &item, theirs.as_bytes(), true);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), raw);
-        let kept = std::fs::read_to_string(&cloud).unwrap();
-        assert_eq!(kept, theirs);
-        assert!(!kept.contains(source));
-        assert!(!kept.contains("<image"));
-        assert!(s.library.links().get(&file).is_none());
-        assert!(s.library.links().get(&cloud).is_some());
+        let placement = s.doc.images().unwrap()[0].corners;
+        let unrelated = file.with_extension("tmp");
+        std::fs::write(&unrelated, "unrelated user file").unwrap();
+        let mut newer = item.clone();
+        newer.etag = Some("e2".into());
+        s.opened_from_library(&newer, theirs.as_bytes());
+        let kept = std::fs::read_to_string(&file).unwrap();
+        assert!(kept.contains(source));
+        assert!(kept.contains("blue"));
+        assert_eq!(
+            std::fs::read_to_string(&unrelated).unwrap(),
+            "unrelated user file"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        assert_eq!(s.doc.path.as_deref(), Some(file.as_path()));
+        assert_eq!(s.library.links().get(&file).unwrap().etag, "e2");
+        assert_eq!(
+            s.library.links().get(&file).unwrap().sum,
+            sum_of_bytes(kept.as_bytes())
+        );
+        assert!(!cloud.exists());
+        for (p, q) in s.doc.images().unwrap()[0].corners.iter().zip(placement) {
+            assert!((*p - q).len() < 0.001);
+        }
+        // Conflict: the local copy includes the unsaved reference transform.
+        let id = s.doc.images().unwrap()[0].id.clone();
+        s.structural(|d| {
+            d.transform_images(
+                &[id],
+                zigzag::geom::translation(zigzag::geom::P::new(40., 30.)),
+            )
+        })
+        .unwrap();
+        let mine = s.doc.to_svg().unwrap();
+        newer.etag = Some("e3".into());
+        let remote = theirs.replace("blue", "green");
+        s.opened_from_library(&newer, remote.as_bytes());
+        assert!(s.library.conflict.is_some());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), kept);
+        s.library.conflict = None;
+        let backup = aside_path(&file);
+        s.take_theirs(&file, &newer, remote.as_bytes(), true);
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), mine);
+        assert!(std::fs::read_to_string(&file).unwrap().contains(source));
+        assert!(std::fs::read_to_string(&file).unwrap().contains("green"));
+        assert!(s.library.links().get(&file).is_some());
+        assert!(!cloud.exists());
+        // Invalid remote input cannot change either local bytes or fingerprint.
+        let original = std::fs::read(&file).unwrap();
+        let link = s.library.links().get(&file).unwrap().clone();
+        s.take_theirs(&file, &newer, b"<svg><path", true);
+        assert!(s.library.error.is_some());
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+        assert_eq!(s.library.links().get(&file).unwrap().sum, link.sum);
+        s.library.error = None;
         // A raw saved file that cannot be sanitized must not be copied or
         // overwritten by the conflict path.
         let broken = "<svg><image href='PRIVATE_IMAGE'";
