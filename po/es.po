@@ -2818,7 +2818,7 @@ msgstr "Pedir a {agent} que corrija esto en el diseño"
 msgid "The agent is working"
 msgstr "El agente está trabajando"
 
-#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs src/studio/reference_images.rs
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs
 msgid "Couldn't change it: {error}"
 msgstr "No se pudo cambiar: {error}"
 
@@ -5552,6 +5552,26 @@ msgstr[1] "Trazados unidos ({n} puntos)."
 msgid "Couldn't join the paths: {error}"
 msgstr "No se pudieron unir los trazados: {error}"
 
+#: src/studio/reference_images.rs
+msgid "Couldn't read the reference image. Check that the file is available."
+msgstr "No se pudo leer la imagen de referencia. Comprueba que el archivo esté disponible."
+
+#: src/studio/reference_images.rs
+msgid "The reference image is too large. Choose a file smaller than 32 MB."
+msgstr "La imagen de referencia es demasiado grande. Elige un archivo de menos de 32 MB."
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Choose a PNG, JPEG, WebP, GIF, BMP or TIFF image."
+msgstr "No se pudo importar la imagen de referencia. Elige una imagen PNG, JPEG, WebP, GIF, BMP o TIFF."
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Please try again."
+msgstr "No se pudo importar la imagen de referencia. Inténtalo de nuevo."
+
+#: src/studio/reference_images.rs
+msgid "A reference image is already being imported. Wait for it to finish."
+msgstr "Ya se está importando una imagen de referencia. Espera a que termine."
+
 #: src/studio/review.rs
 msgid "Annotate"
 msgstr "Anotar"
@@ -5757,10 +5777,6 @@ msgstr[1] "Retomado donde lo dejaste: {n} documentos."
 #: src/studio/session.rs
 msgid "Couldn't read the unsaved changes to {name} ({error}); they're kept in {file}."
 msgstr "No se pudieron leer los cambios sin guardar de {name} ({error}); se conservan en {file}."
-
-#: src/studio/session.rs
-msgid "Recovered without reference images. Save as a new file to keep the original."
-msgstr "Recuperado sin imágenes de referencia. Guarda como archivo nuevo para conservar el original."
 
 #: src/studio/session.rs
 msgid "Picked up where you left off: {name}, with its unsaved changes."

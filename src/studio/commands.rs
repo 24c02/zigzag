@@ -1054,6 +1054,9 @@ impl Studio {
     }
 
     pub fn run_action(&mut self, a: Action) {
+        if a == Action::ImportReference && self.reject_busy_reference_import() {
+            return;
+        }
         // An Open / Save panel is up (a sheet, on macOS, which leaves the
         // menu bar live): the window waits for it.
         if self.file_dialog_open() || !self.action_enabled(a) {

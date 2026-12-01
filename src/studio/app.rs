@@ -1369,11 +1369,14 @@ impl Studio {
         let before = self.doc.clone();
         match f(&mut self.doc) {
             Ok(()) => {
-                self.drop_planned_gone(&before);
+                let stitches_changed = plan_changed(&self.doc, &before);
+                if stitches_changed {
+                    self.drop_planned_gone(&before);
+                }
                 self.push_undo(before);
                 self.clear_redo();
                 self.stable = self.doc.clone();
-                self.dirty = true;
+                self.dirty |= stitches_changed;
                 self.modified = true;
                 Ok(())
             }
@@ -1394,8 +1397,11 @@ impl Studio {
         };
         let Some(doc) = from.pop() else { return false };
         let before = std::mem::replace(&mut self.doc, doc);
+        let stitches_changed = plan_changed(&self.doc, &before);
         // (What the step takes away is off the canvas at once.)
-        self.drop_planned_gone(&before);
+        if stitches_changed {
+            self.drop_planned_gone(&before);
+        }
         match h {
             History::Undo => self.redo.push(before),
             History::Redo => self.undo.push(before),
@@ -1404,7 +1410,7 @@ impl Studio {
         if self.sel_index().is_none() {
             self.selected = None;
         }
-        self.dirty = true;
+        self.dirty |= stitches_changed;
         self.modified = true;
         self.status = match h {
             History::Undo => tr("Undone.").into(),
@@ -1519,6 +1525,7 @@ impl Studio {
     pub fn save(&mut self, path: Option<&Path>) -> bool {
         // (What's kept as saved is the document, not a corner drag's preview.)
         self.cancel_point_drag();
+        let before = self.doc.clone();
         match self.doc.save(path) {
             Ok(p) => {
                 self.recent.note(&p);
@@ -1528,7 +1535,7 @@ impl Studio {
                     "Saved {file} (settings are stored in the object names)",
                     file = p.display()
                 );
-                self.dirty = true;
+                self.dirty |= plan_changed(&self.doc, &before);
                 // (One of your designs on zigzag.diy goes up too: last, so
                 // what it says, signed out or failing, is what shows.)
                 self.library_after_save(&p);
@@ -4038,6 +4045,16 @@ impl Studio {
         painter.arrow(c, -d, s);
         painter.circle_filled(c, 3.0, col);
     }
+}
+
+/// Native image edits change the SVG revision, but leave the stitch inputs alone.
+pub(crate) fn plan_changed(a: &Document, b: &Document) -> bool {
+    a.plan_rev() != b.plan_rev()
+        || a.offset != b.offset
+        || a.name != b.name
+        || !docs_snap_eq(a, b)
+        || (a.shapes.iter().zip(&b.shapes).any(|(x, y)| x.label != y.label)
+            && a.object_names() != b.object_names())
 }
 
 pub(crate) fn snapshot_of(d: &Document) -> Snap {

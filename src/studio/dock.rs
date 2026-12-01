@@ -3786,43 +3786,103 @@ impl Studio {
                 for row_index in range {
                     if row_index >= rows.len() {
                         let image = &images[row_index - rows.len()];
-                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::click_and_drag());
+                        let (rect, resp) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), ROW),
+                            Sense::click_and_drag(),
+                        );
                         let selected = self.selected_images().contains(&image.id);
                         let painter = ui.painter();
                         let body = row_body(rect);
                         let gutter = gutter_flag(rect, resp.interact_pointer_pos());
-                        eye_and_lock(painter, rect, resp.hover_pos(), image.hidden, image.locked, &p);
+                        eye_and_lock(
+                            painter,
+                            rect,
+                            resp.hover_pos(),
+                            image.hidden,
+                            image.locked,
+                            &p,
+                        );
                         if selected || resp.hovered() {
-                            painter.rect_filled(body, 5.0, if selected { p.accent } else { p.hover });
+                            painter.rect_filled(
+                                body,
+                                5.0,
+                                if selected { p.accent } else { p.hover },
+                            );
                         }
                         let fg = if selected { Color32::WHITE } else { p.text };
-                        let fg2 = if selected { Color32::from_white_alpha(200) } else { p.secondary };
+                        let fg2 = if selected {
+                            Color32::from_white_alpha(200)
+                        } else {
+                            p.secondary
+                        };
                         let label = image.label.as_deref().unwrap_or_else(|| tr("Image"));
-                        let thumb = Rect::from_center_size(Pos2::new(rect.left() + GUTTER + 29., rect.center().y), Vec2::splat(THUMB));
+                        let thumb = Rect::from_center_size(
+                            Pos2::new(rect.left() + GUTTER + 29., rect.center().y),
+                            Vec2::splat(THUMB),
+                        );
                         self.paint_image_thumb(painter, thumb, image, cloth);
-                        icons::paint(painter, Rect::from_center_size(Pos2::new(rect.left() + GUTTER + 50., rect.center().y), Vec2::splat(13.)), Icon::Page, fg2);
+                        icons::paint(
+                            painter,
+                            Rect::from_center_size(
+                                Pos2::new(rect.left() + GUTTER + 50., rect.center().y),
+                                Vec2::splat(13.),
+                            ),
+                            Icon::Page,
+                            fg2,
+                        );
                         let mut right = rect.right() - 8.;
                         if image.hidden {
-                            let galley = painter.layout_no_wrap(tr("hidden").into(), egui::FontId::proportional(11.), fg2);
+                            let galley = painter.layout_no_wrap(
+                                tr("hidden").into(),
+                                egui::FontId::proportional(11.),
+                                fg2,
+                            );
                             right -= galley.size().x;
-                            painter.galley(Pos2::new(right, rect.center().y - galley.size().y / 2.), galley, fg2);
+                            painter.galley(
+                                Pos2::new(right, rect.center().y - galley.size().y / 2.),
+                                galley,
+                                fg2,
+                            );
                             right -= 6.;
                         }
-                        row_name(painter, Rect::from_min_max(Pos2::new(rect.left() + GUTTER + 62., rect.top()), Pos2::new(right, rect.bottom())), label, if image.hidden { fg2 } else { fg });
-                        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, selected, label));
-                        if resp.drag_started_by(egui::PointerButton::Primary) && gutter.is_none() && !image.locked && !image.hidden {
+                        row_name(
+                            painter,
+                            Rect::from_min_max(
+                                Pos2::new(rect.left() + GUTTER + 62., rect.top()),
+                                Pos2::new(right, rect.bottom()),
+                            ),
+                            label,
+                            if image.hidden { fg2 } else { fg },
+                        );
+                        resp.widget_info(|| {
+                            egui::WidgetInfo::selected(egui::Role::ListItem, true, selected, label)
+                        });
+                        if resp.drag_started_by(egui::PointerButton::Primary)
+                            && gutter.is_none()
+                            && !image.locked
+                            && !image.hidden
+                        {
                             self.dock_ui.image_drag = Some(image.id.clone());
-                            if !selected { self.select_image(image.id.clone(), false); }
+                            if !selected {
+                                self.select_image(image.id.clone(), false);
+                            }
                         }
                         if let Some(moving) = self.dock_ui.image_drag.as_ref()
                             && moving != &image.id
-                            && images.iter().any(|i| &i.id == moving && i.parent_start == image.parent_start)
-                            && let Some(q) = ui.input(|i| i.pointer.interact_pos()).filter(|q| rect.contains(*q))
+                            && images
+                                .iter()
+                                .any(|i| &i.id == moving && i.parent_start == image.parent_start)
+                            && let Some(q) = ui
+                                .input(|i| i.pointer.interact_pos())
+                                .filter(|q| rect.contains(*q))
                         {
                             let above = q.y < rect.center().y;
                             image_drop = Some((image.id.clone(), above));
                             let y = if above { rect.top() } else { rect.bottom() };
-                            painter.line_segment([Pos2::new(body.left(), y), Pos2::new(list.right() - 4., y)], Stroke::new(2., p.accent));
+                            painter.line_segment(
+                                [Pos2::new(body.left(), y), Pos2::new(list.right() - 4., y)],
+                                Stroke::new(2., p.accent),
+                            );
                         }
                         if resp.clicked() {
                             match gutter {
@@ -3830,13 +3890,19 @@ impl Studio {
                                     let lock = flag == Flag::Lock;
                                     let on = if lock { !image.locked } else { !image.hidden };
                                     let ids = vec![image.id.clone()];
-                                    if let Err(e) = self.structural(|d| d.image_flag(&ids, lock, on)) {
+                                    if let Err(e) =
+                                        self.structural(|d| d.image_flag(&ids, lock, on))
+                                    {
                                         self.status = tr!("Couldn't change it: {error}", error = e);
                                     }
-                                    if on { self.layout.images.retain(|id| id != &image.id); }
+                                    if on {
+                                        self.layout.images.retain(|id| id != &image.id);
+                                    }
                                 }
-                                None if !image.locked && !image.hidden => self.select_image(image.id.clone(), toggle),
-                                None => {},
+                                None if !image.locked && !image.hidden => {
+                                    self.select_image(image.id.clone(), toggle)
+                                }
+                                None => {}
                             }
                         }
                         continue;

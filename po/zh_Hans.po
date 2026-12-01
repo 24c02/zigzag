@@ -2804,7 +2804,7 @@ msgstr "让 {agent} 在图案中修复这些问题"
 msgid "The agent is working"
 msgstr "智能体正在工作"
 
-#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs src/studio/reference_images.rs
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs
 msgid "Couldn't change it: {error}"
 msgstr "无法更改：{error}"
 
@@ -5486,6 +5486,26 @@ msgstr[0] "已连接路径（{n} 个点）。"
 msgid "Couldn't join the paths: {error}"
 msgstr "无法连接路径：{error}"
 
+#: src/studio/reference_images.rs
+msgid "Couldn't read the reference image. Check that the file is available."
+msgstr "无法读取参考图像。请检查文件是否可用。"
+
+#: src/studio/reference_images.rs
+msgid "The reference image is too large. Choose a file smaller than 32 MB."
+msgstr "参考图像过大。请选择小于 32 MB 的文件。"
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Choose a PNG, JPEG, WebP, GIF, BMP or TIFF image."
+msgstr "无法导入参考图像。请选择 PNG、JPEG、WebP、GIF、BMP 或 TIFF 图像。"
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Please try again."
+msgstr "无法导入参考图像。请重试。"
+
+#: src/studio/reference_images.rs
+msgid "A reference image is already being imported. Wait for it to finish."
+msgstr "正在导入参考图像。请等待导入完成。"
+
 #: src/studio/review.rs
 msgid "Annotate"
 msgstr "批注"
@@ -5684,10 +5704,6 @@ msgstr[0] "已从上次中断的地方继续：{n} 个文稿。"
 #: src/studio/session.rs
 msgid "Couldn't read the unsaved changes to {name} ({error}); they're kept in {file}."
 msgstr "无法读取 {name} 未存储的更改（{error}）；它们保存在 {file}。"
-
-#: src/studio/session.rs
-msgid "Recovered without reference images. Save as a new file to keep the original."
-msgstr "已恢复，但不包含参考图像。请另存为新文件以保留原文件。"
 
 #: src/studio/session.rs
 msgid "Picked up where you left off: {name}, with its unsaved changes."

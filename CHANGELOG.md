@@ -5,8 +5,9 @@
 - Import a reference image beneath stitches as a dimmed backdrop. Select, move and
   scale it with the normal tools, undo edits, and hide or lock it in Layers.
   Embedded SVG images render too. Images stay in local SVG files and are
-  left out of shared, cloud and recovery copies. Recovered designs and cloud
-  downloads do not overwrite the local original containing reference images.
+  left out of shares and cloud uploads. Local recovery keeps images and save
+  paths, writing each source once. Cloud downloads keep local images in place,
+  and conflict copies retain them. Reference edits do not replan stitches.
 
 ## 0.1.15 — 2026-11-29
 

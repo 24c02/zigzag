@@ -2804,7 +2804,7 @@ msgstr "{agent} にデザインのこれらの問題を直してもらう"
 msgid "The agent is working"
 msgstr "エージェントが作業中です"
 
-#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs src/studio/reference_images.rs
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs
 msgid "Couldn't change it: {error}"
 msgstr "変更できませんでした：{error}"
 
@@ -5486,6 +5486,26 @@ msgstr[0] "パスを連結しました（{n} ポイント）。"
 msgid "Couldn't join the paths: {error}"
 msgstr "パスを連結できませんでした：{error}"
 
+#: src/studio/reference_images.rs
+msgid "Couldn't read the reference image. Check that the file is available."
+msgstr "参照画像を読み込めませんでした。ファイルが利用可能か確認してください。"
+
+#: src/studio/reference_images.rs
+msgid "The reference image is too large. Choose a file smaller than 32 MB."
+msgstr "参照画像が大きすぎます。32 MB 未満のファイルを選択してください。"
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Choose a PNG, JPEG, WebP, GIF, BMP or TIFF image."
+msgstr "参照画像をインポートできませんでした。PNG、JPEG、WebP、GIF、BMP、TIFF の画像を選択してください。"
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Please try again."
+msgstr "参照画像をインポートできませんでした。もう一度お試しください。"
+
+#: src/studio/reference_images.rs
+msgid "A reference image is already being imported. Wait for it to finish."
+msgstr "参照画像をインポート中です。完了するまでお待ちください。"
+
 #: src/studio/review.rs
 msgid "Annotate"
 msgstr "注釈"
@@ -5684,10 +5704,6 @@ msgstr[0] "前回の続きから再開しました：{n} 個の書類。"
 #: src/studio/session.rs
 msgid "Couldn't read the unsaved changes to {name} ({error}); they're kept in {file}."
 msgstr "{name} の未保存の変更を読み込めませんでした（{error}）。変更は {file} に保存されています。"
-
-#: src/studio/session.rs
-msgid "Recovered without reference images. Save as a new file to keep the original."
-msgstr "参照画像なしで復元しました。元のファイルを保持するには、新しいファイルとして保存してください。"
 
 #: src/studio/session.rs
 msgid "Picked up where you left off: {name}, with its unsaved changes."

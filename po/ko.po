@@ -2804,7 +2804,7 @@ msgstr "{agent}에게 디자인의 이 문제 수정 요청"
 msgid "The agent is working"
 msgstr "에이전트 작업 중"
 
-#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs src/studio/reference_images.rs
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs
 msgid "Couldn't change it: {error}"
 msgstr "바꿀 수 없습니다: {error}"
 
@@ -5486,6 +5486,26 @@ msgstr[0] "패스를 연결했습니다(점 {n}개)."
 msgid "Couldn't join the paths: {error}"
 msgstr "패스를 연결할 수 없습니다: {error}"
 
+#: src/studio/reference_images.rs
+msgid "Couldn't read the reference image. Check that the file is available."
+msgstr "참조 이미지를 읽을 수 없습니다. 파일을 사용할 수 있는지 확인하세요."
+
+#: src/studio/reference_images.rs
+msgid "The reference image is too large. Choose a file smaller than 32 MB."
+msgstr "참조 이미지가 너무 큽니다. 32 MB 미만의 파일을 선택하세요."
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Choose a PNG, JPEG, WebP, GIF, BMP or TIFF image."
+msgstr "참조 이미지를 가져올 수 없습니다. PNG, JPEG, WebP, GIF, BMP 또는 TIFF 이미지를 선택하세요."
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Please try again."
+msgstr "참조 이미지를 가져올 수 없습니다. 다시 시도하세요."
+
+#: src/studio/reference_images.rs
+msgid "A reference image is already being imported. Wait for it to finish."
+msgstr "참조 이미지를 이미 가져오는 중입니다. 완료될 때까지 기다리세요."
+
 #: src/studio/review.rs
 msgid "Annotate"
 msgstr "주석"
@@ -5684,10 +5704,6 @@ msgstr[0] "이전 작업을 이어서 엽니다: 문서 {n}개."
 #: src/studio/session.rs
 msgid "Couldn't read the unsaved changes to {name} ({error}); they're kept in {file}."
 msgstr "저장하지 않은 변경 사항을 읽을 수 없습니다: {name}({error}). {file}에 보관되어 있습니다."
-
-#: src/studio/session.rs
-msgid "Recovered without reference images. Save as a new file to keep the original."
-msgstr "참조 이미지 없이 복구했습니다. 원본을 보존하려면 새 파일로 저장하세요."
 
 #: src/studio/session.rs
 msgid "Picked up where you left off: {name}, with its unsaved changes."

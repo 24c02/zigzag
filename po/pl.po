@@ -2832,7 +2832,7 @@ msgstr "Poproś {agent} o naprawienie ich w projekcie"
 msgid "The agent is working"
 msgstr "Agent pracuje"
 
-#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs src/studio/reference_images.rs
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs
 msgid "Couldn't change it: {error}"
 msgstr "Nie udało się tego zmienić: {error}"
 
@@ -5618,6 +5618,26 @@ msgstr[2] "Połączono ścieżki ({n} punktów)."
 msgid "Couldn't join the paths: {error}"
 msgstr "Nie można połączyć ścieżek: {error}"
 
+#: src/studio/reference_images.rs
+msgid "Couldn't read the reference image. Check that the file is available."
+msgstr "Nie można odczytać obrazu referencyjnego. Sprawdź, czy plik jest dostępny."
+
+#: src/studio/reference_images.rs
+msgid "The reference image is too large. Choose a file smaller than 32 MB."
+msgstr "Obraz referencyjny jest za duży. Wybierz plik mniejszy niż 32 MB."
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Choose a PNG, JPEG, WebP, GIF, BMP or TIFF image."
+msgstr "Nie można zaimportować obrazu referencyjnego. Wybierz obraz PNG, JPEG, WebP, GIF, BMP lub TIFF."
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Please try again."
+msgstr "Nie można zaimportować obrazu referencyjnego. Spróbuj ponownie."
+
+#: src/studio/reference_images.rs
+msgid "A reference image is already being imported. Wait for it to finish."
+msgstr "Trwa już importowanie obrazu referencyjnego. Poczekaj na zakończenie."
+
 #: src/studio/review.rs
 msgid "Annotate"
 msgstr "Adnotacje"
@@ -5830,10 +5850,6 @@ msgstr[2] "Wznowiono w miejscu, w którym przerwano: {n} dokumentów."
 #: src/studio/session.rs
 msgid "Couldn't read the unsaved changes to {name} ({error}); they're kept in {file}."
 msgstr "Nie można odczytać niezachowanych zmian w {name} ({error}); są przechowywane w {file}."
-
-#: src/studio/session.rs
-msgid "Recovered without reference images. Save as a new file to keep the original."
-msgstr "Odzyskano bez obrazów referencyjnych. Zapisz jako nowy plik, aby zachować oryginał."
 
 #: src/studio/session.rs
 msgid "Picked up where you left off: {name}, with its unsaved changes."

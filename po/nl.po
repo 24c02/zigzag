@@ -2818,7 +2818,7 @@ msgstr "Vraag {agent} deze in het ontwerp op te lossen"
 msgid "The agent is working"
 msgstr "De agent is bezig"
 
-#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs src/studio/reference_images.rs
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs
 msgid "Couldn't change it: {error}"
 msgstr "Kon het niet veranderen: {error}"
 
@@ -5552,6 +5552,26 @@ msgstr[1] "Paden verbonden ({n} punten)."
 msgid "Couldn't join the paths: {error}"
 msgstr "Kan de paden niet verbinden: {error}"
 
+#: src/studio/reference_images.rs
+msgid "Couldn't read the reference image. Check that the file is available."
+msgstr "De referentieafbeelding kan niet worden gelezen. Controleer of het bestand beschikbaar is."
+
+#: src/studio/reference_images.rs
+msgid "The reference image is too large. Choose a file smaller than 32 MB."
+msgstr "De referentieafbeelding is te groot. Kies een bestand kleiner dan 32 MB."
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Choose a PNG, JPEG, WebP, GIF, BMP or TIFF image."
+msgstr "De referentieafbeelding kan niet worden geïmporteerd. Kies een PNG-, JPEG-, WebP-, GIF-, BMP- of TIFF-afbeelding."
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Please try again."
+msgstr "De referentieafbeelding kan niet worden geïmporteerd. Probeer het opnieuw."
+
+#: src/studio/reference_images.rs
+msgid "A reference image is already being imported. Wait for it to finish."
+msgstr "Er wordt al een referentieafbeelding geïmporteerd. Wacht tot dit klaar is."
+
 #: src/studio/review.rs
 msgid "Annotate"
 msgstr "Annoteer"
@@ -5757,10 +5777,6 @@ msgstr[1] "Verder waar je was gebleven: {n} documenten."
 #: src/studio/session.rs
 msgid "Couldn't read the unsaved changes to {name} ({error}); they're kept in {file}."
 msgstr "Kan de niet-bewaarde wijzigingen in {name} niet lezen ({error}); ze staan in {file}."
-
-#: src/studio/session.rs
-msgid "Recovered without reference images. Save as a new file to keep the original."
-msgstr "Hersteld zonder referentieafbeeldingen. Sla op als nieuw bestand om het origineel te behouden."
 
 #: src/studio/session.rs
 msgid "Picked up where you left off: {name}, with its unsaved changes."

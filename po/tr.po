@@ -2818,7 +2818,7 @@ msgstr "{agent} ajanından bunları tasarımda düzeltmesini isteyin"
 msgid "The agent is working"
 msgstr "Ajan çalışıyor"
 
-#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs src/studio/reference_images.rs
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs
 msgid "Couldn't change it: {error}"
 msgstr "Değiştirilemedi: {error}"
 
@@ -5552,6 +5552,26 @@ msgstr[1] "Yollar birleştirildi ({n} nokta)."
 msgid "Couldn't join the paths: {error}"
 msgstr "Yollar birleştirilemedi: {error}"
 
+#: src/studio/reference_images.rs
+msgid "Couldn't read the reference image. Check that the file is available."
+msgstr "Referans görüntüsü okunamadı. Dosyanın kullanılabilir olduğunu kontrol edin."
+
+#: src/studio/reference_images.rs
+msgid "The reference image is too large. Choose a file smaller than 32 MB."
+msgstr "Referans görüntüsü çok büyük. 32 MB'den küçük bir dosya seçin."
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Choose a PNG, JPEG, WebP, GIF, BMP or TIFF image."
+msgstr "Referans görüntüsü içe aktarılamadı. PNG, JPEG, WebP, GIF, BMP veya TIFF görüntüsü seçin."
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Please try again."
+msgstr "Referans görüntüsü içe aktarılamadı. Lütfen yeniden deneyin."
+
+#: src/studio/reference_images.rs
+msgid "A reference image is already being imported. Wait for it to finish."
+msgstr "Bir referans görüntüsü zaten içe aktarılıyor. Tamamlanmasını bekleyin."
+
 #: src/studio/review.rs
 msgid "Annotate"
 msgstr "Not Ekle"
@@ -5757,10 +5777,6 @@ msgstr[1] "Kaldığınız yerden devam edildi: {n} belge."
 #: src/studio/session.rs
 msgid "Couldn't read the unsaved changes to {name} ({error}); they're kept in {file}."
 msgstr "{name} belgesinin kaydedilmemiş değişiklikleri okunamadı ({error}); şurada tutuluyorlar: {file}."
-
-#: src/studio/session.rs
-msgid "Recovered without reference images. Save as a new file to keep the original."
-msgstr "Referans görselleri olmadan kurtarıldı. Orijinali korumak için yeni bir dosya olarak kaydedin."
 
 #: src/studio/session.rs
 msgid "Picked up where you left off: {name}, with its unsaved changes."

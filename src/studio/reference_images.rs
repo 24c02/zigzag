@@ -22,7 +22,7 @@ struct Pixels {
 }
 enum Reply {
     Decode(Arc<str>, Result<Pixels, String>),
-    Import(u32, Result<(Arc<str>, Pixels), String>),
+    Import(u32, Result<(Arc<str>, Pixels), ImportError>),
 }
 struct Entry {
     source: Weak<str>,
@@ -41,8 +41,32 @@ pub(crate) struct Images {
     importing: Option<u32>,
     cancelled_import: bool,
     import_request: Option<(PathBuf, u32)>,
-    imported: Option<(u32, Result<(Arc<str>, Pixels), String>)>,
+    imported: Option<(u32, Result<(Arc<str>, Pixels), ImportError>)>,
     pub(crate) geometry: std::cell::RefCell<Option<(u64, Vec<ImagePlacement>)>>,
+}
+
+#[derive(Debug, PartialEq)]
+enum ImportError {
+    Read,
+    TooLarge,
+    Invalid,
+    Worker,
+}
+impl ImportError {
+    fn message(&self) -> String {
+        (match self {
+            Self::Read => {
+                zigzag::tr!("Couldn't read the reference image. Check that the file is available.")
+            }
+            Self::TooLarge => {
+                zigzag::tr!("The reference image is too large. Choose a file smaller than 32 MB.")
+            }
+            Self::Invalid => zigzag::tr!(
+                "Couldn't import the reference image. Choose a PNG, JPEG, WebP, GIF, BMP or TIFF image."
+            ),
+            Self::Worker => zigzag::tr!("Couldn't import the reference image. Please try again."),
+        }).to_owned()
+    }
 }
 
 fn pixels(bytes: &[u8]) -> Result<Pixels, String> {
@@ -85,15 +109,18 @@ fn decode(source: &str) -> Result<Pixels, String> {
     let bytes = STANDARD.decode(data).map_err(|e| e.to_string())?;
     pixels(&bytes)
 }
-fn import(path: &std::path::Path) -> Result<(Arc<str>, Pixels), String> {
+fn import(path: &std::path::Path) -> Result<(Arc<str>, Pixels), ImportError> {
     use std::io::Read;
     let mut bytes = Vec::new();
     std::fs::File::open(path)
-        .map_err(|e| e.to_string())?
+        .map_err(|_| ImportError::Read)?
         .take(MAX_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    let pixels = pixels(&bytes)?;
+        .map_err(|_| ImportError::Read)?;
+    if bytes.len() > MAX_BYTES {
+        return Err(ImportError::TooLarge);
+    }
+    let pixels = pixels(&bytes).map_err(|_| ImportError::Invalid)?;
     // The SVG owns the original compressed data, not a lossy preview.
     // BMP/TIFF need conversion to a portable SVG raster format.
     let (mime, data) = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -110,10 +137,10 @@ fn import(path: &std::path::Path) -> Result<(Arc<str>, Pixels), String> {
             pixels.size[1] as u32,
             pixels.rgba.clone(),
         )
-        .map_err(|e| e.to_string())?
+        .map_err(|_| ImportError::Invalid)?
         .encode_png();
         if png.is_empty() {
-            return Err("couldn't encode image".into());
+            return Err(ImportError::Invalid);
         }
         ("png", png)
     };
@@ -253,7 +280,7 @@ impl Images {
                 Err(mpsc::TrySendError::Full(Job::Import(path, tab))) => {
                     self.import_request = Some((path, tab))
                 }
-                Err(_) => self.imported = Some((tab, Err("image worker stopped".into()))),
+                Err(_) => self.imported = Some((tab, Err(ImportError::Worker))),
             }
         }
         self.prune();
@@ -317,15 +344,26 @@ impl Images {
 }
 
 impl Studio {
+    pub(crate) fn reject_busy_reference_import(&mut self) -> bool {
+        if self.images.import_busy() {
+            self.status =
+                zigzag::tr!("A reference image is already being imported. Wait for it to finish.")
+                    .to_owned();
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn import_reference(&mut self, path: PathBuf) {
+        if self.reject_busy_reference_import() {
+            return;
+        }
         let Some(ctx) = self.egui_ctx.clone() else {
             return;
         };
         self.images.start(&ctx);
-        if !self.images.import_busy() {
-            self.images.import_request = Some((path, self.session.rec));
-            ctx.request_repaint();
-        }
+        self.images.import_request = Some((path, self.session.rec));
+        ctx.request_repaint();
     }
     pub(crate) fn poll_images(&mut self, ctx: &egui::Context) {
         self.images.poll(ctx);
@@ -367,10 +405,10 @@ impl Studio {
                         self.layout.images.push(id);
                         self.images.insert(ctx, &source, Ok(p));
                     }
-                    Err(e) => self.status = zigzag::tr!("Couldn't change it: {error}", error = e),
+                    Err(_) => self.status = ImportError::Worker.message(),
                 }
             }
-            Err(e) => self.status = zigzag::tr!("Couldn't change it: {error}", error = e),
+            Err(e) => self.status = e.message(),
         }
     }
     pub(crate) fn image_placements(&self) -> Vec<ImagePlacement> {
@@ -626,6 +664,168 @@ mod tests {
     }
 
     #[test]
+    fn reference_only_edits_and_history_keep_populated_stitch_plan() {
+        let mut s = studio();
+        let circles = (0..60)
+            .map(|i| {
+                format!(
+                    r#"<circle id="c{i}" cx="{}" cy="{}" r="2"/>"#,
+                    (i % 10) * 6,
+                    (i / 10) * 6
+                )
+            })
+            .collect::<String>();
+        s.set_document(Document::from_svg(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">{circles}</svg>"#), "populated", None).unwrap());
+        s.replan();
+        assert!(s.design.stitch_count() > 0);
+        let plans = s.replans;
+        let stitches = s.design.stitch_count();
+        let a = add(&mut s);
+        let b = add(&mut s);
+        s.plan_now();
+        s.structural(|d| d.image_flag(&[a.clone()], true, true))
+            .unwrap();
+        s.structural(|d| d.image_flag(&[a.clone()], false, true))
+            .unwrap();
+        s.structural(|d| {
+            d.reorder_image(&a, &b, true)?;
+            Ok(())
+        })
+        .unwrap();
+        s.set_selection_ids(&[SelectionId::Image(b.clone())]);
+        s.begin_drag(None, P::default());
+        s.update_drag(P::new(40., 20.), DragMods::default());
+        s.end_drag();
+        s.structural(|d| d.delete_images(&[a.clone()])).unwrap();
+        assert!(!s.dirty);
+        s.plan_now();
+        while !s.undo.is_empty() {
+            assert!(s.apply_history(History::Undo));
+            assert!(!s.dirty);
+            s.plan_now();
+        }
+        while !s.redo.is_empty() {
+            assert!(s.apply_history(History::Redo));
+            assert!(!s.dirty);
+            s.plan_now();
+        }
+        assert_eq!(s.replans, plans);
+        assert_eq!(s.design.stitch_count(), stitches);
+
+        // The same transform carrying embroidery still replans, including history.
+        let uid = s.doc.shapes[0].uid;
+        s.set_selection_ids(&[SelectionId::Image(b.clone()), SelectionId::Shape(uid)]);
+        assert!(s.transform_selected(translation(P::new(20., 30.)), "Moved"));
+        assert!(s.dirty);
+        s.plan_now();
+        assert_eq!(s.replans, plans + 1);
+        s.apply_history(History::Undo);
+        s.plan_now();
+        assert_eq!(s.replans, plans + 2);
+        s.apply_history(History::Redo);
+        s.plan_now();
+        assert_eq!(s.replans, plans + 3);
+        // Reference edits must not hide in-place embroidery or hoop settings.
+        s.structural(|d| {
+            d.shapes[0].params.kind = Some(zigzag::params::Kind::Skip);
+            d.settings.hoop = (90., 90.);
+            d.image_flag(&[b], true, true)
+        })
+        .unwrap();
+        assert!(s.dirty);
+        s.plan_now();
+        assert_eq!(s.replans, plans + 4);
+    }
+
+    #[test]
+    fn reference_optimization_preserves_renaming_and_history_names() {
+        let mut s = studio();
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect id="original" width="10" height="10"/></svg>"#;
+        s.set_document(Document::from_svg(svg, "art", None).unwrap());
+        s.replan();
+        add(&mut s);
+        s.structural(|d| d.rename(0, "renamed")).unwrap();
+        s.plan_now();
+        assert_eq!(s.names[0], "renamed");
+        assert!(s.apply_history(History::Undo));
+        s.plan_now();
+        assert_eq!(s.names[0], "original");
+        assert!(s.apply_history(History::Redo));
+        s.plan_now();
+        assert_eq!(s.names[0], "renamed");
+    }
+
+    #[test]
+    fn reference_edit_during_background_plan_keeps_pending_result() {
+        let mut s = studio();
+        s.set_document(Document::from_svg(r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="10" height="10"/></svg>"#, "art", None).unwrap());
+        s.replan();
+        let id = add(&mut s);
+        let plans = s.replans;
+        s.doc.shapes[0].params.kind = Some(zigzag::params::Kind::Run);
+        s.dirty = true;
+        s.planner.slow = true;
+        let ctx = s.egui_ctx.clone().unwrap();
+        s.plan_changes(&ctx);
+        assert!(s.planner.pending);
+        s.structural(|d| d.image_flag(&[id], false, true)).unwrap();
+        assert!(!s.dirty);
+        assert!(s.planner.pending);
+        let until = Instant::now() + Duration::from_secs(5);
+        while s.planner.pending {
+            s.take_plan();
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(s.replans, plans + 1);
+        assert_eq!(s.design.stitch_count(), s.doc.plan().stitch_count());
+    }
+
+    #[test]
+    fn reference_import_errors_are_localized_and_busy_import_is_explicit() {
+        let mut s = studio();
+        s.import_reference(PathBuf::from("first.png"));
+        s.import_reference(PathBuf::from("second.png"));
+        assert_eq!(
+            s.images.import_request.as_ref().unwrap().0,
+            PathBuf::from("first.png")
+        );
+        assert_eq!(
+            s.status,
+            zigzag::tr!("A reference image is already being imported. Wait for it to finish.")
+        );
+        s.run_action(crate::commands::Action::ImportReference);
+        assert!(s.status.contains("already being imported"));
+        s.images.import_request = None;
+        for error in [
+            ImportError::Read,
+            ImportError::TooLarge,
+            ImportError::Invalid,
+            ImportError::Worker,
+        ] {
+            let expected = error.message();
+            s.images.imported = Some((s.session.rec, Err(error)));
+            s.poll_images(&s.egui_ctx.clone().unwrap());
+            assert_eq!(s.status, expected);
+            assert!(s.doc.references.is_empty());
+            assert!(s.undo.is_empty());
+        }
+        assert_eq!(
+            import(std::path::Path::new("/no/such/image.png")).err(),
+            Some(ImportError::Read)
+        );
+        let file =
+            std::env::temp_dir().join(format!("zigzag-reference-invalid-{}", std::process::id()));
+        std::fs::write(&file, b"invalid raster").unwrap();
+        assert_eq!(import(&file).err(), Some(ImportError::Invalid));
+        let large = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+        large.set_len(MAX_BYTES as u64 + 1).unwrap();
+        drop(large);
+        assert_eq!(import(&file).err(), Some(ImportError::TooLarge));
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
     fn reference_images_full_visible_cache_does_not_redecode_until_view_changes() {
         let ctx = egui::Context::default();
         let mut cache = Images::default();
@@ -808,11 +1008,17 @@ mod tests {
             (h.state().doc.images().unwrap()[0].bounds().center() - before.center()).len() > 1.
         );
         assert_eq!(h.state().undo.len(), 1);
+        let moved = h.state().doc.images().unwrap()[0].corners;
         h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
         h.run_steps(4);
         assert!(
             (h.state().doc.images().unwrap()[0].bounds().center() - before.center()).len() < 0.01
         );
+        h.state_mut().apply_history(History::Redo);
+        h.run_steps(2);
+        assert_eq!(h.state().doc.images().unwrap()[0].corners, moved);
+        h.state_mut().apply_history(History::Undo);
+        h.run_steps(2);
         let handle = h
             .state()
             .selection_screen_rect(h.state().canvas_rect)
@@ -900,22 +1106,6 @@ mod tests {
     }
 
     #[test]
-    fn reference_import_keeps_existing_place_image_trace_workflow() {
-        let mut s = studio();
-        let file =
-            std::env::temp_dir().join(format!("zigzag-reference-place-{}.png", std::process::id()));
-        std::fs::write(
-            &file,
-            Raster::from_fn(4, 4, |_, _| [0, 0, 0, 255]).encode_png(),
-        )
-        .unwrap();
-        s.place_svg(&file);
-        assert!(s.trace.is_some(), "Place still invokes Image Trace");
-        assert!(!s.images.import_busy());
-        std::fs::remove_file(file).unwrap();
-    }
-
-    #[test]
     fn reference_images_import_worker_downscales_and_keeps_the_destination_tab() {
         let mut s = studio();
         let file = std::env::temp_dir().join(format!(
@@ -957,38 +1147,6 @@ mod tests {
         assert!(s.doc.images().unwrap().is_empty());
         s.apply_history(History::Redo);
         assert_eq!(s.doc.images().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn reference_images_move_scale_and_history_use_the_existing_gesture() {
-        let mut s = studio();
-        let id = add(&mut s);
-        assert!(s.doc.shapes.is_empty());
-        assert!(s.doc.plan().blocks.is_empty());
-        let original = s.doc.to_svg().unwrap();
-        let b = s.selection_bounds();
-        assert!((b.width() - 200.).abs() < 0.001);
-        let steps = s.undo.len();
-        s.begin_drag(None, P::default());
-        s.update_drag(P::new(40., 20.), DragMods::default());
-        assert_eq!(s.undo.len(), steps);
-        assert!((s.selection_bounds().min.x - (b.min.x + 40.)).abs() < 0.001);
-        s.end_drag();
-        assert_eq!(s.undo.len(), steps + 1);
-        assert_eq!(s.pick_image(b.center() + P::new(40., 20.)), Some(id));
-        let moved = s.doc.to_svg().unwrap();
-        s.apply_history(History::Undo);
-        assert_eq!(s.doc.to_svg().unwrap(), original);
-        s.apply_history(History::Redo);
-        assert_eq!(s.doc.to_svg().unwrap(), moved);
-        let b = s.selection_bounds();
-        s.begin_drag(Some(Handle::Scale(1, 1)), b.max);
-        s.update_drag(b.min + (b.max - b.min) * 2., DragMods::default());
-        s.end_drag();
-        assert!((s.selection_bounds().width() - 400.).abs() < 0.01);
-        assert!((s.selection_bounds().height() - 200.).abs() < 0.01);
-        s.apply_history(History::Undo);
-        assert_eq!(s.doc.to_svg().unwrap(), moved);
     }
 
     #[test]

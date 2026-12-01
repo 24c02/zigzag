@@ -2818,7 +2818,7 @@ msgstr "Demander à {agent} de les corriger dans le dessin"
 msgid "The agent is working"
 msgstr "L’agent travaille"
 
-#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs src/studio/reference_images.rs
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs
 msgid "Couldn't change it: {error}"
 msgstr "Impossible de le modifier : {error}"
 
@@ -5552,6 +5552,26 @@ msgstr[1] "Tracés joints ({n} points)."
 msgid "Couldn't join the paths: {error}"
 msgstr "Impossible de joindre les tracés : {error}"
 
+#: src/studio/reference_images.rs
+msgid "Couldn't read the reference image. Check that the file is available."
+msgstr "Impossible de lire l’image de référence. Vérifiez que le fichier est disponible."
+
+#: src/studio/reference_images.rs
+msgid "The reference image is too large. Choose a file smaller than 32 MB."
+msgstr "L’image de référence est trop volumineuse. Choisissez un fichier de moins de 32 Mo."
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Choose a PNG, JPEG, WebP, GIF, BMP or TIFF image."
+msgstr "Impossible d’importer l’image de référence. Choisissez une image PNG, JPEG, WebP, GIF, BMP ou TIFF."
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Please try again."
+msgstr "Impossible d’importer l’image de référence. Réessayez."
+
+#: src/studio/reference_images.rs
+msgid "A reference image is already being imported. Wait for it to finish."
+msgstr "Une image de référence est déjà en cours d’importation. Attendez la fin de l’importation."
+
 #: src/studio/review.rs
 msgid "Annotate"
 msgstr "Annoter"
@@ -5757,10 +5777,6 @@ msgstr[1] "Reprise là où vous en étiez : {n} documents."
 #: src/studio/session.rs
 msgid "Couldn't read the unsaved changes to {name} ({error}); they're kept in {file}."
 msgstr "Impossible de lire les modifications non enregistrées de {name} ({error}) ; elles sont conservées dans {file}."
-
-#: src/studio/session.rs
-msgid "Recovered without reference images. Save as a new file to keep the original."
-msgstr "Récupéré sans images de référence. Enregistrez dans un nouveau fichier pour conserver l’original."
 
 #: src/studio/session.rs
 msgid "Picked up where you left off: {name}, with its unsaved changes."

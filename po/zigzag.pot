@@ -2815,7 +2815,7 @@ msgstr ""
 msgid "The agent is working"
 msgstr ""
 
-#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs src/studio/reference_images.rs
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs
 msgid "Couldn't change it: {error}"
 msgstr ""
 
@@ -5549,6 +5549,26 @@ msgstr[1] ""
 msgid "Couldn't join the paths: {error}"
 msgstr ""
 
+#: src/studio/reference_images.rs
+msgid "Couldn't read the reference image. Check that the file is available."
+msgstr ""
+
+#: src/studio/reference_images.rs
+msgid "The reference image is too large. Choose a file smaller than 32 MB."
+msgstr ""
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Choose a PNG, JPEG, WebP, GIF, BMP or TIFF image."
+msgstr ""
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Please try again."
+msgstr ""
+
+#: src/studio/reference_images.rs
+msgid "A reference image is already being imported. Wait for it to finish."
+msgstr ""
+
 #: src/studio/review.rs
 msgid "Annotate"
 msgstr ""
@@ -5753,10 +5773,6 @@ msgstr[1] ""
 
 #: src/studio/session.rs
 msgid "Couldn't read the unsaved changes to {name} ({error}); they're kept in {file}."
-msgstr ""
-
-#: src/studio/session.rs
-msgid "Recovered without reference images. Save as a new file to keep the original."
 msgstr ""
 
 #: src/studio/session.rs
