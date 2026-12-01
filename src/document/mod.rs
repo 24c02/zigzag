@@ -332,6 +332,9 @@ pub struct Document {
     /// never used before, so caches keyed by it can't mistake one version
     /// for another (an undone document keeps the revision it had).
     rev: u64,
+    /// Imported stitch geometry; native image edits keep this revision.
+    /// In-place params/colors/settings are compared separately by Studio.
+    plan_rev: u64,
 }
 
 /// A root transform measured at a revision, shared by a document's copies.
@@ -432,6 +435,7 @@ impl Document {
             lettering_memo: Default::default(),
             renaming: None,
             rev: next_rev(),
+            plan_rev: next_rev(),
         };
         d.import(&HashMap::new())?;
         let mut b = svg::shapes_bounds(&d.shapes);
@@ -470,9 +474,15 @@ impl Document {
         self.rev
     }
 
+    /// Geometry revision, unaffected by native reference edits or serialization.
+    pub fn plan_rev(&self) -> u64 {
+        self.plan_rev
+    }
+
     /// (Re)build `shapes` from `xml`, keeping uids for elements we already had.
     fn import(&mut self, old_uids: &HashMap<(String, Part), usize>) -> Result<()> {
         self.rev = next_rev();
+        self.plan_rev = self.rev;
         // (The lettering ids come from the same parse as the shapes.)
         // (And the prompts agents made elements for.)
         let lettering_ids = |doc: &roxmltree::Document| {
@@ -603,7 +613,12 @@ impl Document {
             .iter()
             .map(|(id, p)| (renames.get(id).cloned().unwrap_or(id.clone()), *p))
             .collect();
-        self.import(&uids)
+        // Serialization reproduces the current geometry. Settings are tracked
+        // separately; writing their tokens must not turn an image edit into a replan.
+        let plan_rev = self.plan_rev;
+        let result = self.import(&uids);
+        self.plan_rev = plan_rev;
+        result
     }
 
     /// The words of a name someone typed for an object, as they go into
@@ -667,7 +682,7 @@ impl Document {
         references::source_for_id(&self.xml, &self.references, id)
     }
 
-    /// SVG for sharing, cloud and recovery: excludes all image elements.
+    /// SVG for sharing and cloud: excludes all image elements.
     pub fn to_svg_without_references(&self) -> Result<String> {
         references::reference_free_svg(&self.render_xml()?.0)
     }
@@ -761,6 +776,7 @@ impl Document {
             }
             self.xml = apply_edits(&self.xml, edits);
             self.rev = next_rev();
+            self.plan_rev = self.rev;
         }
         if whole.is_empty() {
             return Ok(());
@@ -793,6 +809,7 @@ impl Document {
             self.text_trees.remove(id);
         }
         self.rev = next_rev();
+        self.plan_rev = self.rev;
         Ok(())
     }
 
@@ -1029,14 +1046,14 @@ impl Document {
         {
             return Ok(m);
         }
-        let m = self.measure_root_transform()?;
+        let m = Self::measure_root_transform(&self.xml)?;
         if let Ok(mut c) = self.root_ts.lock() {
             *c = Some((key, m));
         }
         Ok(m)
     }
 
-    fn measure_root_transform(&self) -> Result<[f64; 6]> {
+    fn measure_root_transform(xml: &str) -> Result<[f64; 6]> {
         const PROBE: &str = r#"<path id="tl-probe" d="M0 0 L1 0 L0 1 Z" fill="black"/>"#;
         let extract = |tree: &usvg::Tree| -> Option<[f64; 6]> {
             let t = tree.node_by_id("tl-probe")?.abs_transform();
@@ -1051,8 +1068,8 @@ impl Document {
         };
         // Fast path: probe only the root `<svg ...>` start tag + probe path +
         // closing tag instead of cloning and parsing the entire SVG.
-        if !self.xml.contains("<style")
-            && let Some(tag) = root_tag(&self.xml)
+        if !xml.contains("<style")
+            && let Some(tag) = root_tag(xml)
             && !tag.ends_with("/>")
         {
             let name_end = tag[1..]
@@ -1073,11 +1090,10 @@ impl Document {
                 }
             }
         }
-        let close = self
-            .xml
+        let close = xml
             .rfind("</svg>")
             .ok_or_else(|| anyhow!("document has no closing </svg>"))?;
-        let mut probe = self.xml.clone();
+        let mut probe = xml.to_owned();
         probe.insert_str(close, PROBE);
         let tree = svg::parse_tree(probe.as_bytes())?;
         extract(&tree).ok_or_else(|| anyhow!("probe vanished"))
@@ -2989,7 +3005,10 @@ mod tests {
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="40mm" viewBox="10 20 160 80"><rect x="10" y="20" width="20" height="20" fill="#000"/></svg>"##,
         ] {
             let d = Document::from_svg(svg, "t", None).unwrap();
-            assert_eq!(d.measure_root_transform().unwrap(), full_probe(&d.xml));
+            assert_eq!(
+                Document::measure_root_transform(&d.xml).unwrap(),
+                full_probe(&d.xml)
+            );
         }
     }
 }

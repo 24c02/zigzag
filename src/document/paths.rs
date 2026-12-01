@@ -1063,6 +1063,7 @@ impl Document {
             self.shapes.insert(after, outline);
         }
         self.rev = super::next_rev();
+        self.plan_rev = self.rev;
         Ok(self.uid_indices(&made))
     }
 

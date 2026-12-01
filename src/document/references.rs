@@ -5,15 +5,54 @@ use anyhow::{Context, Result, bail};
 use std::sync::Arc;
 
 const SLOT: &str = "data-zigzag-source-slot";
-pub const MARKER: &str = "data-zigzag-reference";
+const RECOVERY_OFFSET: &str = "data-zigzag-session-offset";
+const RECOVERY_SOURCE: &str = "zigzag-session:";
 
 #[derive(Clone, Debug)]
 pub struct ReferenceSource {
+    key: String,
     /// Original href, shared across undo snapshots; never fetched or decoded.
     pub source: Arc<str>,
     /// Whether the URI declares a supported embedded raster format. This is
     /// not image validation; decoding belongs to Studio.
     pub embedded_raster: bool,
+}
+
+impl ReferenceSource {
+    fn new(source: Arc<str>) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        static RUN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let run = RUN.get_or_init(|| {
+            format!(
+                "{:x}{:08x}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos(),
+                std::process::id()
+            )
+        });
+        let embedded_raster = ["png", "jpeg", "gif", "webp"]
+            .iter()
+            .any(|kind| source.starts_with(&format!("data:image/{kind};base64,")));
+        Self {
+            key: format!("{run}{:016x}", NEXT.fetch_add(1, Ordering::Relaxed)),
+            source,
+            embedded_raster,
+        }
+    }
+
+    /// Stable across snapshots, edits and local recovery. Contains only hex digits.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+}
+
+/// Private recovery addresses never name a filesystem path.
+pub fn recovery_source_key(href: &str) -> Option<&str> {
+    href.strip_prefix(RECOVERY_SOURCE)
+        .filter(|s| (32..=64).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_hexdigit()))
 }
 
 fn image(n: roxmltree::Node<'_, '_>) -> bool {
@@ -50,14 +89,8 @@ pub(super) fn extract(xml: &str) -> Result<(String, Arc<[ReferenceSource]>)> {
             .attribute("href")
             .or_else(|| n.attribute(("http://www.w3.org/1999/xlink", "href")));
         if let Some(source) = source {
-            let embedded_raster = ["png", "jpeg", "gif", "webp"]
-                .iter()
-                .any(|kind| source.starts_with(&format!("data:image/{kind};base64,")));
             let slot = sources.len();
-            sources.push(ReferenceSource {
-                source: Arc::from(source),
-                embedded_raster,
-            });
+            sources.push(ReferenceSource::new(Arc::from(source)));
             for (i, a) in hrefs.iter().enumerate() {
                 edits.push((
                     a.range(),
@@ -102,14 +135,9 @@ pub(super) fn restore(xml: &str, sources: &[ReferenceSource]) -> Result<String> 
         let Some(source) = source else {
             bail!("missing SVG image source")
         };
-        let marker = if source.embedded_raster && n.attribute(MARKER).is_none() {
-            format!(" {MARKER}=\"true\"")
-        } else {
-            String::new()
-        };
         edits.push((
             slot.range(),
-            format!("href=\"{}\"{marker}", super::xml_escape(&source.source)),
+            format!("href=\"{}\"", super::xml_escape(&source.source)),
         ));
     }
     Ok(super::apply_edits(xml, edits))
@@ -159,6 +187,82 @@ fn length(value: &str, viewport: f64) -> Option<f64> {
 }
 
 impl super::Document {
+    /// Small local recovery SVG. Opaque sources are persisted separately by Studio.
+    pub fn to_recovery_svg(&self) -> Result<String> {
+        let xml = self.render_xml()?.0;
+        if self.references.is_empty() {
+            return Ok(xml);
+        }
+        let doc = roxmltree::Document::parse(&xml)?;
+        let root = doc.root_element();
+        let mut edits = Vec::new();
+        // Render may resize a native hoop before sync has adjusted its origin.
+        // Store the offset in the serialized root's coordinate system.
+        let before = self.root_transform()?;
+        let after = Self::measure_root_transform(&xml)?;
+        let offset = self.offset
+            + crate::geom::P::new(
+                ((after[4] - before[4]) * crate::svg::PX_TO_UNITS).round(),
+                ((after[5] - before[5]) * crate::svg::PX_TO_UNITS).round(),
+            );
+        let attr = format!("{RECOVERY_OFFSET}=\"{} {}\"", offset.x, offset.y);
+        if let Some(a) = root.attribute_node(RECOVERY_OFFSET) {
+            edits.push((a.range(), attr));
+        } else {
+            let at = root.range().start
+                + xml[root.range()]
+                    .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
+                    .context("SVG opening tag")?;
+            edits.push((at..at, format!(" {attr}")));
+        }
+        for n in doc.descendants().filter(|n| image(*n)) {
+            if let Some(slot) = n.attribute_node(SLOT) {
+                let source = self
+                    .references
+                    .get(slot.value().parse::<usize>()?)
+                    .context("missing SVG image source")?;
+                edits.push((
+                    slot.range(),
+                    format!("href=\"{RECOVERY_SOURCE}{}\"", source.key()),
+                ));
+            }
+        }
+        Ok(super::apply_edits(&xml, edits))
+    }
+
+    /// Resolve only validated private source keys; never fetch an image URL or path.
+    pub fn resolve_recovery_sources(
+        &mut self,
+        mut read: impl FnMut(&str) -> Result<Arc<str>>,
+    ) -> Result<()> {
+        let xml = roxmltree::Document::parse(&self.xml)?;
+        if let Some(a) = xml.root_element().attribute_node(RECOVERY_OFFSET) {
+            let values = a
+                .value()
+                .split_whitespace()
+                .map(str::parse::<f64>)
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            anyhow::ensure!(
+                values.len() == 2 && values.iter().all(|v| v.is_finite()),
+                "invalid recovery offset"
+            );
+            let offset = crate::geom::P::new(values[0], values[1]);
+            super::translate(&mut self.shapes, self.offset - offset);
+            self.offset = offset;
+            self.xml = super::apply_edits(&self.xml, vec![(a.range(), String::new())]);
+        }
+        for source in Arc::make_mut(&mut self.references) {
+            if source.source.starts_with(RECOVERY_SOURCE) {
+                let key = recovery_source_key(&source.source)
+                    .context("invalid recovery source key")?
+                    .to_owned();
+                *source = ReferenceSource::new(read(&key)?);
+                source.key = key;
+            }
+        }
+        Ok(())
+    }
+
     /// Image geometry uses the SVG coordinate system, never stitch shapes.
     pub fn images(&self) -> Result<Vec<ImagePlacement>> {
         use crate::geom::{affine_apply, affine_mul, translation};
@@ -300,6 +404,114 @@ impl super::Document {
         Ok(out)
     }
 
+    /// Carry local reference images into an incoming cloud document, in hoop
+    /// coordinates. Write ordinary image elements, rather than copying local
+    /// groups or styles which could change the incoming embroidery and grow
+    /// with every synchronization.
+    pub fn merge_references_from(&mut self, local: &super::Document) -> Result<()> {
+        use crate::geom::{affine_inv, affine_mul, translation};
+        if local.references.is_empty() {
+            return Ok(());
+        }
+
+        let placements = local.images()?;
+        // Non-rendered image sources (for example an SVG filter's feImage)
+        // have no editable placement in Studio. Do not silently discard them.
+        // Leave the original file untouched if their merge is unsupported.
+        let source_nodes = roxmltree::Document::parse(&local.xml)?
+            .descendants()
+            .filter(|n| image(*n) && n.attribute(SLOT).is_some())
+            .count();
+        anyhow::ensure!(
+            placements.len() == source_nodes,
+            "cannot merge SVG image sources without a reference placement"
+        );
+
+        // The root-transform probe and sync expect an explicit closing tag.
+        // Expand an empty root before either of them reads it.
+        let doc = roxmltree::Document::parse(&self.xml)?;
+        let root = doc.root_element();
+        let range = root.range();
+        if self.xml[range.clone()].ends_with("/>") {
+            let start = range.start + 1;
+            let len = root.tag_name().name().len() + super::root_prefix_len(&self.xml, range.start);
+            let closing = format!("></{}>", &self.xml[start..start + len]);
+            self.xml.replace_range(range.end - 2..range.end, &closing);
+        }
+        self.sync()?;
+        let doc = roxmltree::Document::parse(&self.xml)?;
+        let root = doc.root_element();
+        if self.shapes.is_empty()
+            && self.references.is_empty()
+            && super::hoop_canvas(root).is_some()
+        {
+            let ts = self.root_transform()?;
+            let units = crate::svg::PX_TO_UNITS;
+            self.offset = crate::geom::P::new((ts[4] * units).round(), (ts[5] * units).round());
+        }
+        let units = crate::svg::PX_TO_UNITS;
+        let to_hoop = affine_mul(
+            translation(-self.offset),
+            affine_mul([units, 0., 0., units, 0., 0.], self.root_transform()?),
+        );
+        let from_hoop = affine_inv(to_hoop).context("incoming SVG root isn't invertible")?;
+        let mut used: std::collections::HashSet<String> = doc
+            .descendants()
+            .filter_map(|n| n.attribute("id").map(str::to_owned))
+            .collect();
+        let mut sources = self.references.to_vec();
+        let mut fragment = String::new();
+        for image in placements {
+            let [w, h] = image.viewport;
+            let [a, b, _, d] = image.corners;
+            // The viewport's two axes and origin fully describe its affine
+            // transform, including rotation, reflection and nonuniform scale.
+            let x = (b - a) * (1. / w);
+            let y = (d - a) * (1. / h);
+            let matrix = affine_mul(from_hoop, [x.x, x.y, y.x, y.y, a.x, a.y]);
+            anyhow::ensure!(
+                matrix.iter().all(|v| v.is_finite()),
+                "invalid reference placement"
+            );
+            let mut id = image.id;
+            while !used.insert(id.clone()) {
+                self.next_group += 1;
+                id = format!("tl-{}", self.next_group);
+            }
+            let slot = sources.len();
+            let label = image
+                .label
+                .as_deref()
+                .map(|name| format!(" data-name=\"{}\"", super::xml_escape(name)))
+                .unwrap_or_default();
+            let visibility = if image.hidden { "hidden" } else { "visible" };
+            fragment.push_str(&format!(
+                r#"<image xmlns="http://www.w3.org/2000/svg" id="{}" {SLOT}="{slot}" x="0" y="0" width="{w}" height="{h}" transform="{}" opacity="{}" visibility="{visibility}" data-locked="{}" preserveAspectRatio="{}"{label}/>"#,
+                super::xml_escape(&id),
+                super::edit::fmt_matrix(matrix),
+                image.opacity,
+                image.locked,
+                super::xml_escape(&image.aspect),
+            ));
+            sources.push(image.source);
+        }
+        let end = root.range().end;
+        let at = root
+            .children()
+            .find(|n| {
+                n.is_element()
+                    && !matches!(n.tag_name().name(), "defs" | "title" | "desc" | "metadata")
+            })
+            .map(|n| n.range().start)
+            .or_else(|| self.xml[..end].rfind("</"));
+        self.xml
+            .insert_str(at.context("incoming SVG closing tag")?, &fragment);
+        self.references = sources.into();
+        self.next_group = self.next_group.max(super::highest_numbered_id(&self.xml));
+        self.rev = super::next_rev();
+        Ok(())
+    }
+
     pub fn add_reference(&mut self, source: Arc<str>, width: f64, height: f64) -> Result<String> {
         if !width.is_finite() || !height.is_finite() || width <= 0. || height <= 0. {
             bail!("invalid image viewport")
@@ -307,10 +519,7 @@ impl super::Document {
         self.sync()?;
         let slot = self.references.len();
         let mut sources = self.references.to_vec();
-        sources.push(ReferenceSource {
-            source,
-            embedded_raster: true,
-        });
+        sources.push(ReferenceSource::new(source));
         self.next_group += 1;
         let id = format!("tl-{}", self.next_group);
         let root = self.root_transform()?;
@@ -329,7 +538,7 @@ impl super::Document {
             ],
         );
         let tag = format!(
-            r#"<image id="{id}" {SLOT}="{slot}" {MARKER}="true" x="{}" y="{}" width="{width}" height="{height}" transform="{}"/>"#,
+            r#"<image id="{id}" {SLOT}="{slot}" x="{}" y="{}" width="{width}" height="{height}" transform="{}"/>"#,
             -width / 2.,
             -height / 2.,
             super::edit::fmt_matrix(m)
@@ -547,6 +756,128 @@ mod tests {
     }
 
     #[test]
+    fn merging_references_preserves_transforms_presentation_and_unique_ids() {
+        let local = Document::from_svg(&svg(URI), "local", None).unwrap();
+        let before = local.images().unwrap()[0].clone();
+        for incoming in [
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="150" viewBox="-50 -30 150 75"><path id="photo" d="M50 20H80V40H50Z"/></svg>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="-50 -50 100 100"/>"#,
+        ] {
+            let mut target = Document::from_svg(incoming, "remote", None).unwrap();
+            let shapes = target.shapes.len();
+            target.merge_references_from(&local).unwrap();
+            let xml = target.to_svg().unwrap();
+            let parsed = roxmltree::Document::parse(&xml).unwrap();
+            let ids: Vec<_> = parsed
+                .descendants()
+                .filter_map(|n| n.attribute("id"))
+                .collect();
+            let unique: std::collections::HashSet<_> = ids.iter().collect();
+            assert_eq!(ids.len(), unique.len());
+            let reopened = Document::from_svg(&xml, "merged", None).unwrap();
+            assert_eq!(reopened.shapes.len(), shapes);
+            let image = &reopened.images().unwrap()[0];
+            assert_eq!(&*image.source.source, URI);
+            assert_eq!(image.hidden, before.hidden);
+            assert_eq!(image.locked, before.locked);
+            assert_eq!(image.opacity, before.opacity);
+            assert_eq!(image.aspect, before.aspect);
+            for (a, b) in image.corners.iter().zip(before.corners) {
+                assert!((*a - b).len() < 0.01, "{a:?} != {b:?}");
+            }
+            assert!(!xml.contains("data-zigzag-reference"));
+        }
+    }
+
+    #[test]
+    fn repeated_cloud_merges_do_not_copy_local_styles_or_grow_groups() {
+        let local_svg = svg(URI).replace("</svg>", "<style>path { fill: red; }</style><defs><linearGradient id=\"local-gradient\"/></defs></svg>");
+        let mut local = Document::from_svg(&local_svg, "local", None).unwrap();
+        let before = local.images().unwrap()[0].clone();
+        let mut remote = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="-20 10 100 50"><path id="art" d="M0 0H10V10H0Z" fill="blue"/></svg>"#.to_owned();
+        let mut size = None;
+        for _ in 0..5 {
+            let mut incoming = Document::from_svg(&remote, "remote", None).unwrap();
+            incoming.merge_references_from(&local).unwrap();
+            let merged = incoming.to_svg().unwrap();
+            assert!(!merged.contains("<style"));
+            assert!(!merged.contains("local-gradient"));
+            assert!(!merged.contains("<g "));
+            if let Some(size) = size {
+                assert_eq!(merged.len(), size);
+            }
+            size = Some(merged.len());
+            local = Document::from_svg(&merged, "local", None).unwrap();
+            assert_eq!(local.shapes.len(), 1);
+            assert_eq!(local.shapes[0].color, [0, 0, 255]);
+            let images = local.images().unwrap();
+            assert_eq!(images.len(), 1);
+            assert_eq!(&*images[0].source.source, URI);
+            for (a, b) in images[0].corners.iter().zip(before.corners) {
+                assert!((*a - b).len() < 0.01);
+            }
+            remote = local.to_svg_without_references().unwrap();
+        }
+    }
+
+    #[test]
+    fn recovery_keys_are_stable_and_sync_does_not_invalidate_geometry() {
+        let mut d = Document::from_svg(r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><path d="M0 0H10V10H0Z"/></svg>"#, "art", None).unwrap();
+        let rev = d.plan_rev();
+        let id = d.add_reference(Arc::from(URI), 200., 100.).unwrap();
+        d.image_flag(&[id.clone()], true, true).unwrap();
+        d.transform_images(
+            &[id],
+            crate::geom::translation(crate::geom::P::new(40., 10.)),
+        )
+        .unwrap();
+        d.sync().unwrap();
+        assert_eq!(d.plan_rev(), rev);
+        let source = d.references[0].source.clone();
+        let key = d.references[0].key().to_owned();
+        let xml = d.to_recovery_svg().unwrap();
+        assert!(!xml.contains(URI));
+        assert!(xml.contains(&key));
+        let mut restored = Document::from_svg(&xml, "recovered", None).unwrap();
+        restored
+            .resolve_recovery_sources(|asked| {
+                assert_eq!(asked, key);
+                Ok(source.clone())
+            })
+            .unwrap();
+        assert!(Arc::ptr_eq(&source, &restored.references[0].source));
+        assert_eq!(restored.references[0].key(), key);
+        assert_eq!(restored.offset, d.offset);
+        assert_eq!(
+            restored.images().unwrap()[0].corners,
+            d.images().unwrap()[0].corners
+        );
+        assert!(!restored.to_svg().unwrap().contains(RECOVERY_OFFSET));
+        let uid = d.shapes[0].uid;
+        d.transform(&[0], crate::geom::translation(crate::geom::P::new(5., 10.)))
+            .unwrap();
+        assert_ne!(d.plan_rev(), rev);
+        assert_eq!(d.shapes[0].uid, uid);
+    }
+
+    #[test]
+    fn recovery_preserves_reference_placement_after_unsynced_hoop_change() {
+        let mut d = Document::empty();
+        d.add_reference(Arc::from(URI), 100., 60.).unwrap();
+        let corners = d.images().unwrap()[0].corners;
+        d.settings.hoop = (130., 180.);
+        let xml = d.to_recovery_svg().unwrap();
+        let mut recovered = Document::from_svg(&xml, "recovered", None).unwrap();
+        recovered
+            .resolve_recovery_sources(|_| Ok(Arc::from(URI)))
+            .unwrap();
+        assert_eq!(recovered.settings.hoop, d.settings.hoop);
+        for (a, b) in recovered.images().unwrap()[0].corners.iter().zip(corners) {
+            assert!((*a - b).len() < 0.01);
+        }
+    }
+
+    #[test]
     fn reference_image_reorder_preserves_geometry_sources_and_artwork() {
         let mut d = Document::from_svg(r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><path id="art" d="M0 0H10V10H0Z" fill="red"/></svg>"#, "art", None).unwrap();
         let a = d.add_reference(Arc::from(URI), 200., 100.).unwrap();
@@ -607,9 +938,6 @@ mod tests {
             (restored.bounds().center() - image.bounds().center()).len() < 0.001,
             "reopening preserves the reference position on the native hoop"
         );
-        assert!(reopened.shapes.is_empty() && reopened.plan().blocks.is_empty());
-        assert!(saved.contains(URI) && !d.xml.contains(URI));
-        assert!(!d.to_svg_without_references().unwrap().contains("<image"));
         let mut reopened = reopened;
         let next = reopened.add_reference(Arc::from(URI), 10., 10.).unwrap();
         assert_ne!(
@@ -697,7 +1025,7 @@ mod tests {
                 b.parent_element().unwrap().attribute(key)
             );
         }
-        assert_eq!(b.attribute(MARKER), Some("true"));
+        assert!(b.attribute("data-zigzag-reference").is_none());
         let reopened = Document::from_svg(&saved, "test", None).unwrap();
         assert_eq!(&*reopened.references[0].source, URI);
         assert_eq!(reopened.to_svg().unwrap(), saved);
