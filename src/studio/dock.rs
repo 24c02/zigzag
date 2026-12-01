@@ -3775,7 +3775,7 @@ impl Studio {
                         tr("No layers yet. Open or drop an SVG, add text, or draw with the pen."),
                     );
                 }
-                for row in &rows[range] {
+                for (row_index, row) in range.clone().zip(&rows[range]) {
                     let drop_at: Option<(usize, usize)>;
                     let (i, depth, within) = match row {
                         ObjRow::Group {
@@ -4121,7 +4121,7 @@ impl Studio {
                                 let place = ui
                                     .interact(
                                         slot,
-                                        ui.scope_id().with(("letter", uid, visit.glyph, slot.top() as i32)),
+                                        ui.scope_id().with(("letter", sequence, uid, visit.glyph, row_index)),
                                         Sense::click(),
                                     )
                                     .on_hover_text(match (said, visit.after) {
@@ -4226,7 +4226,7 @@ impl Studio {
                             Vec2::splat(16.0),
                         );
                         let arrow = ui
-                            .interact(at, ui.scope_id().with(("letters of", uid)), Sense::click())
+                            .interact(at, ui.scope_id().with(("letters of", sequence, uid, row_index)), Sense::click())
                             .on_hover_text(tr("List its letters, to set the thread between them"));
                         arrow.widget_info(|| {
                             egui::WidgetInfo::selected(egui::Role::Button, true, open, tr("Letters"))
@@ -4360,7 +4360,7 @@ impl Studio {
                             Vec2::new(18.0, ROW - 4.0),
                         );
                         let end = ui
-                            .interact(end_r, ui.scope_id().with(("end command", uid)), Sense::click())
+                            .interact(end_r, ui.scope_id().with(("end command", sequence, uid, row_index)), Sense::click())
                             .on_hover_text(match after {
                                 Some(Mark::Stop) => tr("The machine stops after this object"),
                                 Some(Mark::Jump) => tr("The thread jumps to the next object, uncut"),
@@ -7694,6 +7694,56 @@ mod tests {
         s.doc.shapes[text].params.letters = Some(vec![(0, Link::Run), (2, Link::Trim)]);
         let again = zigzag::document::Document::from_svg(&s.doc.to_svg().unwrap(), "t", None).unwrap();
         assert_eq!(again.shapes[text].params.letters, Some(vec![(0, Link::Run), (2, Link::Trim)]));
+    }
+
+    #[test]
+    fn text_in_separate_layers_and_sequence_has_no_widget_id_clashes() {
+        let mut s = Studio::with_file(None, None);
+        assert!(
+            !s.run_mcp_call(
+                "add_text",
+                &serde_json::json!({"text":"CAMP","size_mm":15.0})
+            )
+            .is_error
+        );
+        s.replan();
+        s.dock.separate(PanelId::Sequence);
+        s.dock
+            .move_panel(PanelId::Sequence, Place::Right, Some(PanelId::Objects));
+        s.dock.reveal(PanelId::Sequence);
+        s.dock.reveal(PanelId::Objects);
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1800., 1100.))
+            .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
+        fn clashes(shape: &egui::Shape) -> Vec<String> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text().contains("use of widget ID") => {
+                    vec![t.galley.text().to_owned()]
+                }
+                egui::Shape::Vec(v) => v.iter().flat_map(clashes).collect(),
+                _ => Vec::new(),
+            }
+        }
+        h.ctx
+            .set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
+        h.ctx.options_mut(|o| o.warn_on_id_clash = true);
+        h.run_steps(8);
+        assert_eq!(h.query_all_by_label("Letters").count(), 2);
+        let assert_no_clashes = |h: &Harness<Studio>| {
+            let errors: Vec<_> = h
+                .output()
+                .shapes
+                .iter()
+                .flat_map(|s| clashes(&s.shape))
+                .collect();
+            assert!(errors.is_empty(), "{errors:?}");
+        };
+        assert_no_clashes(&h);
+        // Both lists share the text's expanded state, but not widget IDs.
+        h.query_all_by_label("Letters").next().unwrap().click();
+        h.run_steps(4);
+        assert_eq!(h.query_all_by_label("After this letter").count(), 6);
+        assert_no_clashes(&h);
     }
 
     #[test]
