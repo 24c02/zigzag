@@ -31,6 +31,10 @@ msgstr "清除菜单"
 msgid "Place…"
 msgstr "置入…"
 
+#: src/studio/commands.rs
+msgid "Import Reference Image…"
+msgstr "导入参考图像…"
+
 #: src/studio/commands.rs src/studio/library.rs src/studio/share.rs src/studio/threads.rs src/studio/update.rs
 msgid "Close"
 msgstr "关闭"
@@ -2440,6 +2444,10 @@ msgid "Placed {file}. It was bigger than the hoop, so it's scaled to {percent}%.
 msgstr "已置入 {file}。它比绣框大，所以已缩放到 {percent}%。撤销可恢复原尺寸。"
 
 #: src/studio/app.rs
+msgid "Placed the vector artwork. Open the SVG to keep its reference images."
+msgstr "已置入矢量图形。打开 SVG 以保留其参考图像。"
+
+#: src/studio/app.rs
 msgid "Couldn't place {file}: {error}"
 msgstr "无法置入 {file}：{error}"
 
@@ -2796,6 +2804,10 @@ msgstr "让 {agent} 在图案中修复这些问题"
 msgid "The agent is working"
 msgstr "智能体正在工作"
 
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs
+msgid "Couldn't change it: {error}"
+msgstr "无法更改：{error}"
+
 #: src/studio/commands.rs src/studio/tabs.rs
 msgid "New document."
 msgstr "新文稿。"
@@ -2823,6 +2835,10 @@ msgstr "图稿和机器文件"
 #: src/studio/commands.rs
 msgid "Artwork"
 msgstr "图稿"
+
+#: src/studio/commands.rs src/studio/dock.rs src/studio/history.rs
+msgid "Image"
+msgstr "图片"
 
 #: src/studio/commands.rs
 msgid "Stitch settings copied. Select other objects and Paste Stitch Settings."
@@ -4018,10 +4034,6 @@ msgid_plural "{n} days ago"
 msgstr[0] "{n} 天前"
 
 #: src/studio/history.rs
-msgid "Image"
-msgstr "图片"
-
-#: src/studio/history.rs
 msgid "The agent is working: open an earlier chat once it's done."
 msgstr "智能体正在工作：等它完成后再打开早先的对话。"
 
@@ -4062,10 +4074,6 @@ msgstr "已将所选内容缩放到 {percent}%（{size}），以适合 {hoop} �
 #: src/studio/layout.rs
 msgid "Scaled the design to {percent}% ({size}) to fit the {hoop} hoop."
 msgstr "已将图案缩放到 {percent}%（{size}），以适合 {hoop} 绣框。"
-
-#: src/studio/layout.rs
-msgid "Couldn't change it: {error}"
-msgstr "无法更改：{error}"
 
 #: src/studio/layout.rs
 msgid "object"
@@ -5477,6 +5485,26 @@ msgstr[0] "已连接路径（{n} 个点）。"
 #: src/studio/pen.rs
 msgid "Couldn't join the paths: {error}"
 msgstr "无法连接路径：{error}"
+
+#: src/studio/reference_images.rs
+msgid "Couldn't read the reference image. Check that the file is available."
+msgstr "无法读取参考图像。请检查文件是否可用。"
+
+#: src/studio/reference_images.rs
+msgid "The reference image is too large. Choose a file smaller than 32 MB."
+msgstr "参考图像过大。请选择小于 32 MB 的文件。"
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Choose a PNG, JPEG, WebP, GIF, BMP or TIFF image."
+msgstr "无法导入参考图像。请选择 PNG、JPEG、WebP、GIF、BMP 或 TIFF 图像。"
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Please try again."
+msgstr "无法导入参考图像。请重试。"
+
+#: src/studio/reference_images.rs
+msgid "A reference image is already being imported. Wait for it to finish."
+msgstr "正在导入参考图像。请等待导入完成。"
 
 #: src/studio/review.rs
 msgid "Annotate"

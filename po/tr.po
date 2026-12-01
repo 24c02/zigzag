@@ -31,6 +31,10 @@ msgstr "Menüyü Temizle"
 msgid "Place…"
 msgstr "Yerleştir…"
 
+#: src/studio/commands.rs
+msgid "Import Reference Image…"
+msgstr "Referans görseli içe aktar…"
+
 #: src/studio/commands.rs src/studio/library.rs src/studio/share.rs src/studio/threads.rs src/studio/update.rs
 msgid "Close"
 msgstr "Kapat"
@@ -2450,6 +2454,10 @@ msgid "Placed {file}. It was bigger than the hoop, so it's scaled to {percent}%.
 msgstr "{file} yerleştirildi. Kasnaktan büyüktü, bu yüzden %{percent} ölçeğine küçültüldü. Geri Al tam boyutuna döndürür."
 
 #: src/studio/app.rs
+msgid "Placed the vector artwork. Open the SVG to keep its reference images."
+msgstr "Vektör çizimi yerleştirildi. Referans görsellerini korumak için SVG dosyasını açın."
+
+#: src/studio/app.rs
 msgid "Couldn't place {file}: {error}"
 msgstr "{file} yerleştirilemedi: {error}"
 
@@ -2810,6 +2818,10 @@ msgstr "{agent} ajanından bunları tasarımda düzeltmesini isteyin"
 msgid "The agent is working"
 msgstr "Ajan çalışıyor"
 
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs
+msgid "Couldn't change it: {error}"
+msgstr "Değiştirilemedi: {error}"
+
 #: src/studio/commands.rs src/studio/tabs.rs
 msgid "New document."
 msgstr "Yeni belge."
@@ -2837,6 +2849,10 @@ msgstr "Çizim ve makine dosyaları"
 #: src/studio/commands.rs
 msgid "Artwork"
 msgstr "Çizim"
+
+#: src/studio/commands.rs src/studio/dock.rs src/studio/history.rs
+msgid "Image"
+msgstr "Görsel"
 
 #: src/studio/commands.rs
 msgid "Stitch settings copied. Select other objects and Paste Stitch Settings."
@@ -4051,10 +4067,6 @@ msgstr[0] "{n} gün önce"
 msgstr[1] "{n} gün önce"
 
 #: src/studio/history.rs
-msgid "Image"
-msgstr "Görsel"
-
-#: src/studio/history.rs
 msgid "The agent is working: open an earlier chat once it's done."
 msgstr "Ajan çalışıyor: bitince önceki bir sohbeti açın."
 
@@ -4097,10 +4109,6 @@ msgstr "Seçim, {hoop} kasnağına sığması için %{percent} ölçeğine ({siz
 #: src/studio/layout.rs
 msgid "Scaled the design to {percent}% ({size}) to fit the {hoop} hoop."
 msgstr "Tasarım, {hoop} kasnağına sığması için %{percent} ölçeğine ({size}) getirildi."
-
-#: src/studio/layout.rs
-msgid "Couldn't change it: {error}"
-msgstr "Değiştirilemedi: {error}"
 
 #: src/studio/layout.rs
 msgid "object"
@@ -5543,6 +5551,26 @@ msgstr[1] "Yollar birleştirildi ({n} nokta)."
 #: src/studio/pen.rs
 msgid "Couldn't join the paths: {error}"
 msgstr "Yollar birleştirilemedi: {error}"
+
+#: src/studio/reference_images.rs
+msgid "Couldn't read the reference image. Check that the file is available."
+msgstr "Referans görüntüsü okunamadı. Dosyanın kullanılabilir olduğunu kontrol edin."
+
+#: src/studio/reference_images.rs
+msgid "The reference image is too large. Choose a file smaller than 32 MB."
+msgstr "Referans görüntüsü çok büyük. 32 MB'den küçük bir dosya seçin."
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Choose a PNG, JPEG, WebP, GIF, BMP or TIFF image."
+msgstr "Referans görüntüsü içe aktarılamadı. PNG, JPEG, WebP, GIF, BMP veya TIFF görüntüsü seçin."
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Please try again."
+msgstr "Referans görüntüsü içe aktarılamadı. Lütfen yeniden deneyin."
+
+#: src/studio/reference_images.rs
+msgid "A reference image is already being imported. Wait for it to finish."
+msgstr "Bir referans görüntüsü zaten içe aktarılıyor. Tamamlanmasını bekleyin."
 
 #: src/studio/review.rs
 msgid "Annotate"

@@ -31,6 +31,10 @@ msgstr "Cancella menu"
 msgid "Place…"
 msgstr "Inserisci…"
 
+#: src/studio/commands.rs
+msgid "Import Reference Image…"
+msgstr "Importa immagine di riferimento…"
+
 #: src/studio/commands.rs src/studio/library.rs src/studio/share.rs src/studio/threads.rs src/studio/update.rs
 msgid "Close"
 msgstr "Chiudi"
@@ -2450,6 +2454,10 @@ msgid "Placed {file}. It was bigger than the hoop, so it's scaled to {percent}%.
 msgstr "Inserito {file}. Era più grande del telaio, quindi è ridotto al {percent}%. Annulla lo riporta a grandezza intera."
 
 #: src/studio/app.rs
+msgid "Placed the vector artwork. Open the SVG to keep its reference images."
+msgstr "La grafica vettoriale è stata posizionata. Apri il file SVG per conservare le immagini di riferimento."
+
+#: src/studio/app.rs
 msgid "Couldn't place {file}: {error}"
 msgstr "Impossibile inserire {file}: {error}"
 
@@ -2810,6 +2818,10 @@ msgstr "Chiedi a {agent} di correggerli nel disegno"
 msgid "The agent is working"
 msgstr "L'agente è al lavoro"
 
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs
+msgid "Couldn't change it: {error}"
+msgstr "Impossibile modificarlo: {error}"
+
 #: src/studio/commands.rs src/studio/tabs.rs
 msgid "New document."
 msgstr "Nuovo documento."
@@ -2837,6 +2849,10 @@ msgstr "Grafica e file per macchina"
 #: src/studio/commands.rs
 msgid "Artwork"
 msgstr "Grafica"
+
+#: src/studio/commands.rs src/studio/dock.rs src/studio/history.rs
+msgid "Image"
+msgstr "Immagine"
 
 #: src/studio/commands.rs
 msgid "Stitch settings copied. Select other objects and Paste Stitch Settings."
@@ -4051,10 +4067,6 @@ msgstr[0] "{n} giorno fa"
 msgstr[1] "{n} giorni fa"
 
 #: src/studio/history.rs
-msgid "Image"
-msgstr "Immagine"
-
-#: src/studio/history.rs
 msgid "The agent is working: open an earlier chat once it's done."
 msgstr "L'agente è al lavoro: apri una chat precedente quando ha finito."
 
@@ -4097,10 +4109,6 @@ msgstr "Selezione ridimensionata al {percent}% ({size}) per entrare nel telaio {
 #: src/studio/layout.rs
 msgid "Scaled the design to {percent}% ({size}) to fit the {hoop} hoop."
 msgstr "Disegno ridimensionato al {percent}% ({size}) per entrare nel telaio {hoop}."
-
-#: src/studio/layout.rs
-msgid "Couldn't change it: {error}"
-msgstr "Impossibile modificarlo: {error}"
 
 #: src/studio/layout.rs
 msgid "object"
@@ -5543,6 +5551,26 @@ msgstr[1] "Tracciati uniti ({n} punti)."
 #: src/studio/pen.rs
 msgid "Couldn't join the paths: {error}"
 msgstr "Impossibile unire i tracciati: {error}"
+
+#: src/studio/reference_images.rs
+msgid "Couldn't read the reference image. Check that the file is available."
+msgstr "Impossibile leggere l’immagine di riferimento. Verifica che il file sia disponibile."
+
+#: src/studio/reference_images.rs
+msgid "The reference image is too large. Choose a file smaller than 32 MB."
+msgstr "L’immagine di riferimento è troppo grande. Scegli un file di dimensioni inferiori a 32 MB."
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Choose a PNG, JPEG, WebP, GIF, BMP or TIFF image."
+msgstr "Impossibile importare l’immagine di riferimento. Scegli un’immagine PNG, JPEG, WebP, GIF, BMP o TIFF."
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Please try again."
+msgstr "Impossibile importare l’immagine di riferimento. Riprova."
+
+#: src/studio/reference_images.rs
+msgid "A reference image is already being imported. Wait for it to finish."
+msgstr "È già in corso l’importazione di un’immagine di riferimento. Attendi il completamento."
 
 #: src/studio/review.rs
 msgid "Annotate"

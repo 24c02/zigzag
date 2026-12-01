@@ -31,6 +31,10 @@ msgstr "Wis menu"
 msgid "Place…"
 msgstr "Plaats…"
 
+#: src/studio/commands.rs
+msgid "Import Reference Image…"
+msgstr "Referentieafbeelding importeren…"
+
 #: src/studio/commands.rs src/studio/library.rs src/studio/share.rs src/studio/threads.rs src/studio/update.rs
 msgid "Close"
 msgstr "Sluit"
@@ -2450,6 +2454,10 @@ msgid "Placed {file}. It was bigger than the hoop, so it's scaled to {percent}%.
 msgstr "{file} geplaatst. Het was groter dan het raam, dus het is geschaald naar {percent}%. Met Herstel wordt het weer op volle grootte gezet."
 
 #: src/studio/app.rs
+msgid "Placed the vector artwork. Open the SVG to keep its reference images."
+msgstr "De vectorillustratie is geplaatst. Open de SVG om de referentieafbeeldingen te behouden."
+
+#: src/studio/app.rs
 msgid "Couldn't place {file}: {error}"
 msgstr "Kan {file} niet plaatsen: {error}"
 
@@ -2810,6 +2818,10 @@ msgstr "Vraag {agent} deze in het ontwerp op te lossen"
 msgid "The agent is working"
 msgstr "De agent is bezig"
 
+#: src/studio/commands.rs src/studio/dock.rs src/studio/layout.rs
+msgid "Couldn't change it: {error}"
+msgstr "Kon het niet veranderen: {error}"
+
 #: src/studio/commands.rs src/studio/tabs.rs
 msgid "New document."
 msgstr "Nieuw document."
@@ -2837,6 +2849,10 @@ msgstr "Illustraties en machinebestanden"
 #: src/studio/commands.rs
 msgid "Artwork"
 msgstr "Illustraties"
+
+#: src/studio/commands.rs src/studio/dock.rs src/studio/history.rs
+msgid "Image"
+msgstr "Afbeelding"
 
 #: src/studio/commands.rs
 msgid "Stitch settings copied. Select other objects and Paste Stitch Settings."
@@ -4051,10 +4067,6 @@ msgstr[0] "{n} dag geleden"
 msgstr[1] "{n} dagen geleden"
 
 #: src/studio/history.rs
-msgid "Image"
-msgstr "Afbeelding"
-
-#: src/studio/history.rs
 msgid "The agent is working: open an earlier chat once it's done."
 msgstr "De agent is bezig: open een eerdere chat zodra hij klaar is."
 
@@ -4097,10 +4109,6 @@ msgstr "De selectie is geschaald naar {percent}% ({size}) om in het raam {hoop} 
 #: src/studio/layout.rs
 msgid "Scaled the design to {percent}% ({size}) to fit the {hoop} hoop."
 msgstr "Het ontwerp is geschaald naar {percent}% ({size}) om in het raam {hoop} te passen."
-
-#: src/studio/layout.rs
-msgid "Couldn't change it: {error}"
-msgstr "Kon het niet veranderen: {error}"
 
 #: src/studio/layout.rs
 msgid "object"
@@ -5543,6 +5551,26 @@ msgstr[1] "Paden verbonden ({n} punten)."
 #: src/studio/pen.rs
 msgid "Couldn't join the paths: {error}"
 msgstr "Kan de paden niet verbinden: {error}"
+
+#: src/studio/reference_images.rs
+msgid "Couldn't read the reference image. Check that the file is available."
+msgstr "De referentieafbeelding kan niet worden gelezen. Controleer of het bestand beschikbaar is."
+
+#: src/studio/reference_images.rs
+msgid "The reference image is too large. Choose a file smaller than 32 MB."
+msgstr "De referentieafbeelding is te groot. Kies een bestand kleiner dan 32 MB."
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Choose a PNG, JPEG, WebP, GIF, BMP or TIFF image."
+msgstr "De referentieafbeelding kan niet worden geïmporteerd. Kies een PNG-, JPEG-, WebP-, GIF-, BMP- of TIFF-afbeelding."
+
+#: src/studio/reference_images.rs
+msgid "Couldn't import the reference image. Please try again."
+msgstr "De referentieafbeelding kan niet worden geïmporteerd. Probeer het opnieuw."
+
+#: src/studio/reference_images.rs
+msgid "A reference image is already being imported. Wait for it to finish."
+msgstr "Er wordt al een referentieafbeelding geïmporteerd. Wacht tot dit klaar is."
 
 #: src/studio/review.rs
 msgid "Annotate"

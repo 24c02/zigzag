@@ -26,6 +26,7 @@ use zigzag::tr;
 pub(crate) enum Then {
     Open,
     Place,
+    ImportReference,
     SaveAs,
     Export(&'static str),
 }
@@ -183,6 +184,7 @@ impl Studio {
         match p.then {
             Then::Open => self.load(&path),
             Then::Place => self.place_svg(&path),
+            Then::ImportReference => self.import_reference(path),
             Then::SaveAs => {
                 self.save(Some(&path));
             }

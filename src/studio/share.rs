@@ -1278,7 +1278,11 @@ impl Studio {
     /// File › Share…: the panel, on its Share tab.
     pub(crate) fn open_share(&mut self) {
         let id = self.share_id();
-        let now = self.doc.to_svg().map(|t| fingerprint(&t)).unwrap_or(0);
+        let now = self
+            .doc
+            .to_svg_without_references()
+            .map(|t| fingerprint(&t))
+            .unwrap_or(0);
         let before = self.share.store().find(&id).cloned();
         self.share.settings = Some(match &before {
             Some(r) => r.settings.clone(),
@@ -1309,7 +1313,7 @@ impl Studio {
         self.plan_now();
         let svg = self
             .doc
-            .to_svg()
+            .to_svg_without_references()
             .map_err(|e| format!("Couldn't write the design: {e:#}"))?;
         Ok(self.upload_parts(svg).make())
     }
@@ -1363,7 +1367,7 @@ impl Studio {
         // The design as it is now (not as it was when the panel opened):
         // what's compared, uploaded and remembered are the same thing.
         self.plan_now();
-        let svg = match self.doc.to_svg() {
+        let svg = match self.doc.to_svg_without_references() {
             Ok(svg) => svg,
             Err(e) => {
                 self.share.error = Some(tr!("Couldn't write the design: {error}", error = format!("{e:#}")));
@@ -2487,6 +2491,20 @@ mod tests {
         let ids: Vec<&str> = LICENSES.iter().map(|l| l.0).collect();
         assert_eq!(ids[0], "CC-BY-4.0", "the default");
         assert_eq!(ids.len(), 6);
+    }
+
+    #[test]
+    fn reference_privacy_share_excludes_sources() {
+        let mut studio = Studio::with_file(None, None);
+        let source = "data:image/png;base64,PRIVATE_IMAGE";
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><image width="50" height="50" href="{source}"/><path d="M0 0H10V10H0Z"/></svg>"#
+        );
+        studio.doc = zigzag::document::Document::from_svg(&svg, "test", None).unwrap();
+        let upload = studio.share_upload().unwrap();
+        assert!(!upload.svg.contains(source));
+        assert!(!upload.svg.contains("<image"));
+        assert!(studio.doc.to_svg().unwrap().contains(source));
     }
 
     /// Against a real zigzag-server (`wrangler dev`, say):

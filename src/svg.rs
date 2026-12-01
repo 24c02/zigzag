@@ -647,7 +647,34 @@ fn bytes_may_have_text(data: &[u8]) -> bool {
         || has(b":image")
 }
 
+// Decompress before stripping images, so SVGZ cannot bypass the no-decode
+// boundary. The resolver below also denies all external file access.
+fn image_free_xml(data: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>> {
+    use std::borrow::Cow;
+    let unpacked;
+    let xml = if data.starts_with(&[0x1f, 0x8b]) {
+        unpacked = usvg::decompress_svgz(data).context("decompressing SVG")?;
+        &unpacked[..]
+    } else {
+        data
+    };
+    // Avoid another XML parse/allocation for the ordinary embroidery path.
+    // Preserve the original compressed input when no image can be present.
+    if ![b"image".as_slice(), b"feImage".as_slice()]
+        .iter()
+        .any(|word| xml.windows(word.len()).any(|w| w == *word))
+    {
+        return Ok(Cow::Borrowed(data));
+    }
+    let clean = crate::document::references::reference_free_svg(
+        std::str::from_utf8(xml).context("SVG must be UTF-8 XML")?,
+    )?;
+    Ok(Cow::Owned(clean.into_bytes()))
+}
+
 pub fn parse_tree(data: &[u8]) -> Result<usvg::Tree> {
+    let clean = image_free_xml(data)?;
+    let data = clean.as_ref();
     let may_have_text = bytes_may_have_text(data);
     let doc = may_have_text
         .then(|| std::str::from_utf8(data).ok())
@@ -667,6 +694,10 @@ pub fn parse_tree(data: &[u8]) -> Result<usvg::Tree> {
 /// `doc`: the SVG, where it could be read here.
 fn text_options(doc: Option<&roxmltree::Document>, may_have_text: bool) -> usvg::Options<'static> {
     let mut opt = usvg::Options {
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _| None),
+            resolve_string: Box::new(|_, _| None),
+        },
         fontdb: fontdb_if(may_have_text),
         ..usvg::Options::default()
     };
@@ -760,6 +791,8 @@ pub fn load_with_tree_and<T>(
     data: &[u8],
     with_doc: impl FnOnce(&roxmltree::Document) -> T,
 ) -> Result<(Vec<Shape>, usvg::Tree, Option<T>)> {
+    let clean = image_free_xml(data)?;
+    let data = clean.as_ref();
     let parsed = std::str::from_utf8(data).ok().and_then(|text| {
         let xml_opt = roxmltree::ParsingOptions {
             allow_dtd: true,

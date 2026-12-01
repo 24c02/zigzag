@@ -1042,6 +1042,7 @@ impl Document {
         self.next_group = next_group;
         self.xml.replace_range(range, &el);
         self.rev = super::next_rev();
+        self.plan_rev = self.rev;
         let s = &mut self.shapes[index];
         s.geometry = new_shape.geometry;
         s.origin = new_shape.origin;

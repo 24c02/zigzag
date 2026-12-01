@@ -460,6 +460,7 @@ pub struct DockUi {
     /// Layers being dragged to another place in the sewing order: the
     /// objects (by uid), and what the copy at the pointer says.
     pub(crate) layer_drag: Option<(Vec<usize>, String, Option<String>)>,
+    pub(crate) image_drag: Option<String>,
     /// The Sequence panel's color blocks that are closed (each known by
     /// the uid of the first object it sews).
     pub(crate) closed_blocks: std::collections::HashSet<String>,
@@ -3635,6 +3636,12 @@ impl Studio {
         let fixed = sequence && self.doc.settings.hat_order;
         self.refresh_letters();
         let rows = self.object_rows();
+        let images = if sequence {
+            Vec::new()
+        } else {
+            self.image_placements().into_iter().rev().collect::<Vec<_>>()
+        };
+        let row_count = rows.len() + images.len();
         // A letter's row: what's said of the thread after it.
         let mut letter_cmd: Option<(usize, usize, Option<zigzag::params::Link>)> = None;
         let mut open_text: Option<usize> = None;
@@ -3652,7 +3659,7 @@ impl Studio {
             Some(side) => {
                 let h = self.dock_ui.column_h[side.side()];
                 if self.panels_in(side).len() > 1 {
-                    (rows.len().max(3) as f32 * 26.0 + 8.0).clamp(110.0, (h * 0.36).max(110.0))
+                    (row_count.max(3) as f32 * 26.0 + 8.0).clamp(110.0, (h * 0.36).max(110.0))
                 } else {
                     (h - 20.0 - 26.0 - 64.0).max(120.0)
                 }
@@ -3710,6 +3717,7 @@ impl Studio {
         // (The layers, what they're called, and the group whose row it is
         // when it's a group's.)
         let mut drag_start: Option<(Vec<usize>, String, Option<String>)> = None;
+        let mut image_drop: Option<(String, bool)> = None;
         // A command chosen from a Sequence row: whose, and which.
         let mut command: Option<(usize, RowCommand)> = None;
         let mut peek = true;
@@ -3757,25 +3765,149 @@ impl Studio {
         // is cut to what's left of the dock below it.)
         let held = self.dock_ui.set_h.is_some();
         let list_top = ui.cursor().top();
-        self.dock_ui.layers_rows_h[usize::from(sequence)] = rows.len() as f32 * ROW;
+        self.dock_ui.layers_rows_h[usize::from(sequence)] = row_count as f32 * ROW;
         egui::ScrollArea::vertical()
             .id_salt(("objects", sequence))
             .max_height(list_h)
             .min_scrolled_height(if held { list_h } else { 64.0 })
             .auto_shrink([false, false])
-            .show_rows(ui, ROW, rows.len(), |ui, range| {
+            .show_rows(ui, ROW, row_count, |ui, range| {
                 // The last layer's row laid out, for a drop below them all.
                 let mut last_row: Option<(Rect, f32, Option<String>)> = None;
                 let list = ui.clip_rect();
-                let shown_to_the_end = range.end == rows.len();
-                if self.doc.shapes.is_empty() {
+                let shown_to_the_end = range.end == row_count;
+                if row_count == 0 {
                     ui.add_space(8.0);
                     caption(
                         ui,
                         tr("No layers yet. Open or drop an SVG, add text, or draw with the pen."),
                     );
                 }
-                for (row_index, row) in range.clone().zip(&rows[range]) {
+                for row_index in range {
+                    if row_index >= rows.len() {
+                        let image = &images[row_index - rows.len()];
+                        let (rect, resp) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), ROW),
+                            Sense::click_and_drag(),
+                        );
+                        let selected = self.selected_images().contains(&image.id);
+                        let painter = ui.painter();
+                        let body = row_body(rect);
+                        let gutter = gutter_flag(rect, resp.interact_pointer_pos());
+                        eye_and_lock(
+                            painter,
+                            rect,
+                            resp.hover_pos(),
+                            image.hidden,
+                            image.locked,
+                            &p,
+                        );
+                        if selected || resp.hovered() {
+                            painter.rect_filled(
+                                body,
+                                5.0,
+                                if selected { p.accent } else { p.hover },
+                            );
+                        }
+                        let fg = if selected { Color32::WHITE } else { p.text };
+                        let fg2 = if selected {
+                            Color32::from_white_alpha(200)
+                        } else {
+                            p.secondary
+                        };
+                        let label = image.label.as_deref().unwrap_or_else(|| tr("Image"));
+                        let thumb = Rect::from_center_size(
+                            Pos2::new(rect.left() + GUTTER + 29., rect.center().y),
+                            Vec2::splat(THUMB),
+                        );
+                        self.paint_image_thumb(painter, thumb, image, cloth);
+                        icons::paint(
+                            painter,
+                            Rect::from_center_size(
+                                Pos2::new(rect.left() + GUTTER + 50., rect.center().y),
+                                Vec2::splat(13.),
+                            ),
+                            Icon::Page,
+                            fg2,
+                        );
+                        let mut right = rect.right() - 8.;
+                        if image.hidden {
+                            let galley = painter.layout_no_wrap(
+                                tr("hidden").into(),
+                                egui::FontId::proportional(11.),
+                                fg2,
+                            );
+                            right -= galley.size().x;
+                            painter.galley(
+                                Pos2::new(right, rect.center().y - galley.size().y / 2.),
+                                galley,
+                                fg2,
+                            );
+                            right -= 6.;
+                        }
+                        row_name(
+                            painter,
+                            Rect::from_min_max(
+                                Pos2::new(rect.left() + GUTTER + 62., rect.top()),
+                                Pos2::new(right, rect.bottom()),
+                            ),
+                            label,
+                            if image.hidden { fg2 } else { fg },
+                        );
+                        resp.widget_info(|| {
+                            egui::WidgetInfo::selected(egui::Role::ListItem, true, selected, label)
+                        });
+                        if resp.drag_started_by(egui::PointerButton::Primary)
+                            && gutter.is_none()
+                            && !image.locked
+                            && !image.hidden
+                        {
+                            self.dock_ui.image_drag = Some(image.id.clone());
+                            if !selected {
+                                self.select_image(image.id.clone(), false);
+                            }
+                        }
+                        if let Some(moving) = self.dock_ui.image_drag.as_ref()
+                            && moving != &image.id
+                            && images
+                                .iter()
+                                .any(|i| &i.id == moving && i.parent_start == image.parent_start)
+                            && let Some(q) = ui
+                                .input(|i| i.pointer.interact_pos())
+                                .filter(|q| rect.contains(*q))
+                        {
+                            let above = q.y < rect.center().y;
+                            image_drop = Some((image.id.clone(), above));
+                            let y = if above { rect.top() } else { rect.bottom() };
+                            painter.line_segment(
+                                [Pos2::new(body.left(), y), Pos2::new(list.right() - 4., y)],
+                                Stroke::new(2., p.accent),
+                            );
+                        }
+                        if resp.clicked() {
+                            match gutter {
+                                Some(flag) => {
+                                    let lock = flag == Flag::Lock;
+                                    let on = if lock { !image.locked } else { !image.hidden };
+                                    let ids = vec![image.id.clone()];
+                                    if let Err(e) =
+                                        self.structural(|d| d.image_flag(&ids, lock, on))
+                                    {
+                                        self.status = tr!("Couldn't change it: {error}", error = e);
+                                    }
+                                    if on {
+                                        self.layout.images.retain(|id| id != &image.id);
+                                    }
+                                }
+                                None if !image.locked && !image.hidden => {
+                                    self.select_image(image.id.clone(), toggle)
+                                }
+                                None => {}
+                            }
+                        }
+                        continue;
+                    }
+                    let row = &rows[row_index];
                     let drop_at: Option<(usize, usize)>;
                     let (i, depth, within) = match row {
                         ObjRow::Group {
@@ -4713,6 +4845,29 @@ impl Studio {
             self.open_picker(at, None);
         }
         self.layer_drag(ui, drag_start, drop);
+        if !sequence && let Some(moving) = self.dock_ui.image_drag.clone() {
+            let (down, released, escape) = ui.input(|i| (i.pointer.primary_down(), i.pointer.primary_released(), i.key_pressed(egui::Key::Escape)));
+            if escape || !down && !released {
+                self.dock_ui.image_drag = None;
+            } else if released {
+                self.dock_ui.image_drag = None;
+                if let Some((target, above)) = image_drop {
+                    let siblings: Vec<_> = images.iter().filter(|i| images.iter().any(|m| m.id == moving && m.parent_start == i.parent_start)).map(|i| i.id.as_str()).collect();
+                    let from = siblings.iter().position(|i| *i == moving);
+                    let to = siblings.iter().position(|i| *i == target);
+                    if let (Some(a), Some(b)) = (from, to)
+                        && !((above && a + 1 == b) || (!above && b + 1 == a))
+                    {
+                        if let Err(e) = self.structural(|d| { d.reorder_image(&moving, &target, above)?; Ok(()) }) {
+                            self.status = tr!("Couldn't change it: {error}", error = e);
+                        }
+                    }
+                }
+            } else {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                ui.ctx().request_repaint();
+            }
+        }
         if let Some(i) = clicked {
             if toggle {
                 self.toggle_selected(i);
@@ -4830,11 +4985,13 @@ impl Studio {
                     self.set_tool(Tool::Pen);
                 }
             });
-            let has = !self.sel_indices().is_empty();
-            ui.add_enabled_ui(has, |ui| {
+            let has_shapes = !self.sel_indices().is_empty();
+            ui.add_enabled_ui(has_shapes || (!sequence && self.has_selection()), |ui| {
                 if icon_button(ui, Icon::Minus, tr("Delete"), false, theme::PANEL_ICON).clicked() {
                     self.delete_selection();
                 }
+            });
+            ui.add_enabled_ui(has_shapes, |ui| {
                 ui.add_space(theme::space::S);
                 // Up the list is up the stack, sewn later; in sewing
                 // order it's sewn earlier.
@@ -4857,7 +5014,7 @@ impl Studio {
                 }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let n = self.doc.shapes.len();
+                let n = self.doc.shapes.len() + images.len();
                 let layers = trn!("{n} layer", "{n} layers", n = n);
                 if fixed {
                     caption(ui, tr("Cap order")).on_hover_text(tr(
@@ -6373,7 +6530,7 @@ impl Studio {
 
     fn transform_body(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = theme::space::S;
-        if self.sel_indices().is_empty() {
+        if !self.has_selection() {
             caption(ui, tr("Nothing selected."));
             return;
         }

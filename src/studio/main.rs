@@ -61,6 +61,7 @@ mod planner;
 mod platform;
 mod profile;
 mod recent;
+mod reference_images;
 mod render_bench;
 mod review;
 mod rotate;

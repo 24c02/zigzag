@@ -5,8 +5,8 @@
 //! of what comes back, rather than in its place.
 //!
 //! `session.json` says which document and how it was shown; `recovery.svg`
-//! holds the document itself while it has unsaved changes (written as Save
-//! would, so it opens the same way).
+//! holds unsaved changes. Images use private `source-*.asset` sidecars,
+//! shared across edits and tabs; the SVG keeps only stable source keys.
 //!
 //! `sent.json` is the design last sent to the Skitch, so a job survives the
 //! app too: at the next launch the Skitch window reopens if it was open,
@@ -58,6 +58,13 @@ struct SessionMetaKey {
 }
 
 enum FileOp {
+    Source {
+        path: PathBuf,
+        source: std::sync::Arc<str>,
+    },
+    CleanSources {
+        dir: PathBuf,
+    },
     /// Required atomic write; failure aborts the job without acknowledging.
     Write { path: PathBuf, bytes: Vec<u8> },
     /// Best-effort atomic write (plan cache).
@@ -99,6 +106,20 @@ struct SessionJob {
 fn execute_job(job: SessionJob) -> (u64, Result<SavedAck, ()>) {
     for op in job.ops {
         match op {
+            FileOp::Source { path, source } => {
+                // Only the writer touches assets. Snapshots share the source Arc;
+                // settled edits neither clone its bytes nor rewrite the asset.
+                match std::fs::symlink_metadata(&path) {
+                    Ok(meta) if meta.file_type().is_file() => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        if write_atomic_as(&path, source.as_bytes(), true).is_err() {
+                            return (job.id, Err(()));
+                        }
+                    }
+                    _ => return (job.id, Err(())),
+                }
+            }
+            FileOp::CleanSources { dir } => clean_sources(&dir),
             FileOp::Write { path, bytes } => {
                 if write_atomic_as(&path, &bytes, false).is_err() {
                     return (job.id, Err(()));
@@ -241,6 +262,96 @@ impl KeptPlan {
     }
 }
 
+fn source_file(dir: &Path, key: &str) -> PathBuf {
+    dir.join(format!("source-{key}.asset"))
+}
+
+/// Assets stay while any recovery (including a quarantined crash) needs them.
+/// Undo owns its source Arcs and can persist a collected asset again.
+fn clean_sources(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let Ok(files) = entries
+        .map(|entry| entry.map(|e| e.path()))
+        .collect::<std::io::Result<Vec<_>>>()
+    else {
+        return;
+    };
+    let mut used = std::collections::HashSet::new();
+    for path in &files {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if name.starts_with("recovery") && name.ends_with(".svg") {
+            let Ok(xml) = std::fs::read_to_string(path) else {
+                return;
+            };
+            let Ok(doc) = roxmltree::Document::parse(&xml) else {
+                return;
+            };
+            for key in doc
+                .descendants()
+                .flat_map(|n| n.attributes())
+                .filter(|a| a.name() == "href")
+                .filter_map(|a| zigzag::document::references::recovery_source_key(a.value()))
+            {
+                used.insert(key.to_owned());
+            }
+        }
+    }
+    for path in files {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let Some(rest) = name.strip_prefix("source-") else {
+            continue;
+        };
+        let (key, temporary) = if let Some(key) = rest.strip_suffix(".asset") {
+            (key, false)
+        } else if let Some(key) = rest.strip_suffix(".tmp") {
+            (key, true)
+        } else {
+            continue;
+        };
+        if zigzag::document::references::recovery_source_key(&format!("zigzag-session:{key}"))
+            .is_some()
+            && (temporary || !used.contains(key))
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn recovery_ops(doc: &Document, svg: &Path, ops: &mut Vec<FileOp>) -> Option<String> {
+    let dir = svg.parent()?;
+    for source in doc.references.iter() {
+        ops.push(FileOp::Source {
+            path: source_file(dir, source.key()),
+            source: source.source.clone(),
+        });
+    }
+    doc.to_recovery_svg().ok()
+}
+
+fn read_recovery(
+    xml: &str,
+    name: &str,
+    path: Option<PathBuf>,
+    file: &Path,
+) -> anyhow::Result<Document> {
+    let mut doc = Document::from_svg(xml, name, path)?;
+    let dir = file
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("missing session folder"))?;
+    doc.resolve_recovery_sources(|key| {
+        let asset = source_file(dir, key);
+        // Never follow an injected symlink out of the session folder.
+        anyhow::ensure!(
+            std::fs::symlink_metadata(&asset)?.file_type().is_file(),
+            "invalid session asset"
+        );
+        Ok(std::sync::Arc::from(std::fs::read_to_string(asset)?))
+    })?;
+    Ok(doc)
+}
+
 /// A recovery file and the plan kept beside it go.
 fn remove_recovery(svg: &Path) {
     let _ = std::fs::remove_file(svg);
@@ -319,6 +430,9 @@ impl SessionState {
         }
         if let Some(f) = self.file(&recovery_file(rec)) {
             remove_recovery(&f);
+            if let Some(dir) = f.parent() {
+                clean_sources(dir);
+            }
         }
         if rec == self.rec {
             self.saved_doc = None;
@@ -330,7 +444,20 @@ impl SessionState {
 /// Write `text` to `path` whole or not at all (a crash mid-write leaves the
 /// old file).
 pub(crate) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
-    write_atomic_as(path, text.as_bytes(), false)
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    // Cloud downloads may replace a file in a user-chosen directory.
+    // Never reuse or remove a sibling file that may belong to the user.
+    loop {
+        let tmp = path.with_extension(format!(
+            "zigzag-tmp-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        if !tmp.exists() {
+            return write_atomic_to(path, &tmp, text.as_bytes(), false);
+        }
+    }
 }
 
 /// `write_atomic`, for a file only this user may read (on Unix `0600`,
@@ -340,25 +467,46 @@ pub(crate) fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 fn write_atomic_as(path: &Path, text: &[u8], private: bool) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    // Session files have reserved names. A crash can leave a temp file;
+    // unlink it before create_new so a symlink cannot redirect our writes.
+    let _ = std::fs::remove_file(&tmp);
+    write_atomic_to(path, &tmp, text, private)
+}
+
+fn write_atomic_to(path: &Path, tmp: &Path, text: &[u8], private: bool) -> std::io::Result<()> {
     use std::io::Write;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("tmp");
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
     {
-        let mut open = std::fs::OpenOptions::new();
-        open.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            if private {
-                open.mode(0o600);
-            }
+        use std::os::unix::fs::OpenOptionsExt;
+        if private {
+            open.mode(0o600);
         }
-        let mut f = open.open(&tmp)?;
+    }
+    let permissions = match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => Some(meta.permissions()),
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "cannot replace a symbolic link",
+            ));
+        }
+        Ok(_) => None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let mut f = open.open(tmp)?;
+    let result = (|| {
+        if !private && let Some(permissions) = permissions {
+            f.set_permissions(permissions)?;
+        }
         #[cfg(unix)]
         {
-            // (A leftover temporary file keeps its mode when opened again.)
             use std::os::unix::fs::PermissionsExt;
             if private {
                 f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
@@ -367,11 +515,20 @@ fn write_atomic_as(path: &Path, text: &[u8], private: bool) -> std::io::Result<(
         #[cfg(not(unix))]
         let _ = private;
         f.write_all(text)?;
-        // On disk before it takes the old file's place: a power cut or a
-        // kernel panic right after the rename can't leave an empty file.
         f.sync_all()?;
+        drop(f);
+        std::fs::rename(tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(tmp);
     }
-    std::fs::rename(&tmp, path)
+    result?;
+    // Persist the new directory entry before a recovery SVG can refer to it.
+    #[cfg(unix)]
+    if let Some(dir) = path.parent() {
+        std::fs::File::open(dir)?.sync_all()?;
+    }
+    Ok(())
 }
 
 /// What `session.json` says about one tab.
@@ -730,7 +887,7 @@ impl Studio {
         // Front tab recovery SVG + plan cache.
         if self.doc_unsaved_changed() {
             if recovery {
-                let text = self.doc.to_svg().ok()?;
+                let text = recovery_ops(&self.doc, &svg, &mut ops)?;
                 let plan_key = crate::plan_keep::key_of(&text);
                 ops.push(FileOp::Write {
                     path: svg.clone(),
@@ -802,7 +959,7 @@ impl Studio {
                     .as_ref()
                     .is_none_or(|(rev, snap)| *rev != t.doc.rev() || !snap_matches(&t.doc, snap));
                 if stale {
-                    let text = t.doc.to_svg().ok()?;
+                    let text = recovery_ops(&t.doc, &f, &mut ops)?;
                     let plan_key = crate::plan_keep::key_of(&text);
                     ops.push(FileOp::Write {
                         path: f.clone(),
@@ -859,6 +1016,16 @@ impl Studio {
             path: json,
             bytes: meta_text.into_bytes(),
         });
+        if docs.iter().any(|ack| {
+            matches!(
+                ack.update,
+                DocAckUpdate::Written { .. } | DocAckUpdate::Removed
+            )
+        }) {
+            ops.push(FileOp::CleanSources {
+                dir: self.session.dir.clone()?,
+            });
+        }
         Some(SessionJob {
             id,
             ops,
@@ -1102,13 +1269,18 @@ impl Studio {
         let path = e["path"].as_str().map(PathBuf::from);
         let name = e["name"].as_str().unwrap_or("untitled").to_string();
         let recovery = e["recovery"].as_bool().unwrap_or(false);
+        let references_omitted = e["references_omitted"].as_bool().unwrap_or(false);
         let recovery_file = recovery
             .then(|| self.session.file(&recovery_file(self.session.rec)))
             .flatten();
         let mut unreadable = None;
         let recovered = recovery_file.as_ref().and_then(|f| {
             let xml = std::fs::read_to_string(f).ok()?;
-            match Document::from_svg(&xml, &name, path.clone()) {
+            // Never overwrite the original from an older development build's
+            // stripped recovery. Such a recovery can still be saved as a copy.
+            let recovered_path = if references_omitted { None } else { path.clone() };
+            let recovered = read_recovery(&xml, &name, recovered_path, f);
+            match recovered {
                 Ok(doc) => {
                     // Its stitches as they were, if they were kept for it.
                     let key = crate::plan_keep::key_of(&xml);
@@ -1359,6 +1531,186 @@ mod tests {
 <rect id="box" x="5" y="5" width="30" height="20" fill="#c0392b"/>
 <circle id="dot" cx="45" cy="20" r="8" fill="#2c3e50"/>
 </svg>"##;
+
+    fn reference_doc(path: Option<PathBuf>) -> Document {
+        let mut d = Document::from_svg(SVG, "reference", path).unwrap();
+        let id = d
+            .add_reference(
+                std::sync::Arc::from("data:image/png;base64,PRIVATE_IMAGE"),
+                200.,
+                100.,
+            )
+            .unwrap();
+        d.transform_images(&[id], zigzag::geom::translation(P::new(70., 40.)))
+            .unwrap();
+        d
+    }
+
+    #[test]
+    fn references_recovery_roundtrips_named_and_unnamed_tabs() {
+        let dir = temp_dir("reference-roundtrip");
+        let file = dir.join("logo.svg");
+        let mut a = studio_in(&dir);
+        let named = reference_doc(Some(file.clone()));
+        let original = named.to_svg().unwrap();
+        std::fs::write(&file, &original).unwrap();
+        a.set_document(named);
+        a.structural(|d| d.delete(0)).unwrap();
+        let expected = a.doc.images().unwrap()[0].corners;
+        a.new_tab();
+        a.set_document(reference_doc(None));
+        a.modified = true;
+        let unnamed = a.doc.images().unwrap()[0].corners;
+        a.write_session_async();
+        a.wait_session_writer();
+        assert!(a.session.saved_meta.is_some());
+        drop(a);
+
+        let mut b = studio_in(&dir);
+        assert!(b.restore_session());
+        assert!(b.modified);
+        assert_eq!(b.doc.path, None);
+        assert_eq!(b.doc.images().unwrap()[0].corners, unnamed);
+        b.switch_tab(0);
+        assert!(b.modified);
+        assert_eq!(b.doc.path.as_deref(), Some(file.as_path()));
+        assert_eq!(
+            &*b.doc.references[0].source,
+            "data:image/png;base64,PRIVATE_IMAGE"
+        );
+        for (p, q) in b.doc.images().unwrap()[0].corners.iter().zip(expected) {
+            assert!(
+                (*p - q).len() < 0.001,
+                "reference placement survives changed artwork bounds"
+            );
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+        assert!(b.save(None));
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("PRIVATE_IMAGE")
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reference_assets_are_shared_across_edits_tabs_cleanup_and_undo() {
+        use crate::app::History;
+        let dir = temp_dir("reference-assets");
+        let mut a = studio_in(&dir);
+        a.set_document(reference_doc(None));
+        a.modified = true;
+        let id = a.doc.images().unwrap()[0].id.clone();
+        let source = a.doc.references[0].source.clone();
+        let key = a.doc.references[0].key().to_owned();
+        let asset = source_file(&dir, &key);
+        a.write_session();
+        let modified = std::fs::metadata(&asset).unwrap().modified().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&asset).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        for _ in 0..5 {
+            a.structural(|d| {
+                d.transform_images(&[id.clone()], zigzag::geom::translation(P::new(5., 7.)))
+            })
+            .unwrap();
+            let job = a.build_session_job(1, None).unwrap();
+            for op in &job.ops {
+                match op {
+                    FileOp::Source { source: shared, .. } => {
+                        assert!(std::sync::Arc::ptr_eq(&source, shared))
+                    }
+                    FileOp::Write { bytes, path }
+                        if path.extension().is_some_and(|e| e == "svg") =>
+                    {
+                        let xml = std::str::from_utf8(bytes).unwrap();
+                        assert!(xml.contains("<image"));
+                        assert!(!xml.contains("PRIVATE_IMAGE"));
+                        assert!(xml.contains(&key));
+                    }
+                    _ => {}
+                }
+            }
+            a.write_session();
+            assert_eq!(
+                std::fs::metadata(&asset).unwrap().modified().unwrap(),
+                modified
+            );
+        }
+        let shared = a.doc.clone();
+        a.new_tab();
+        a.set_document(shared);
+        a.modified = true;
+        a.write_session();
+        a.structural(|d| d.delete_images(&[id.clone()])).unwrap();
+        a.write_session();
+        assert!(asset.exists(), "other tab still owns the asset");
+        a.switch_tab(0);
+        a.structural(|d| d.delete_images(&[id.clone()])).unwrap();
+        a.write_session();
+        assert!(!asset.exists(), "last persisted use was removed");
+        a.apply_history(History::Undo);
+        a.write_session();
+        assert_eq!(std::fs::read_to_string(&asset).unwrap(), &*source);
+        a.session.forget_recovery(a.session.rec);
+        assert!(!asset.exists(), "closed tab releases its recovery assets");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reference_session_view_changes_do_not_scan_recovery_assets() {
+        let dir = temp_dir("reference-view-only");
+        let mut a = studio_in(&dir);
+        a.set_document(reference_doc(None));
+        a.modified = true;
+        a.write_session();
+        a.view.scale *= 1.25;
+        let job = a.build_session_job(1, None).unwrap();
+        assert!(!job.ops.iter().any(|op| {
+            matches!(op, FileOp::Source { .. } | FileOp::CleanSources { .. })
+        }));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reference_asset_failure_does_not_ack_and_private_paths_are_validated() {
+        let dir = temp_dir("reference-asset-failure");
+        let mut a = studio_in(&dir);
+        a.set_document(reference_doc(None));
+        a.modified = true;
+        let asset = source_file(&dir, a.doc.references[0].key());
+        std::fs::create_dir(&asset).unwrap();
+        a.write_session_async();
+        a.wait_session_writer();
+        assert!(a.session.saved_doc.is_none());
+        assert!(a.session.saved_meta.is_none());
+        assert!(!dir.join("recovery.svg").exists());
+        std::fs::remove_dir(&asset).unwrap();
+        a.write_session_async();
+        a.wait_session_writer();
+        assert!(a.session.saved_doc.is_some());
+        let file = dir.join("recovery.svg");
+        let bad = r#"<svg xmlns="http://www.w3.org/2000/svg"><image width="10" height="10" href="zigzag-session:../../secret"/></svg>"#;
+        assert!(read_recovery(bad, "bad", None, &file).is_err());
+        // Quarantined recovery still needs its private assets.
+        std::fs::rename(&file, aside(&file, "crashed")).unwrap();
+        clean_sources(&dir);
+        assert!(asset.exists());
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(&asset).unwrap();
+            std::os::unix::fs::symlink(dir.join("secret"), &asset).unwrap();
+            let xml = a.doc.to_recovery_svg().unwrap();
+            assert!(read_recovery(&xml, "bad", None, &file).is_err());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn unsaved_changes_come_back_after_a_crash() {
