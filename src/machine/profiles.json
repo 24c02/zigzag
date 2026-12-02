@@ -768,6 +768,17 @@
       "tested": false
     },
     {
+      "id": "babylock-spirit",
+      "brand": "Baby Lock",
+      "name": "Baby Lock Spirit",
+      "hoops": ["200x300", "200x200", "130x180"],
+      "default_hoop": "130x180",
+      "format": "pes",
+      "link": "brother-usb",
+      "source": "Baby Lock's Spirit (BLPY) page (babylock.com): 5×7 included; 8×12 and 8×8 with the BLTY-U embroidery upgrade kit. Brother VE2200 equivalent. Reads PES and DST; PES chosen as default for this Brother-made machine.",
+      "tested": true
+    },
+    {
       "id": "commercial-dst",
       "brand": "Commercial",
       "name": "Commercial machine (DST)",
