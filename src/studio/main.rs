@@ -10,6 +10,8 @@ mod account;
 mod agent;
 mod agent_setup;
 mod agent_log;
+mod agent_turn;
+mod ai;
 mod app;
 mod app_icon;
 mod attach;
@@ -20,6 +22,7 @@ mod build_tools;
 mod canvas;
 mod capture;
 mod chrome;
+mod cloth_view;
 mod commands;
 mod crash;
 mod cursors;
@@ -53,6 +56,7 @@ mod native_menu;
 mod open_documents;
 mod palettes;
 mod path_edit;
+mod path_text;
 mod path_tools;
 mod pen;
 mod perf_bench;
@@ -70,6 +74,7 @@ mod language;
 mod settings;
 mod sew;
 mod shapes;
+mod shapes_view;
 mod thumbs;
 mod share;
 mod support;
@@ -224,6 +229,10 @@ fn main() -> eframe::Result {
     std::thread::spawn(|| {
         zigzag::svg::fontdb();
     });
+    if headless && !settings::Prefs::load().ai {
+        eprintln!("{}", ai::OFF);
+        std::process::exit(1);
+    }
     if headless {
         // No window: the same tools, on a document only the agent sees.
         let mut studio = app::Studio::with_file(paths.into_iter().next(), select);

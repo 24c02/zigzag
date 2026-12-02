@@ -22,6 +22,40 @@ pub struct Issue {
     pub message: String,
 }
 
+/// What [`machine_issues`] says of needle holes, thick thread and short
+/// pieces, in its messages and to find them by (the file checker does).
+pub(crate) const SAID_HOLES: &str = "Needle holes bunched";
+pub(crate) const SAID_THICK: &str = "Thread piles up";
+pub(crate) const SAID_PIECES: &str = "hard to trim";
+/// What the planner's note says first of a satin's part that couldn't be
+/// a column and is filled instead: the object is set to one stitch type
+/// and sewn in another, so it's a warning, and the studio says it beside
+/// the stitch types.
+pub const SAID_FILLED: &str = "Sewn as a fill, not satin";
+
+/// What a check's message is about, in a few words, where there isn't
+/// room for all of it. Each message says that first, then, after a colon,
+/// a semicolon or a full stop, the rest; and what's in brackets is detail.
+pub fn brief(message: &str) -> String {
+    let mut out = String::new();
+    let mut deep = 0usize;
+    let mut chars = message.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '(' => deep += 1,
+            ')' => deep = deep.saturating_sub(1),
+            _ if deep > 0 => {}
+            // (Not a decimal point.)
+            ':' | ';' | '.' if chars.peek().is_none_or(|n| n.is_whitespace()) => break,
+            // (One space, where brackets were.)
+            ' ' if out.ends_with(' ') => {}
+            _ => out.push(c),
+        }
+    }
+    let said = out.trim_end();
+    if said.is_empty() { message.to_string() } else { said.to_string() }
+}
+
 /// Travel that lies over finished stitching in plain sight: found by
 /// [`exposed_travel`].
 #[derive(Clone, Debug, PartialEq)]
@@ -699,7 +733,7 @@ pub fn machine_issues(design: &Design, opt: &PlanOptions) -> Vec<Issue> {
     };
     say(short, Level::Error, &|n, p, how| {
         format!(
-            "{} shorter than the shortest the document allows ({:.1} mm; the shortest is {:.2} mm, at {}): a machine that drops short stitches would drop {}.",
+            "{} too short: under the {:.1} mm the document allows (the shortest is {:.2} mm, at {}). A machine that drops short stitches would drop {}.",
             plural(n, "stitch", "stitches"),
             opt.min_stitch / 10.0,
             -how / 10.0,
@@ -709,7 +743,7 @@ pub fn machine_issues(design: &Design, opt: &PlanOptions) -> Vec<Issue> {
     });
     say(long, Level::Warning, &|n, p, how| {
         format!(
-            "{} longer than {:.1} mm (the longest is {:.1} mm, at {}): more than a machine sews as one stitch. Shorten the stitch length, or turn on a satin's auto split.",
+            "{} too long: over {:.1} mm (the longest is {:.1} mm, at {}), more than a machine sews as one stitch. Shorten the stitch length, or turn on a satin's auto split.",
             plural(n, "stitch", "stitches"),
             LONG_STITCH / 10.0,
             how / 10.0,
@@ -718,7 +752,7 @@ pub fn machine_issues(design: &Design, opt: &PlanOptions) -> Vec<Issue> {
     });
     say(pieces, Level::Warning, &|n, p, how| {
         format!(
-            "{} of thread between cuts with under {SHORT_PIECE_STITCHES} stitches or {:.0} mm of sewing (the shortest is {:.1} mm, at {}): a trimmer can miss a piece that short. Join it to what's beside it (Connect, in Object › Simplify Design…) or make it longer.",
+            "{} of thread {SAID_PIECES}: under {SHORT_PIECE_STITCHES} stitches or {:.0} mm of sewing between cuts (the shortest is {:.1} mm, at {}). A trimmer can miss a piece that short. Join it to what's beside it (Connect, in Object › Simplify Design…) or make it longer.",
             plural(n, "piece", "pieces"),
             SHORT_PIECE / 10.0,
             -how / 10.0,
@@ -742,7 +776,7 @@ pub fn machine_issues(design: &Design, opt: &PlanOptions) -> Vec<Issue> {
     }
     say(spots, Level::Info, &|n, p, how| {
         format!(
-            "{} where {HOLES} or more needle points fall within {:.1} mm of each other (up to {how:.0}, at {}): that many holes in one place can cut the cloth or break the thread. Short stitches (on a satin's tight curves) and a wider tip spread them.",
+            "{SAID_HOLES} in {}: {HOLES} or more fall within {:.1} mm of each other (up to {how:.0}, at {}). That many in one place can cut the cloth or break the thread. Short stitches (on a satin's tight curves) and a wider tip spread them.",
             plural(n, "spot", "spots"),
             HOLE_SPOT / 10.0,
             at(p)
@@ -779,7 +813,7 @@ pub fn machine_issues(design: &Design, opt: &PlanOptions) -> Vec<Issue> {
     }
     say(thick, Level::Info, &|n, p, how| {
         format!(
-            "Thread piles up over {} mm² ({how:.0} mm of it in one square millimetre at {}; a single layer of satin is about 5): stitching that thick is stiff and breaks needles. Open the spacing, or keep objects from lying on top of each other there.",
+            "{SAID_THICK} over {} mm²: {how:.0} mm of it in one square millimetre at {} (a single layer of satin is about 5). Stitching that thick is stiff and breaks needles. Open the spacing, or keep objects from lying on top of each other there.",
             n,
             at(p)
         )
@@ -807,6 +841,8 @@ enum Facts {
     /// more than a serif's tip), and the share of its length narrower
     /// than the document's narrow width.
     Satin(Option<(f64, f64, f64)>),
+    /// Whether a fill would sew well as satin (see [`sews_as_satin`]).
+    SewsAsSatin(bool),
 }
 
 /// `measure`'s result for a shape's geometry (and `settings`, when they
@@ -833,6 +869,61 @@ fn facts(geometry: &Geometry, settings: Option<&str>, measure: impl FnOnce() -> 
         m.insert(key, f);
     }
     f
+}
+
+/// How wide satin shape `s` is: its widest and mean width, mm, and the
+/// share of its length that's too narrow (see [`Facts::Satin`]). None if
+/// nothing of it is a column.
+fn satin_widths(s: &Shape, opt: &PlanOptions) -> Option<(f64, f64, f64)> {
+    let settings = format!("{:?} {}", s.params, opt.narrow_satin);
+    let found = facts(&s.geometry, Some(&settings), || {
+        // Each width across a column with the length of column it stands
+        // for (mm, mm): a long stem counts for more than a serif's short
+        // tip.
+        let widths: Vec<(f64, f64)> = satin_rails(s)
+            .iter()
+            .filter_map(|r| r.as_ref().ok())
+            .flat_map(|r| {
+                let pairs = satin::pairs(r, 10.0);
+                let len = (polyline_length(&r.a) + polyline_length(&r.b)) / 20.0;
+                let each = len / pairs.len().max(1) as f64;
+                pairs.into_iter().map(move |(a, b)| (a.dist(b) / 10.0, each))
+            })
+            .collect();
+        let total: f64 = widths.iter().map(|w| w.1).sum();
+        Facts::Satin((!widths.is_empty() && total > 0.0).then(|| {
+            let narrow: f64 = widths
+                .iter()
+                .filter(|w| w.0 < opt.narrow_satin)
+                .map(|w| w.1)
+                .sum();
+            (
+                widths.iter().map(|w| w.0).fold(0.0, f64::max),
+                widths.iter().map(|w| w.0 * w.1).sum::<f64>() / total,
+                narrow / total,
+            )
+        }))
+    });
+    match found {
+        Facts::Satin(w) => w,
+        _ => None,
+    }
+}
+
+/// Whether fill `s` would sew well as satin: all of it in columns, none
+/// too wide, and not too much of it too narrow. (Satin isn't suggested
+/// where it would have a warning of its own: changed to it and back, each
+/// said to use the other.)
+fn sews_as_satin(s: &Shape, opt: &PlanOptions) -> bool {
+    let settings = format!("as satin {:?} {}", s.params, opt.narrow_satin);
+    let found = facts(&s.geometry, Some(&settings), || {
+        let mut satin = s.clone();
+        satin.params.kind = Some(Kind::Satin);
+        let wide_enough = satin_widths(&satin, opt)
+            .is_some_and(|(max, _, share)| max <= SATIN_WIDEST && share < NARROW_PART);
+        Facts::SewsAsSatin(wide_enough && satin_rails(&satin).iter().all(|r| r.is_ok()))
+    });
+    matches!(found, Facts::SewsAsSatin(true))
 }
 
 /// Run all checks. `hoop_mm` is the hoop's (width, height). (`opt`: the
@@ -906,7 +997,7 @@ pub fn check(
             Some(shape),
             Level::Info,
             format!(
-                "The thread crosses {rows} rows of stitches already sewn on its way from one part of this object to the next, and shows on top of them."
+                "Thread shows on top: it crosses {rows} rows of stitches already sewn on its way from one part of this object to the next."
             ),
         );
     }
@@ -944,8 +1035,9 @@ pub fn check(
         // Planner notes say what it did instead (e.g. filled part of a satin): informational.
         for (si, note) in &design.notes {
             if *si == i {
-                // An object the planner had to leave out is a warning.
-                let level = if note.starts_with("Couldn't") {
+                // An object the planner had to leave out is a warning, and
+                // so is one sewn in another stitch type than it's set to.
+                let level = if note.starts_with("Couldn't") || note.starts_with(SAID_FILLED) {
                     Level::Warning
                 } else {
                     Level::Info
@@ -970,7 +1062,7 @@ pub fn check(
                         Some(i),
                         Level::Warning,
                         format!(
-                            "Only {:.1} mm across: too small to fill. Make it bigger or use Run.",
+                            "Too small to fill: only {:.1} mm across. Make it bigger or use Run.",
                             w.max(h)
                         ),
                     );
@@ -1004,12 +1096,14 @@ pub fn check(
                         "Looks like small lettering (under 4 mm tall). Fill won't read at this size: use Satin and keep letters at least 5 mm tall."
                             .into(),
                     );
-                } else if w.min(h) < 2.5 {
+                } else if w.min(h) < 2.5 && sews_as_satin(s, opt) {
+                    // (Small, but a dot or a sliver that satin would be
+                    // thin and ragged on is best as the fill it is.)
                     add(
                         Some(i),
                         Level::Warning,
                         format!(
-                            "Only {:.1} mm wide: Satin looks cleaner than Fill on narrow shapes.",
+                            "Narrow for a fill: it's only {:.1} mm wide, where Satin looks cleaner.",
                             w.min(h)
                         ),
                     );
@@ -1023,38 +1117,7 @@ pub fn check(
                 }
             }
             (_, Kind::Satin) => {
-                let Facts::Satin(Some((max, mean, share))) = facts(
-                    &s.geometry,
-                    Some(&format!("{:?} {}", s.params, opt.narrow_satin)),
-                    || {
-                        // Each width across a column with the length of
-                        // column it stands for (mm, mm): a long stem
-                        // counts for more than a serif's short tip.
-                        let widths: Vec<(f64, f64)> = satin_rails(s)
-                            .iter()
-                            .filter_map(|r| r.as_ref().ok())
-                            .flat_map(|r| {
-                                let pairs = satin::pairs(r, 10.0);
-                                let len = (polyline_length(&r.a) + polyline_length(&r.b)) / 20.0;
-                                let each = len / pairs.len().max(1) as f64;
-                                pairs.into_iter().map(move |(a, b)| (a.dist(b) / 10.0, each))
-                            })
-                            .collect();
-                        let total: f64 = widths.iter().map(|w| w.1).sum();
-                        Facts::Satin((!widths.is_empty() && total > 0.0).then(|| {
-                            let narrow: f64 = widths
-                                .iter()
-                                .filter(|w| w.0 < opt.narrow_satin)
-                                .map(|w| w.1)
-                                .sum();
-                            (
-                                widths.iter().map(|w| w.0).fold(0.0, f64::max),
-                                widths.iter().map(|w| w.0 * w.1).sum::<f64>() / total,
-                                narrow / total,
-                            )
-                        }))
-                    },
-                ) else {
+                let Some((max, mean, share)) = satin_widths(s, opt) else {
                     continue;
                 };
                 match s.params.satin_split() {
@@ -1062,14 +1125,14 @@ pub fn check(
                         Some(i),
                         Level::Info,
                         format!(
-                            "Satin up to {max:.1} mm wide: stitches longer than {split:.1} mm are split so they don't snag."
+                            "Long stitches are split: this satin is up to {max:.1} mm wide, and those over {split:.1} mm would snag."
                         ),
                     ),
-                    None if max > 7.0 => add(
+                    None if max > SATIN_WIDEST => add(
                         Some(i),
                         Level::Warning,
                         format!(
-                            "Satin up to {max:.1} mm wide: stitches over ~7 mm get loose and snag. Turn on auto split or use Fill."
+                            "Stitches too long: this satin is up to {max:.1} mm wide, and those over ~7 mm get loose and snag. Turn on auto split or use Fill."
                         ),
                     ),
                     _ => {}
@@ -1109,6 +1172,9 @@ pub fn check(
     out
 }
 
+/// A satin wider than this, mm, has stitches long enough to snag, unless
+/// they're split.
+const SATIN_WIDEST: f64 = 7.0;
 /// Satin under the narrow width for this share of its length (or more):
 /// it's a line, and Run sews it better.
 const NARROW_ALL: f64 = 0.8;
@@ -1171,6 +1237,25 @@ mod tests {
     }
 
     #[test]
+    fn a_messages_brief_is_what_its_about() {
+        for (message, want) in [
+            (
+                "Needle holes bunched in 1 spot: 8 or more fall within 0.2 mm of each other (up to 8, at -0.7, -16.3 mm). That many",
+                "Needle holes bunched in 1 spot",
+            ),
+            ("35% of this satin is under 1.0 mm wide (thin strokes and points): it sews thin", "35% of this satin is under 1.0 mm wide"),
+            ("Looks like small lettering (under 4 mm tall). Fill won't read.", "Looks like small lettering"),
+            ("Has a gap under 1 mm wide; thread will close it up.", "Has a gap under 1 mm wide"),
+            ("Part (of it: this) and more.", "Part and more"),
+            ("No end", "No end"),
+            ("(All in brackets.)", "(All in brackets.)"),
+            ("", ""),
+        ] {
+            assert_eq!(brief(message), want);
+        }
+    }
+
+    #[test]
     fn a_hop_inside_a_fill_that_fades_isnt_travel_that_shows() {
         let shapes = faded_comb("fade=-94");
         let opt = PlanOptions::default();
@@ -1189,6 +1274,83 @@ mod tests {
             "{:?}",
             said.iter().map(|i| &i.message).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_satin_too_wide_to_be_one_is_a_warning_that_its_filled() {
+        // A 30 mm square set to Satin: no column sews that, so it's filled.
+        // Set to one type and sewn in another is a warning, and says the
+        // width satin stops at.
+        let blob = shape(
+            Geometry::Fill {
+                rings: vec![rect(0.0, 0.0, 300.0, 300.0)],
+                rule: FillRule::NonZero,
+            },
+            Kind::Satin,
+        );
+        let i = issues(&[blob], None);
+        let said: Vec<_> = i.iter().filter(|x| x.message.starts_with(SAID_FILLED)).collect();
+        assert_eq!(said.len(), 1, "{i:?}");
+        assert_eq!(said[0].level, Level::Warning);
+        assert_eq!(brief(&said[0].message), SAID_FILLED);
+    }
+
+    /// Satin's suggested for a narrow fill only where it wouldn't have a
+    /// warning itself: an eye's highlight and a thin shadow had one as a
+    /// fill (use Satin) and another as satin (use Run).
+    #[test]
+    fn satin_is_suggested_only_where_it_sews_well() {
+        let of = |ring: Polyline, kind: Kind| {
+            shape(Geometry::Fill { rings: vec![ring], rule: FillRule::NonZero }, kind)
+        };
+        let oval = |w: f64, h: f64| -> Polyline {
+            (0..48)
+                .map(|k| {
+                    let a = k as f64 / 48.0 * std::f64::consts::TAU;
+                    P::new(w / 2.0 * a.cos(), h / 2.0 * a.sin())
+                })
+                .collect()
+        };
+        // A crescent, `thick` at its middle and to a point at each end.
+        let sliver = |long: f64, thick: f64| -> Polyline {
+            let at = |t: f64, side: f64| {
+                let bow = (t * std::f64::consts::PI).sin();
+                P::new(t * long, bow * (long * 0.15 + side * thick / 2.0))
+            };
+            let mut ring: Polyline = (0..=20).map(|k| at(k as f64 / 20.0, 1.0)).collect();
+            ring.extend((1..20).rev().map(|k| at(k as f64 / 20.0, -1.0)));
+            ring
+        };
+        let suggested = |ring: &Polyline| {
+            issues(&[of(ring.clone(), Kind::Fill)], None)
+                .iter()
+                .any(|x| x.message.contains("Satin looks cleaner"))
+        };
+        // Dots, and slivers thinner than a satin sews well: not.
+        for ring in [oval(18.0, 18.0), oval(20.0, 15.0), sliver(56.0, 5.0), sliver(80.0, 6.0)] {
+            assert!(!suggested(&ring), "{:?}", ring_bounds(std::slice::from_ref(&ring)));
+        }
+        // Bars it does sew well: still.
+        for (w, h) in [(200.0, 15.0), (60.0, 20.0), (15.0, 100.0)] {
+            assert!(suggested(&rect(0.0, 0.0, w, h)), "{w} x {h}");
+        }
+        // And whatever it's suggested for has no warning as satin.
+        let mut tried = 0;
+        for long in [15.0, 25.0, 40.0, 80.0, 150.0] {
+            for thick in [4.0, 8.0, 12.0, 16.0, 20.0, 24.0] {
+                for ring in [oval(long, thick), sliver(long, thick), rect(0.0, 0.0, long, thick)] {
+                    if suggested(&ring) {
+                        tried += 1;
+                        let now = issues(&[of(ring, Kind::Satin)], None);
+                        assert!(
+                            now.iter().all(|x| x.level < Level::Warning),
+                            "{long} x {thick}: {now:?}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(tried > 10, "{tried}");
     }
 
     #[test]
@@ -1475,11 +1637,11 @@ mod tests {
             hit.first().map(|i| (i.shape, i.level, i.message.clone()))
         };
         let whats = [
-            "shorter than the shortest",
+            "too short: under",
             "more than a machine sews",
-            "trimmer can miss",
-            "needle points fall within",
-            "Thread piles up",
+            SAID_PIECES,
+            SAID_HOLES,
+            SAID_THICK,
         ];
         // A plain line of 2.5 mm stitches has nothing wrong with it.
         let good = sewn(vec![(
@@ -1546,7 +1708,7 @@ mod tests {
         }
         let (_, _, text) = found(&sewn(vec![(fan, false)]), whats[3]).expect("a pile of holes");
         assert!(
-            text.starts_with("1 spot ") && text.contains("up to 9"),
+            text.contains("in 1 spot:") && text.contains("up to 9"),
             "{text}"
         );
         // Six layers of rows 0.25 mm apart over the same square: 24 mm of

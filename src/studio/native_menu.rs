@@ -11,7 +11,7 @@ use crate::commands::Action;
 mod imp {
     use super::Action;
     use crate::app::Studio;
-    use crate::commands::{Entry, MenuState, Sc, menus};
+    use crate::commands::{Entry, MenuState, Sc};
     use eframe::egui::{self, Key};
     use muda::accelerator::{Accelerator, CMD_OR_CTRL, Code, Modifiers};
     use muda::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
@@ -225,7 +225,7 @@ mod imp {
             // there and then).
             me.fill(&app, &[crate::commands::QUIT_ITEM], studio, &ms)?;
             me._menu.append(&app)?;
-            for (title, entries) in menus() {
+            for (title, entries) in studio.menus() {
                 let sub = Submenu::new(tr(title), true);
                 if title == "Window" {
                     sub.append_items(&[

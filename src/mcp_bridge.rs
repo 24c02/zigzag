@@ -149,7 +149,7 @@ fn main() {
             Err(PostError::NotRunning) => error_reply(
                 &line,
                 &format!(
-                    "ZigZag isn't running (nothing on 127.0.0.1:{port}). Open ZigZag, then retry, or configure zigzag-mcp --headless to work without the app."
+                    "ZigZag isn't running (nothing on 127.0.0.1:{port}). Open ZigZag, then retry (if it's open, AI features or agent connections may be turned off in its Settings), or configure zigzag-mcp --headless to work without the app."
                 ),
             ),
         };

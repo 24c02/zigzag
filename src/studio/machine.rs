@@ -135,6 +135,9 @@ pub struct Machine {
     pub auto_show: bool,
     /// The status last frame (to notice it changing).
     pub last_status: Option<protocol::Status>,
+    /// What the status bar says only for a while (the connection's lost,
+    /// or else the status it's in), and since when (egui's time).
+    pub said: Option<((bool, Option<protocol::Status>), f64)>,
     /// What was changed before the next settings read ("tension +1").
     pub settings_label: String,
 }
@@ -154,6 +157,7 @@ impl Default for Machine {
             picking: None,
             auto_show: true,
             last_status: None,
+            said: None,
             settings_label: String::new(),
         }
     }
@@ -298,6 +302,22 @@ pub fn has_progress(st: Status) -> bool {
             | Status::Interrupted
             | Status::ReadyToSew
             | Status::Complete
+    )
+}
+
+/// Statuses in which the machine is partway through a job, its trial run
+/// included: it can go on without ZigZag following it.
+pub fn mid_job(st: Status) -> bool {
+    matches!(
+        st,
+        Status::MaskTracing
+            | Status::Sewing
+            | Status::Interrupted
+            | Status::WaitingForColorChange
+            | Status::Paused
+            | Status::Stopped
+            | Status::HoopAvoidance
+            | Status::HoopAvoidanceInProgress
     )
 }
 

@@ -161,6 +161,25 @@ impl Document {
         out
     }
 
+    /// From a text's own units (its path's, see `TextSpec::path`) to the
+    /// design's, as it was last laid out: wherever it's been put.
+    pub fn text_frame(&self, index: usize) -> Option<crate::geom::Affine> {
+        let id = &self.shapes.get(index)?.id;
+        let tree = self.text_trees.get(id).or(self.tree.as_ref())?;
+        let t = find_text(tree.root(), id)?.abs_transform();
+        let k = PX_TO_UNITS;
+        // (The path's are tenths of the text's, which is in mm.)
+        let unit = k * 0.1;
+        Some([
+            t.sx as f64 * unit,
+            t.ky as f64 * unit,
+            t.kx as f64 * unit,
+            t.sy as f64 * unit,
+            t.tx as f64 * k - self.offset.x,
+            t.ty as f64 * k - self.offset.y,
+        ])
+    }
+
     /// Caret lines and glyph boxes for lettering object `index`, computed in
     /// one pass over the laid-out glyphs.
     pub fn carets_and_boxes(&self, index: usize) -> (Carets, Vec<GlyphBox>) {

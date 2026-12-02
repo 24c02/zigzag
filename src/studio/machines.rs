@@ -305,7 +305,7 @@ impl Machines {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(path, serde_json::to_string_pretty(&v).unwrap_or_default());
+        let _ = zigzag::safe_write::write(path, serde_json::to_string_pretty(&v).unwrap_or_default().as_bytes());
     }
 
     /// Every machine: ZigZag's, then yours.
@@ -616,6 +616,7 @@ impl Studio {
         let here = self.doc.settings.machine.clone();
         let mut choose: Option<Option<String>> = None;
         let mut settings = false;
+        use crate::theme::ShowValue as _;
         fm.row(tr("Machine"), |ui, lid| {
             let about = match self.machine() {
                 Some(p) if p.tested => tr!("{source} Sewn from ZigZag.", source = p.source),
@@ -632,13 +633,16 @@ impl Studio {
             // machine's name to fit.)
             let narrow = crate::theme::narrow(ui);
             egui::ComboBox::from_id_salt("machine")
-                .selected_text(self.machine_label().unwrap_or(tr("Any machine").into()))
+                .selected_text(crate::theme::value_text(
+                    ui,
+                    self.machine_label().unwrap_or(tr("Any machine").into()),
+                ))
                 .wrap_mode(egui::TextWrapMode::Truncate)
                 .width(if narrow { ui.available_width().min(170.0) } else { 142.0 })
                 .height(560.0)
                 // (Opening a brand doesn't close the list: choosing does.)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show_ui(ui, |ui| {
+                .show_value(ui, |ui| {
                     // (One width: a brand opened doesn't widen it.)
                     ui.set_width(MENU_W);
                     if let Some(id) = self.machine_list(ui, "menu", here.as_deref(), false) {
@@ -778,11 +782,13 @@ impl Studio {
     /// The Document panel's Narrow satin row.
     pub(crate) fn narrow_satin_row(&mut self, fm: &mut Form) {
         fm.row(tr("Narrow satin"), |ui, lid| {
-            ui.add(crate::units::drag_mm(
+            let field = crate::units::field_mm(
+                ui,
                 &mut self.doc.settings.narrow_satin_mm,
                 zigzag::document::NARROW_SATIN_MM,
                 0.01,
-            ))
+            );
+            crate::theme::number(ui, field)
             .labelled_by(lid)
             .on_hover_text(tr("Satins narrower than this on average get a warning suggesting Run. How narrow a column still sews cleanly depends on your fabric and thread: set it to what does for you (0 never warns). It doesn't change the stitches."));
         });

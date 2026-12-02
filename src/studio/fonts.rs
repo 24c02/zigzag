@@ -59,8 +59,16 @@ pub fn parse_catalogue(v: &Value) -> Vec<CatFont> {
                     let url = v["url"].as_str()?;
                     let sha = v["sha256"].as_str()?;
                     // (Only over https, and only a whole hash.)
-                    (url.starts_with("https://") || url.starts_with("http://127.0.0.1"))
-                        .then_some(())?;
+                    // (This computer only: not `http://127.0.0.1.example.com` or
+                    // `http://127.0.0.1:80@example.com`.)
+                    let local = url.strip_prefix("http://127.0.0.1").is_some_and(|rest| {
+                        rest.starts_with('/')
+                            || rest.strip_prefix(':').is_some_and(|p| {
+                                let port = p.split('/').next().unwrap_or("");
+                                !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
+                            })
+                    });
+                    (url.starts_with("https://") || local).then_some(())?;
                     (sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit())).then_some(())?;
                     let w = v["weights"].as_array();
                     Some(Variant {
@@ -276,7 +284,8 @@ fn curl_get(url: &str) -> Result<Vec<u8>, String> {
     crate::no_console(&mut c);
     let out = c
         .args(["--fail", "--silent", "--show-error", "--location"])
-        .args(["--proto", "=https,http", "--connect-timeout", "20"])
+        .args(["--proto", "=https,http", "--proto-redir", "=https"])
+        .args(["--connect-timeout", "20"])
         .args(["--max-time", "120", "--max-filesize", "40000000"])
         .args(["--user-agent", concat!("ZigZag/", env!("CARGO_PKG_VERSION"))])
         .arg(url)

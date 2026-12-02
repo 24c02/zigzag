@@ -6,7 +6,7 @@
 //! by side with the original, to choose one.
 
 use crate::app::{Studio, shape_bounds};
-use crate::canvas::{self, DrawOptions, StitchMesh, View, color32};
+use crate::canvas::{self, DrawOptions, StitchMesh, View};
 use crate::icons::{self, Icon};
 use crate::mcp::ToolResult;
 use crate::theme::{pal_ui, space};
@@ -1737,7 +1737,7 @@ impl Studio {
             // (Nothing else acts on a document that isn't on show.)
             return true;
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::N)) {
+        if self.ai() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::N)) {
             self.set_annotating(!self.review.annotating);
             return true;
         }
@@ -1879,12 +1879,12 @@ impl Studio {
         let p = painter.with_clip_rect(body.intersect(painter.clip_rect()));
         let (hw, hh) = self.hoop_dims();
         let cloth = self.doc.settings.cloth;
-        canvas::draw_hoop(&p, body, view, hw, hh, "", false, color32(cloth));
+        canvas::draw_hoop(&p, body, view, hw, hh, "", false, crate::cloth_view::Ground::of(&self.doc.settings));
         let opts = DrawOptions {
             show_jumps: self.prefs.show_jumps,
             limit: usize::MAX,
             thread_mm: 0.4,
-            view: self.view_tools.stitch_view,
+            view: self.view_tools.stitch_view.of_stitches(),
             background: cloth,
             hidden: None,
             moving: None,

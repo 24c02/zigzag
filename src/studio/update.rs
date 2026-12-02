@@ -130,9 +130,10 @@ pub fn release_from_json(v: &Value, os: &str) -> Option<Release> {
             .iter()
             .find(|a| a["name"].as_str() == Some(name))
             .and_then(|a| {
-                Some(Asset {
+                let url = a["browser_download_url"].as_str()?;
+                allowed_download_url(url).then(|| Asset {
                     name: name.to_string(),
-                    url: a["browser_download_url"].as_str()?.to_string(),
+                    url: url.to_string(),
                     size: a["size"].as_u64().unwrap_or(0),
                 })
             })
@@ -231,6 +232,12 @@ fn curl() -> Command {
     crate::no_console(&mut c);
     c.args(["--fail", "--silent", "--show-error", "--location"])
         .args(["--connect-timeout", "20"])
+        // A download that stops arriving ends (under 1 KB/s for a minute),
+        // rather than leaving the update "downloading" until the app quits.
+        .args(["--speed-limit", "1024", "--speed-time", "60"])
+        // Never redirected off https (the feed and its downloads are
+        // https; plain http is only a feed on this computer, for trying).
+        .args(["--proto", "=https,http", "--proto-redir", "=https"])
         .args([
             "--user-agent",
             concat!("ZigZag/", env!("CARGO_PKG_VERSION")),
@@ -238,12 +245,31 @@ fn curl() -> Command {
     c
 }
 
+/// Only https, or a local loopback test server (`http://127.0.0.1[:port]/...`).
+fn allowed_download_url(url: &str) -> bool {
+    if url.starts_with("https://") {
+        return true;
+    }
+    url.strip_prefix("http://127.0.0.1").is_some_and(|rest| {
+        rest.starts_with('/')
+            || rest.strip_prefix(':').is_some_and(|p| {
+                let port = p.split('/').next().unwrap_or("");
+                !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
+            })
+    })
+}
+
 /// The latest release, asked of `feed`.
 fn fetch(feed: &str) -> Result<Release, String> {
-    let text = run(curl()
-        .args(["--max-time", "30"])
-        .args(["--header", "Accept: application/vnd.github+json"])
-        .arg(feed))
+    let text = if !allowed_download_url(feed) {
+        Err("invalid URL".to_string())
+    } else {
+        run(curl()
+            .args(["--max-time", "30"])
+            .args(["--header", "Accept: application/vnd.github+json"])
+            .arg("--")
+            .arg(feed))
+    }
     .map_err(|e| tr!("Couldn't reach GitHub to look for updates ({error}).", error = e))?;
     let v: Value = serde_json::from_str(&text)
         .map_err(|_| tr("GitHub's answer about the latest release couldn't be read.").to_string())?;
@@ -410,10 +436,15 @@ fn fits_this_mac(app: &Path) -> Result<(), String> {
 /// that's running is signed by). `unsigned`: with no team of our own,
 /// anything intact will do.
 fn genuine(app: &Path, team: &Option<String>, unsigned: bool) -> Result<(), String> {
-    run(Command::new("codesign")
-        .args(["--verify", "--deep", "--strict"])
-        .arg(app))
-    .map_err(|e| {
+    let mut verify = Command::new("codesign");
+    verify.args(["--verify", "--deep", "--strict"]);
+    // Signed with a Developer ID that Apple issued to our team: without
+    // this, a signature made with a home-made certificate that names the
+    // team would pass (the team is only read from what the signature says).
+    if let Some(r) = team.as_deref().and_then(developer_id_requirement) {
+        verify.arg(format!("-R={r}"));
+    }
+    run(verify.arg(app)).map_err(|e| {
         tr!("The update's signature isn't valid, so it wasn't installed ({error}).", error = e)
     })?;
     match (team, team_of(app)) {
@@ -424,6 +455,19 @@ fn genuine(app: &Path, team: &Option<String>, unsigned: bool) -> Result<(), Stri
                 .to_string(),
         ),
     }
+}
+
+/// What `codesign` is to hold a signature to for `team`: a Developer ID
+/// certificate for it, under Apple's own root. None for a team that isn't
+/// written as Apple writes them (it goes into the requirement as text).
+fn developer_id_requirement(team: &str) -> Option<String> {
+    (team.len() == 10 && team.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())).then(|| {
+        format!(
+            "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
+             and certificate leaf[field.1.2.840.113635.100.6.1.13] exists \
+             and certificate leaf[subject.OU] = \"{team}\""
+        )
+    })
 }
 
 /// Where the version before this one is kept: a folder beside the app
@@ -759,6 +803,7 @@ pub fn prepare_mac(
     let mut child = curl()
         .args(["--retry", "2", "--output"])
         .arg(&dmg)
+        .arg("--")
         .arg(&asset.url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -790,7 +835,7 @@ pub fn prepare_mac(
             error = why.trim().trim_start_matches("curl: ")
         ));
     }
-    let listed = run(curl().args(["--max-time", "30"]).arg(sums))
+    let listed = run(curl().args(["--max-time", "30"]).arg("--").arg(sums))
         .ok()
         .and_then(|text| sum_for(&text, &asset.name))
         .ok_or(tr("The release's checksums couldn't be read, so the download can't be checked."))?;
@@ -1037,6 +1082,14 @@ impl Default for Updater {
             auto_failed: Arc::new(Mutex::new(None)),
             epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
+    }
+}
+
+/// Open a release's page in the browser. Its address comes from the feed:
+/// only ever a web page, never a file to run or an option to the command.
+fn open_page(url: &str) {
+    if url.starts_with("https://") {
+        crate::sew::open_url(url);
     }
 }
 
@@ -1901,7 +1954,7 @@ impl crate::app::Studio {
                 Status::Available(r) if can_install && r.asset.is_some() => {
                     self.updater.fetch(&ctx)
                 }
-                Status::Available(r) => crate::sew::open_url(&r.page),
+                Status::Available(r) => open_page(&r.page),
                 Status::Ready { .. } => self.updater.relaunch(&ctx),
                 _ => self.updater.open = true,
             }
@@ -1955,7 +2008,7 @@ impl crate::app::Studio {
             }
             rule(ui);
             if row(ui, Icon::Download, tr("Manual Download"), false) {
-                crate::sew::open_url(&release.page);
+                open_page(&release.page);
             }
             rule(ui);
             if downloading && row(ui, Icon::Close, tr("Cancel Download"), false) {
@@ -2290,7 +2343,7 @@ impl crate::app::Studio {
                 .updater
                 .available()
                 .map_or(DOWNLOAD_PAGE.to_string(), |r| r.page);
-            crate::sew::open_url(&page);
+            open_page(&page);
             self.updater.open = false;
         }
         if cancel {
@@ -2877,6 +2930,9 @@ mod tests {
                 |ui, s: &mut Studio| s.frame(ui),
                 Studio::with_file(None, None),
             );
+        // (This version's notes may name a key, ⌘Y say, which the app's
+        // own font draws and the tests' doesn't.)
+        h.ctx.set_missing_glyph_policy(eframe::egui::epaint::text::MissingGlyphPolicy::Tofu);
         h.run_steps(3);
         let here = env!("CARGO_PKG_VERSION");
         let note = format!("Updated to {here}");

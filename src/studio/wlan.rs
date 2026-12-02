@@ -315,7 +315,7 @@ fn store(change: impl FnOnce(&mut serde_json::Value)) {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(path, v.to_string());
+        let _ = zigzag::safe_write::write(path.as_ref(), v.to_string().as_bytes());
     }
 }
 

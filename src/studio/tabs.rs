@@ -346,9 +346,12 @@ impl Studio {
         self.layout.swatch_dialog = None;
         self.shapes.dialog = None;
         self.view_tools.rotate = Default::default();
+        self.call_off_bracket();
         self.lettering.edit = None;
         self.close_picker();
         self.drag = None;
+        self.let_go_of_route();
+        self.forget_planned_after();
         self.dock_ui.image_drag = None;
         self.backing = None;
         self.panning = false;
@@ -383,9 +386,13 @@ impl Studio {
         // not the last one's. One with stitches to show while it's planned
         // again (kept from last time, or from before an edit an agent made
         // at the back) shows them, rather than holding the window up.
+        // And one never planned, with a lot in it, isn't planned here first.
         let slow = self.plan_ms > crate::planner::SLOW_MS
-            || (self.dirty && self.design.stitch_count() > 0);
+            || (self.dirty && (self.design.stitch_count() > 0 || self.heavy_to_plan()));
         self.planner.entered(slow);
+        // (Stitches taken out for show were the last document's: this
+        // one's plan is whole, or `dirty` says it's to be made again.)
+        self.plan_cut = false;
         // (Fonts that came while it was at the back, or that it lacks.)
         self.check_document_fonts();
     }
@@ -926,6 +933,7 @@ impl Studio {
     /// none yet asks where). False as soon as one isn't saved (its Save
     /// As… was canceled, or it couldn't be written): that one's in front.
     fn save_all_unsaved(&mut self) -> bool {
+        self.cancel_previews();
         for i in self.unsaved_tabs() {
             self.switch_tab(i);
             self.run_action(crate::commands::Action::Save);

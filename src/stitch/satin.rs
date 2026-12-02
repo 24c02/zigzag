@@ -1783,8 +1783,9 @@ impl std::fmt::Display for AutoSatinError {
             }
             AutoSatinError::TooWide(w) => write!(
                 f,
-                "is {:.1} mm wide in places; satin over ~10 mm snags. Use Fill",
-                w / 10.0
+                "is {:.1} mm wide in places, and satin stitches over {:.0} mm snag. Narrow it, or use Fill",
+                w / 10.0,
+                AUTO_MAX_WIDTH / 10.0
             ),
         }
     }

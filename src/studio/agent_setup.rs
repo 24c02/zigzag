@@ -645,7 +645,7 @@ pub fn status_says(kind: AgentKind, ok: bool, text: &str) -> Option<bool> {
         }
         AgentKind::Claude => {
             let start = text.find('{')?;
-            let end = text.rfind('}')?;
+            let end = text.rfind('}').filter(|&e| e > start)?;
             let v: serde_json::Value = serde_json::from_str(&text[start..=end]).ok()?;
             v["loggedIn"].as_bool()
         }

@@ -109,6 +109,9 @@ pub struct Fragment {
     /// Those groups' names (see `Document::group_name`), so they go with
     /// them into whichever document they're pasted in.
     group_names: HashMap<String, String>,
+    /// For text on a path or an arc: the id of its baseline, the path
+    /// that `xml` then begins with. Pasted, it's given one of its own.
+    arc: Option<String>,
 }
 
 pub(super) fn fmt_matrix(m: Affine) -> String {
@@ -276,7 +279,7 @@ impl Document {
         // squashed rounds the stretch made of them.
         let stretched = self.stretched_corners(&idx, m);
         let u = self.px_to_units();
-        let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+        let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
         let by_id = super::elements_by_id(&doc);
         let parents = self.parent_transforms(&by_id, &ids)?;
         let mut edits: Vec<(Range<usize>, String)> = Vec::new();
@@ -380,7 +383,7 @@ impl Document {
             .map(|(i, _)| i)
             .collect();
         let ids = self.element_ids(&idx);
-        let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+        let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
         let by_id = super::elements_by_id(&doc);
         let parents = self.parent_transforms(&by_id, &ids)?;
         // Groups every member of which is being copied.
@@ -401,9 +404,22 @@ impl Document {
                 .find(|a| a.name() == "id")
                 .expect("has id")
                 .range_value();
+            // Text on a path or an arc: its baseline, the path just before
+            // it, goes with it. (Left behind, the copy would be on the
+            // original's: not text on a path to edit, and moved with it.)
+            let arc = (n.tag_name().name() == "text")
+                .then(|| n.prev_sibling_element())
+                .flatten()
+                .filter(|p| p.tag_name().name() == "path")
+                .and_then(|p| {
+                    let id = p.attribute("id").filter(|i| i.starts_with("tl-arc-"))?;
+                    Some((id.to_string(), p.range().start))
+                });
+            let start = arc.as_ref().map_or(r.start, |a| a.1);
             out.push(Fragment {
-                xml: self.xml[r.clone()].to_string(),
-                id_range: a.start - r.start..a.end - r.start,
+                xml: self.xml[start..r.end].to_string(),
+                id_range: a.start - start..a.end - start,
+                arc: arc.map(|a| a.0),
                 parent_px: parents[&id],
                 offset: self.offset,
                 label: self
@@ -441,7 +457,7 @@ impl Document {
     pub fn fragments_svg(&self, fragments: &[Fragment]) -> String {
         use std::fmt::Write;
         let mut ns = String::new();
-        if let Ok(doc) = roxmltree::Document::parse(&self.xml) {
+        if let Ok(doc) = crate::svg::parse_xml(&self.xml) {
             for n in doc.root_element().namespaces() {
                 match n.name() {
                     Some("xml") => {}
@@ -476,7 +492,7 @@ impl Document {
         let r_inv = affine_inv(self.root_transform()?)
             .ok_or_else(|| anyhow!("document root transform isn't invertible"))?;
         let mut used: HashSet<String> = {
-            let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+            let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
             doc.descendants()
                 .filter_map(|n| n.attribute("id").map(str::to_string))
                 .collect()
@@ -517,6 +533,19 @@ impl Document {
             used.insert(new_id.clone());
             let mut x = f.xml.clone();
             x.replace_range(f.id_range.clone(), &xml_escape(&new_id));
+            if let Some(arc) = &f.arc {
+                // (Its own baseline, by a name nothing here has.)
+                let fresh = loop {
+                    self.next_group += 1;
+                    let id = format!("tl-arc-{}", self.next_group);
+                    if used.insert(id.clone()) {
+                        break id;
+                    }
+                };
+                x = x
+                    .replace(&format!("\"{arc}\""), &format!("\"{fresh}\""))
+                    .replace(&format!("\"#{arc}\""), &format!("\"#{fresh}\""));
+            }
             self.next_group += 1;
             // Same place on the hoop as the original, plus `offset`.
             let d = offset + self.offset - f.offset;

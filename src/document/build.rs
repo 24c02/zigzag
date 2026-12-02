@@ -328,7 +328,7 @@ impl Document {
             let base_m = self.mm_to_user()?;
             let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::with_capacity(made.len());
             {
-                let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+                let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
                 let by_id = super::elements_by_id(&doc);
                 let mut used: HashSet<String> = by_id.keys().map(|s| (*s).to_string()).collect();
                 let mut next_suffix: HashMap<String, usize> = HashMap::new();

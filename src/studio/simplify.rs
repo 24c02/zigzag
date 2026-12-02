@@ -80,6 +80,10 @@ impl Studio {
         }
         if self.dirty_needs_plan() {
             self.replan();
+        } else {
+            // (Its Before is of the design as it is, not as it was before
+            // an edit whose stitches were waiting for a pause.)
+            self.hurry_plan();
         }
         let selected = self
             .sel_indices()

@@ -497,18 +497,18 @@ fn untied_pieces(d: &Design) -> usize {
 /// What's still worth fixing, which needs the design: said for a person
 /// with only the file, from ZigZag's own checks.
 fn remaining(d: &Design) -> Vec<String> {
-    use crate::checks::machine_issues;
+    use crate::checks::{SAID_HOLES, SAID_PIECES, SAID_THICK, machine_issues};
     use crate::design::PlanOptions;
     let mut out = Vec::new();
     let issues = machine_issues(d, &PlanOptions::default());
     let has = |s: &str| issues.iter().any(|i| i.message.contains(s));
-    if has("Thread piles up") {
+    if has(SAID_THICK) {
         out.push("Some areas are sewn very thick: stiff, and hard on needles. The fills there need fewer rows, or the pieces under them taken out.".into());
     }
-    if has("needle points fall within") {
+    if has(SAID_HOLES) {
         out.push("In places many needle holes fall close together, which can cut the fabric. Tight curves of satin are the usual cause.".into());
     }
-    if has("between cuts with under") {
+    if has(SAID_PIECES) {
         out.push("Some pieces between trims are only a few stitches long, which trimmers can miss. Joining them to what's beside them takes the design.".into());
     }
     out
@@ -548,6 +548,33 @@ mod tests {
         Run {
             pts: pts.iter().map(|&(x, y)| P::new(x, y)).collect(),
             trim_before: trim,
+        }
+    }
+
+    /// What only the design can fix is still found by what the checks say:
+    /// needle holes in one spot, thread piled thick, and a short piece.
+    #[test]
+    fn whats_left_to_fix_is_found() {
+        let design = |runs: Vec<Run>| Design {
+            blocks: vec![Block { color: [0; 3], runs }],
+            ..Design::default()
+        };
+        let long: Vec<(f64, f64)> = (0..30).map(|k| (k as f64 * 25.0, 0.0)).collect();
+        assert!(remaining(&design(vec![run(&long, false)])).is_empty());
+        // Back and forth over one line, through the same few holes.
+        let mut pile = Vec::new();
+        for k in 0..200 {
+            pile.push(if k % 2 == 0 { (0.0, 0.0) } else { (20.0, 0.0) });
+        }
+        let short = [(0.0, 200.0), (4.0, 200.0)];
+        let left = remaining(&design(vec![
+            run(&long, false),
+            run(&pile, true),
+            run(&short, true),
+            run(&long, true),
+        ]));
+        for what in ["very thick", "needle holes", "between trims"] {
+            assert!(left.iter().any(|l| l.contains(what)), "{what}: {left:?}");
         }
     }
 

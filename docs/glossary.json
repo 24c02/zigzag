@@ -374,11 +374,12 @@
       "summary": "Measure distances and angles on your design."
     },
     {
-      "group": null,
+      "group": "Type Tools",
       "how": [
         "Click where the text should go, and type. {Return} starts a new line; {Esc} finishes.",
         "Click lettering to edit it.",
-        "Select a path first, then click it, to set your text along it.",
+        "Click an open line to set your text along it. It lights up first; with text on it, it's no longer sewn. Hold {alt} to put ordinary text there.",
+        "To go round a closed shape, use **Type on a Path**, or select the shape first, then click it.",
         "Choose the font and size in the **Lettering** panel. Keep letters at least 5 mm tall to sew clearly."
       ],
       "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"4.32,3 19.68,3\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"4,2.88 4,5.76\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"20,2.88 20,5.76\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"12,2.88 12,21.6\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"8.64,22 15.36,22\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
@@ -386,7 +387,20 @@
       "key": "T",
       "name": "Type",
       "summary": "Add lettering."
+    },
+    {
+      "group": "Type Tools",
+      "how": [
+        "Click a path, or a shape's edge, and type. The text starts where you click; the path itself is no longer sewn.",
+        "Then, with **Select**, drag the brackets at the text's start and end to set where it begins and ends. Letters that don't fit between them aren't sewn.",
+        "Drag the bracket in the middle to slide the text along the path, or across the path to put it on the other side. Hold {cmd} to only slide it."
+      ],
+      "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"7.2,2 16.8,2\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"12,1.92 12,14.4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/><polyline points=\"1.44,19.2 3.2,17.52 4.96,16.29 6.72,15.84 8.48,16.29 10.24,17.52 12,19.2 13.76,20.88 15.52,22.11 17.28,22.56 19.04,22.11 20.8,20.88 22.56,19.2\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"/></svg>",
+      "id": "typeonpath",
+      "key": "",
+      "name": "Type on a Path",
+      "summary": "Add lettering along a path."
     }
   ],
-  "version": "0.1.14"
+  "version": "0.1.16"
 }

@@ -135,11 +135,14 @@ pub fn fmt_int(n: usize) -> String {
     out
 }
 
-pub fn underlay_box(ui: &mut egui::Ui, p: &mut Params, label: &str) {
+/// (`mixed`: see [`crate::theme::check_of`].) Whether it was clicked.
+pub fn underlay_box(ui: &mut egui::Ui, p: &mut Params, label: &str, mixed: bool) -> bool {
     let mut on = p.underlay_on();
-    if ui.checkbox(&mut on, label).changed() {
+    let clicked = crate::theme::check_of(ui, &mut on, label, mixed).changed();
+    if clicked {
         p.underlay = Some(on);
     }
+    clicked
 }
 
 /// Stitch-type tile: a painted preview of the stitch over its name.
@@ -171,7 +174,8 @@ pub fn kind_button(ui: &mut egui::Ui, k: Kind, selected: bool, enabled: bool) ->
             Stroke::new(1.2, p.accent),
             egui::StrokeKind::Inside,
         );
-    } else if resp.hovered() {
+    } else if resp.hovered() && (enabled || resp.dragged()) {
+        // (Not as if it could be clicked, when it can't.)
         painter.rect_filled(rect, 6.0, p.hover);
     }
     let fg = if selected {
@@ -183,6 +187,31 @@ pub fn kind_button(ui: &mut egui::Ui, k: Kind, selected: bool, enabled: bool) ->
     };
     draw_kind_icon(painter, rect.shrink(6.0), k, fg);
     resp
+}
+
+/// A stitch type as one choice of a few in a panel's row: its icon, as a
+/// panel's other icon buttons look. Its tooltip names it.
+pub fn kind_choice(ui: &mut egui::Ui, k: Kind, selected: bool) -> egui::Response {
+    let size = crate::theme::PANEL_ICON;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let enabled = ui.is_enabled();
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, kind_label(k))
+    });
+    let p = crate::theme::pal_ui(ui);
+    let bg = if selected || resp.is_pointer_button_down_on() {
+        Some(p.pressed)
+    } else if resp.hovered() || resp.has_focus() {
+        Some(p.hover)
+    } else {
+        None
+    };
+    if let Some(bg) = bg {
+        ui.painter().rect_filled(rect, 6.0, bg);
+    }
+    let ink = if selected { p.accent } else { p.secondary };
+    draw_kind_icon(ui.painter(), rect.shrink(size * 0.22), k, ink);
+    resp.on_hover_text(kind_label(k))
 }
 
 /// The larger stitch-type tile for a selected object: the same icon, with
@@ -256,6 +285,29 @@ pub fn kind_tile(
     resp
 }
 
+/// The tile after the stitch types' when those selected are sewn in
+/// several: a question mark, lit as the one in use is. Not to be clicked:
+/// the others are, to sew them all one way.
+pub fn several_kinds_tile(ui: &mut egui::Ui, w: f32, h: f32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+    let name = tr("Multiple");
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, true, name));
+    let p = crate::theme::pal_ui(ui);
+    let painter = ui.painter();
+    let fill = p.accent.gamma_multiply(if p.dark { 0.28 } else { 0.14 });
+    painter.rect_filled(rect, 6.0, fill);
+    painter.rect_stroke(rect, 6.0, Stroke::new(1.2, p.accent), egui::StrokeKind::Inside);
+    painter.text(
+        Pos2::new(rect.center().x, rect.top() + crate::theme::space::S + 9.0),
+        egui::Align2::CENTER_CENTER,
+        "?",
+        egui::FontId::proportional(18.0),
+        p.accent,
+    );
+    tile_name(painter, rect, name, p.accent);
+    resp
+}
+
 /// A tile's name along its bottom, on one line: at 11 points, or smaller
 /// (down to 9) when that's too wide for the tile, as in a narrow panel;
 /// shortened with "…" when it's wider still (a long translation). The
@@ -278,10 +330,47 @@ fn tile_name(painter: &egui::Painter, rect: Rect, name: &str, c: Color32) {
     painter.galley(at, galley, c);
 }
 
-pub fn draw_kind_icon(p: &egui::Painter, r: Rect, k: Kind, c: Color32) {
-    // (Whole pixels wide, like the other icons' lines.)
+/// The line a stitch type's icon is drawn with.
+/// (Whole pixels wide, like the other icons' lines.)
+fn kind_stroke(p: &egui::Painter, c: Color32) -> Stroke {
     let ppp = p.pixels_per_point();
-    let s = Stroke::new((1.3 * ppp).round().max(1.0) / ppp, c);
+    Stroke::new((1.3 * ppp).round().max(1.0) / ppp, c)
+}
+
+/// A reference image's icon, where a layer has its stitch type's (and
+/// drawn with the same line, as wide): a picture between the corner marks
+/// artwork's lined up by. It's there to trace, not sewn.
+pub fn draw_reference_icon(p: &egui::Painter, center: Pos2, c: Color32) {
+    const SIZE: Vec2 = Vec2::new(13.0, 11.0);
+    let s = kind_stroke(p, c);
+    let ppp = p.pixels_per_point();
+    // (From a whole pixel, for its lines to be sharp.)
+    let o = ((center - SIZE / 2.0).to_vec2() * ppp).round() / ppp;
+    let r = Rect::from_min_size(o.to_pos2(), SIZE).shrink(s.width / 2.0);
+    const ARM: Vec2 = Vec2::new(2.5, 2.0);
+    const ROUND: f32 = 1.25;
+    for (corner, x, y) in [
+        (r.left_top(), 1.0, 1.0),
+        (r.right_top(), -1.0, 1.0),
+        (r.right_bottom(), -1.0, -1.0),
+        (r.left_bottom(), 1.0, -1.0),
+    ] {
+        let at = |dx: f32, dy: f32| corner + Vec2::new(dx * x, dy * y);
+        let mut pts = vec![at(0.0, ARM.y)];
+        pts.extend((0..=4).map(|k| {
+            let (sin, cos) = (k as f32 / 4.0 * std::f32::consts::FRAC_PI_2).sin_cos();
+            at(ROUND * (1.0 - cos), ROUND * (1.0 - sin))
+        }));
+        pts.push(at(ARM.x, 0.0));
+        p.add(egui::Shape::line(pts, s));
+    }
+    let hills = [(3.0, 7.7), (5.2, 4.4), (6.9, 6.6), (8.0, 5.3), (10.0, 7.7)];
+    let hills = hills.map(|(x, y)| o.to_pos2() + Vec2::new(x, y));
+    p.add(egui::Shape::line(hills.to_vec(), s));
+}
+
+pub fn draw_kind_icon(p: &egui::Painter, r: Rect, k: Kind, c: Color32) {
+    let s = kind_stroke(p, c);
     let at = |x: f32, y: f32| Pos2::new(r.left() + x * r.width(), r.top() + y * r.height());
     match k {
         Kind::Fill => {
@@ -478,8 +567,10 @@ pub fn kind_blurb(k: Kind) -> &'static str {
     }
 }
 
-/// The stitch types at a glance: icons with tooltips. With `collapse`
-/// (the Stitch panel's Auto-Adjust), in one row.
+/// The stitch types at a glance, with nothing selected: icons with
+/// tooltips, faint, since there's nothing to choose one for (as
+/// Illustrator's Align and Pathfinder are then). With `collapse` (the
+/// Stitch panel's Auto-Adjust), in one row.
 pub fn stitch_type_guide(ui: &mut egui::Ui, collapse: bool, order: &mut Vec<Kind>) -> bool {
     let kinds = [
         Kind::Fill,
@@ -495,7 +586,12 @@ pub fn stitch_type_guide(ui: &mut egui::Ui, collapse: bool, order: &mut Vec<Kind
         Kind::Motif,
     ];
     stitch_type_row(ui, &kinds, order, collapse, |ui, k| {
-        kind_button(ui, k, false, false).on_hover_ui(|ui| {
+        // (In no scope, which wouldn't go on to the next line.)
+        let was = ui.opacity();
+        ui.multiply_opacity(0.4);
+        let r = kind_button(ui, k, false, false);
+        ui.set_opacity(was);
+        r.on_hover_ui(|ui| {
             ui.label(egui::RichText::new(kind_label(k)).strong());
             ui.label(kind_blurb(k));
         })

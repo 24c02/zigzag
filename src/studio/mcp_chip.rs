@@ -35,6 +35,8 @@ pub struct McpUi {
     pub errors: u64,
     /// The port asked for (None: started with `--no-mcp`).
     pub port: Option<u16>,
+    /// The port is the one in Settings, not one this launch was given.
+    pub from_settings: bool,
     /// Why the server didn't start.
     pub start_error: Option<String>,
     /// (name, description) of each tool, read once.

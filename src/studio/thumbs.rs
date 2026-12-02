@@ -1,5 +1,6 @@
 //! Small pictures of the objects in the Layers list: each one's outline in
-//! its thread color, on a tile of the cloth's.
+//! its thread color, on white (whatever color or fabric the preview is on,
+//! as in Illustrator).
 //!
 //! A picture is drawn once (anti-aliased, at the screen's pixels) and kept
 //! as a texture; a row then costs one textured rectangle a frame. It's
@@ -53,6 +54,8 @@ struct Entry {
 const BUDGET: Duration = Duration::from_millis(3);
 /// A picture not shown for this many frames is forgotten.
 const KEEP_FRAMES: u64 = 600;
+/// What the pictures are on, in the light and dark themes.
+pub const TILE: Color32 = Color32::WHITE;
 /// The largest picture, in pixels a side.
 const MAX_PX: u32 = 96;
 
@@ -69,7 +72,7 @@ pub struct Thumbs {
 
 impl Thumbs {
     /// Show the picture of `shapes` (one object, or a group's, bottom
-    /// first) in `rect`, on a tile of `cloth`. `hold`: something is being
+    /// first) in `rect`, on a [`TILE`]. `hold`: something is being
     /// dragged, so a picture there already stays as it is.
     #[allow(clippy::too_many_arguments)]
     pub fn paint(
@@ -78,7 +81,6 @@ impl Thumbs {
         rect: Rect,
         key: Key,
         shapes: &[&Shape],
-        cloth: Color32,
         stamp: Stamp,
         hold: bool,
     ) {
@@ -127,7 +129,7 @@ impl Thumbs {
         if let Some(e) = self.entries.get_mut(&key) {
             e.used = frame;
         }
-        painter.rect_filled(rect, 3.0, cloth);
+        painter.rect_filled(rect, 3.0, TILE);
         painter.rect_stroke(
             rect,
             3.0,
@@ -418,7 +420,6 @@ mod tests {
                         rect,
                         Key::Shape(s.uid),
                         &[s],
-                        Color32::WHITE,
                         stamp,
                         hold,
                     );

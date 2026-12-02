@@ -13,6 +13,7 @@
 //!   l=MM       max stitch length
 //!   u=0|1      underlay on/off
 //!   ul=LIST    satin underlay: center+contour+zigzag, or none
+//!   fu=LIST    fill underlay: walk+rows, or none (the fabric's unless it's said)
 //!   pc=MM      pull compensation per side
 //!   r=N        running-stitch passes (3 = bean)
 //!   w=MM       satin width (overrides stroke width)
@@ -155,6 +156,40 @@ pub mod underlay {
     }
 }
 
+/// Fill underlay passes (bit flags). (Their own, not a satin's: an object
+/// keeps both as its stitch type changes.)
+pub mod fill_underlay {
+    /// A run just inside the edge.
+    pub const WALK: u8 = 1;
+    /// Rows across the fill's.
+    pub const ROWS: u8 = 2;
+
+    pub fn parse(v: &str) -> Option<u8> {
+        if v == "none" || v == "0" {
+            return Some(0);
+        }
+        v.split(['+', '|', '/']).try_fold(0, |m, part| match part {
+            "walk" | "w" => Some(m | WALK),
+            "rows" | "r" => Some(m | ROWS),
+            _ => None,
+        })
+    }
+
+    /// The names of the passes `m` has.
+    pub fn names(m: u8) -> Vec<&'static str> {
+        [(WALK, "walk"), (ROWS, "rows")]
+            .into_iter()
+            .filter(|(bit, _)| m & bit != 0)
+            .map(|(_, name)| name)
+            .collect()
+    }
+
+    pub fn format(m: u8) -> String {
+        let names = names(m);
+        if names.is_empty() { "none".into() } else { names.join("+") }
+    }
+}
+
 /// The most a satin's stitches can lean from square across, degrees.
 pub const MAX_LEAN: f64 = 60.0;
 
@@ -225,6 +260,8 @@ pub struct Params {
     pub len: Option<f64>,
     pub underlay: Option<bool>,
     pub satin_underlay: Option<u8>,
+    /// A fill's passes (see [`fill_underlay`]); None: the fabric's.
+    pub fill_underlay: Option<u8>,
     pub pull: Option<f64>,
     pub repeats: Option<u32>,
     pub width: Option<f64>,
@@ -349,7 +386,7 @@ pub struct Fabric {
     pub run_len: f64,
 }
 
-pub const FABRICS: [Fabric; 4] = [
+pub const FABRICS: [Fabric; 8] = [
     Fabric {
         id: "standard",
         name: "Standard (twill, denim, patches)",
@@ -363,6 +400,20 @@ pub const FABRICS: [Fabric; 4] = [
         satin_pull: 0.15,
         satin_underlay_from: 1.5,
         run_len: 2.5,
+    },
+    Fabric {
+        id: "light-woven",
+        name: "Light woven (shirts, quilting cotton)",
+        about: "Thin, stable cloth that puckers under dense stitching. Lighter fill and satin, a little more pull compensation, and an edge walk to hold shapes flat.",
+        fill_spacing: 0.32,
+        fill_len: 3.0,
+        fill_pull: 0.25,
+        fill_edge_walk: true,
+        fill_underlay_spacing: 2.0,
+        satin_spacing: 0.42,
+        satin_pull: 0.2,
+        satin_underlay_from: 1.5,
+        run_len: 2.3,
     },
     Fabric {
         id: "thin-cap",
@@ -406,6 +457,48 @@ pub const FABRICS: [Fabric; 4] = [
         satin_underlay_from: 1.0,
         run_len: 2.0,
     },
+    Fabric {
+        id: "performance-knit",
+        name: "Performance knit (polo, athletic)",
+        about: "Thin and very stretchy. Light fill so it doesn't pucker, the most pull compensation, and underlay under satins from 1 mm.",
+        fill_spacing: 0.38,
+        fill_len: 3.0,
+        fill_pull: 0.35,
+        fill_edge_walk: true,
+        fill_underlay_spacing: 1.5,
+        satin_spacing: 0.42,
+        satin_pull: 0.35,
+        satin_underlay_from: 1.0,
+        run_len: 2.2,
+    },
+    Fabric {
+        id: "pile",
+        name: "Towel and high pile (terry, sherpa)",
+        about: "Loops or nap that stitches sink into. The closest underlay to hold the pile down, longer stitches that lie on top of it, and generous pull compensation. Sew it with a topping.",
+        fill_spacing: 0.3,
+        fill_len: 3.5,
+        fill_pull: 0.35,
+        fill_edge_walk: true,
+        fill_underlay_spacing: 1.0,
+        satin_spacing: 0.36,
+        satin_pull: 0.35,
+        satin_underlay_from: 1.0,
+        run_len: 2.5,
+    },
+    Fabric {
+        id: "leather",
+        name: "Leather and vinyl",
+        about: "Every needle hole stays, and too many in a line cut it. Open fill and satin, long stitches, light underlay, little pull compensation.",
+        fill_spacing: 0.45,
+        fill_len: 4.0,
+        fill_pull: 0.1,
+        fill_edge_walk: false,
+        fill_underlay_spacing: 2.5,
+        satin_spacing: 0.5,
+        satin_pull: 0.1,
+        satin_underlay_from: 2.0,
+        run_len: 3.0,
+    },
 ];
 
 impl Fabric {
@@ -441,6 +534,9 @@ pub mod defaults {
     pub const MEANDER_SPACING: f64 = 3.0;
     pub const RIPPLE_SPACING: f64 = 2.5;
 }
+
+/// The most points a thread's way (`via=`) is read with.
+pub const MAX_VIA: usize = 2_000;
 
 impl Params {
     /// Hidden: not shown, not sewn.
@@ -536,6 +632,23 @@ impl Params {
     pub fn fill_underlay_on(&self) -> bool {
         self.underlay_on() && self.fill_fade() == 0.0
     }
+    /// The underlay passes sewn under a fill (see [`fill_underlay`]): those
+    /// it asks for, and none under one that fades.
+    pub fn fill_underlay_for(&self, f: &Fabric) -> u8 {
+        if self.fill_underlay_on() { self.fill_underlay_asked(f) } else { 0 }
+    }
+    /// Those a fill asks for: the ones it's given, or rows, and an edge
+    /// walk too where the fabric needs it.
+    pub fn fill_underlay_asked(&self, f: &Fabric) -> u8 {
+        if !self.underlay_on() {
+            return 0;
+        }
+        self.fill_underlay.unwrap_or(if f.fill_edge_walk {
+            fill_underlay::WALK | fill_underlay::ROWS
+        } else {
+            fill_underlay::ROWS
+        })
+    }
     pub fn short_stitches_on(&self) -> bool {
         self.short_stitches.unwrap_or(defaults::SHORT_STITCHES)
     }
@@ -622,6 +735,7 @@ impl Params {
             len: child.len.or(self.len),
             underlay: child.underlay.or(self.underlay),
             satin_underlay: child.satin_underlay.or(self.satin_underlay),
+            fill_underlay: child.fill_underlay.or(self.fill_underlay),
             pull: child.pull.or(self.pull),
             repeats: child.repeats.or(self.repeats),
             width: child.width.or(self.width),
@@ -748,6 +862,7 @@ impl Params {
             "l" | "len" | "length" => self.len = num.filter(|v| *v > MIN_LEN),
             "u" | "underlay" => self.underlay = flag,
             "ul" => self.satin_underlay = underlay::parse(v),
+            "fu" => self.fill_underlay = fill_underlay::parse(v),
             "pc" | "pull" => self.pull = num.filter(|v| *v >= 0.0),
             "r" | "repeats" => self.repeats = num.map(|v| v.clamp(1.0, 9.0) as u32),
             "w" | "width" => self.width = num.filter(|v| *v > 0.0),
@@ -781,15 +896,17 @@ impl Params {
                 self.colors = cs.filter(|c| !c.is_empty());
             }
             "sett" => {
+                const MAX_SETT: usize = 256;
                 let st: Option<Vec<([u8; 3], f64)>> = v
                     .split('+')
+                    .take(MAX_SETT + 1)
                     .map(|part| {
                         let (c, w) = part.split_once(':')?;
-                        let w = w.parse::<f64>().ok().filter(|w| *w > 0.0)?;
+                        let w = w.parse::<f64>().ok().filter(|w| w.is_finite() && *w > 0.0)?;
                         Some((parse_hex(c)?, w))
                     })
                     .collect();
-                self.sett = st.filter(|s| !s.is_empty());
+                self.sett = st.filter(|s| !s.is_empty() && s.len() <= MAX_SETT);
             }
             "cell" => self.cell = num.filter(|v| *v >= 1.0),
             // (`fade=0` is kept: it's how an object in a group that fades
@@ -816,17 +933,25 @@ impl Params {
                 self.letters = (!said.is_empty()).then_some(said);
             }
             "via" => {
+                const MAX_VIA_MM: f64 = 10_000.0;
                 self.via = if v == "direct" {
                     Some(Vec::new())
                 } else {
                     v.split('+')
+                        .take(MAX_VIA + 1)
                         .map(|part| {
                             let (x, y) = part.split_once(':')?;
-                            let n = |t: &str| t.parse::<f64>().ok().filter(|v| v.is_finite());
+                            let n = |t: &str| {
+                                t.parse::<f64>()
+                                    .ok()
+                                    .filter(|v| v.is_finite() && v.abs() <= MAX_VIA_MM)
+                            };
                             Some((n(x)?, n(y)?))
                         })
                         .collect::<Option<Vec<_>>>()
-                        .filter(|pts| !pts.is_empty())
+                        // (More points than any hand-drawn way has: a file
+                        // can say anything, and each is planned around.)
+                        .filter(|pts| !pts.is_empty() && pts.len() <= MAX_VIA)
                 };
             }
             "stop" => self.stop = flag,
@@ -961,6 +1086,9 @@ impl Params {
         }
         if let Some(m) = self.satin_underlay {
             t.push(format!("ul={}", underlay::format(m)));
+        }
+        if let Some(m) = self.fill_underlay {
+            t.push(format!("fu={}", fill_underlay::format(m)));
         }
         if let Some(s) = self.short_stitches {
             t.push(format!("ss={}", s as u8));
@@ -1136,6 +1264,7 @@ mod tests {
             spacing: Some(0.35),
             width: Some(2.5),
             satin_underlay: Some(underlay::CENTER | underlay::ZIGZAG),
+            fill_underlay: Some(fill_underlay::WALK),
             short_stitches: Some(false),
             border: Some(true),
             thread: Some([0xe8, 0xa3, 0x3c]),
@@ -1194,6 +1323,33 @@ mod tests {
         assert_eq!(s.angle, Some(45.0));
         let illustrator = "badge_fill_stroke_x2E_run";
         assert_eq!(Params::parse_part(illustrator, true).kind, Some(Kind::Run));
+    }
+
+    #[test]
+    fn a_fills_underlay_is_the_fabrics_until_its_said() {
+        use fill_underlay::{ROWS, WALK};
+        let auto = Params::default();
+        for f in &FABRICS {
+            let want = if f.fill_edge_walk { WALK | ROWS } else { ROWS };
+            assert_eq!(auto.fill_underlay_for(f), want, "{}", f.id);
+            for m in 0..4 {
+                let set = Params { fill_underlay: Some(m), ..Params::default() };
+                assert_eq!(set.fill_underlay_for(f), m, "{}", f.id);
+                let off = Params { underlay: Some(false), ..set.clone() };
+                let faded = Params { fade: Some(40.0), ..set.clone() };
+                assert_eq!((off.fill_underlay_for(f), faded.fill_underlay_for(f)), (0, 0));
+                // As it's written, and read again.
+                let name = format!("leaf_{}", set.tokens().join("_"));
+                assert_eq!(Params::parse_part(&name, false).fill_underlay, Some(m), "{name}");
+            }
+        }
+        assert!(auto.tokens().is_empty(), "nothing's written for the fabric's");
+        assert_eq!(Params::parse_part("leaf fu=walk+nonsense", false).fill_underlay, None);
+        // A satin's is its own, and a group's is its objects'.
+        let both = Params::parse_part("leaf ul=center fu=rows", false);
+        assert_eq!((both.satin_underlay, both.fill_underlay), (Some(underlay::CENTER), Some(ROWS)));
+        assert_eq!(both.merged(&Params::default()).fill_underlay, Some(ROWS));
+        assert_eq!(both.merged(&Params::parse_part("x fu=none", false)).fill_underlay, Some(0));
     }
 
     #[test]
@@ -1266,5 +1422,14 @@ mod tests {
             assert_eq!(parse_hex(bad), None, "{bad:?}");
         }
         assert_eq!(parse_hex("#12abEF"), Some([0x12, 0xab, 0xef]));
+    }
+
+    #[test]
+    fn via_and_sett_reject_unbounded_values() {
+        assert_eq!(Params::parse("b via=1e12:0").via, None);
+        assert_eq!(Params::parse("b via=1e308:0").via, None);
+        assert_eq!(Params::parse("b via=10:20").via, Some(vec![(10.0, 20.0)]));
+        assert_eq!(Params::parse("b sett=ff0000:inf").sett, None);
+        assert_eq!(Params::parse("b sett=ff0000:NaN").sett, None);
     }
 }

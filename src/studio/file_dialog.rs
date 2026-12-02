@@ -181,6 +181,9 @@ impl Studio {
         let Some(path) = path else {
             return;
         };
+        // (An export changes nothing: planning it all again after one, on
+        // top of the plan the export itself made, was for nothing.)
+        let changes = !matches!(p.then, Then::Export(_));
         match p.then {
             Then::Open => self.load(&path),
             Then::Place => self.place_svg(&path),
@@ -195,6 +198,8 @@ impl Studio {
                 };
             }
         }
-        self.dirty = true;
+        if changes {
+            self.dirty = true;
+        }
     }
 }

@@ -66,6 +66,8 @@ pub struct ViewTools {
     pub direct_slot: Tool,
     pub build_slot: Tool,
     pub sample_slot: Tool,
+    /// And Type's (with Type on a Path).
+    pub type_slot: Tool,
     /// The Knife, the Blob Brush and the Shape Builder.
     pub build: crate::build_tools::BuildTools,
     /// The path the Curvature tool is drawing.
@@ -77,6 +79,9 @@ pub struct ViewTools {
     /// The Rotate tool: its reference point, and its window.
     pub rotate: crate::rotate::RotateState,
     pub stitch_view: crate::canvas::StitchView,
+    /// The view Stitch Lines was turned on in: what turning it off goes
+    /// back to.
+    pub before_lines: crate::canvas::StitchView,
     /// Thread chart shown in the Threads panel.
     pub brand: crate::threads::Brand,
 }
@@ -106,12 +111,14 @@ impl Default for ViewTools {
             direct_slot: Tool::Direct,
             build_slot: Tool::ShapeBuilder,
             sample_slot: Tool::Eyedropper,
+            type_slot: Tool::Text,
             build: Default::default(),
             curve: Default::default(),
             lasso: Vec::new(),
             sample: None,
             rotate: Default::default(),
             stitch_view: Default::default(),
+            before_lines: Default::default(),
             brand: Default::default(),
         }
     }
@@ -497,7 +504,10 @@ impl Studio {
             Tool::Knife => self.knife_canvas(ui, resp, painter, rect),
             Tool::Blob => self.blob_canvas(ui, resp, painter, rect),
             Tool::ShapeBuilder => self.builder_canvas(ui, resp, painter, rect),
-            Tool::Text => self.type_canvas(ui, resp, rect),
+            Tool::Text | Tool::TypeOnPath => {
+                self.draw_path_to_type_on(resp, painter, rect);
+                self.type_canvas(ui, resp, rect);
+            }
             Tool::Shape => self.shape_canvas(ui, resp, painter, rect),
             Tool::Rotate => self.draw_rotate(painter, rect, resp.interact_pointer_pos()),
             Tool::Brush => self.brush_canvas(ui, resp, painter, rect),
@@ -918,6 +928,8 @@ mod tests {
     fn trim_stop_and_connect_are_in_the_panels() {
         use egui_kittest::kittest::Queryable;
         let mut h = studio(Some("badge.svg"));
+        // (Tall enough for the panel's last rows, which these are.)
+        h.set_size(Vec2::new(1400.0, 940.0));
         h.state_mut().prefs.advanced = true;
         let sun = h.state().names.iter().position(|n| n == "sun").unwrap();
         h.state_mut().set_selection(&[sun]);

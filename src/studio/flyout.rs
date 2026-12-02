@@ -2,8 +2,8 @@
 //! (Direct Selection's: with the Lasso; the Pen's: Pen, Curvature, Add
 //! Anchor Point, Delete Anchor Point, Anchor Point; the Brush's: Brush,
 //! Blob Brush, Smooth, Path Eraser, Join; the shapes'; the Shape Builder's:
-//! with the Knife; the Eyedropper's: with Measure), showing the one last
-//! used. Press and hold it, or right-click,
+//! with the Knife; the Eyedropper's: with Measure; Type's: with Type on a
+//! Path), showing the one last used. Press and hold it, or right-click,
 //! for the flyout: each tool with its icon and key, a square beside the one
 //! in the slot; release or click on one to take it. Option-click the slot to
 //! step through the group. The strip at the flyout's right edge tears the
@@ -63,6 +63,12 @@ pub const SAMPLE_GROUP: [Entry; 2] = [
     (Tool::Measure, "Measure", "I", Icon::Measure),
 ];
 
+/// Text, anywhere or along a path.
+pub const TYPE_GROUP: [Entry; 2] = [
+    (Tool::Text, "Type", "T", Icon::Text),
+    (Tool::TypeOnPath, "Type on a Path", "", Icon::TypeOnPath),
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Direct,
@@ -71,16 +77,18 @@ pub enum Group {
     Brush,
     Build,
     Sample,
+    Type,
 }
 
 impl Group {
     /// The groups of tools (the shapes' is of kinds of one tool).
-    const OF_TOOLS: [Group; 5] = [
+    const OF_TOOLS: [Group; 6] = [
         Group::Direct,
         Group::Pen,
         Group::Brush,
         Group::Build,
         Group::Sample,
+        Group::Type,
     ];
 
     fn title(self) -> &'static str {
@@ -91,6 +99,7 @@ impl Group {
             Group::Brush => tr("Brush Tools"),
             Group::Build => tr("Shape Builder Tools"),
             Group::Sample => tr("Eyedropper Tools"),
+            Group::Type => tr("Type Tools"),
         }
     }
 
@@ -102,6 +111,7 @@ impl Group {
             Group::Brush => &BRUSH_GROUP,
             Group::Build => &BUILD_GROUP,
             Group::Sample => &SAMPLE_GROUP,
+            Group::Type => &TYPE_GROUP,
             Group::Shape => &[],
         }
     }
@@ -123,6 +133,7 @@ impl crate::view_tools::ViewTools {
             Group::Brush => Some(&mut self.brush_slot),
             Group::Build => Some(&mut self.build_slot),
             Group::Sample => Some(&mut self.sample_slot),
+            Group::Type => Some(&mut self.type_slot),
             Group::Shape => None,
         }
     }
@@ -162,6 +173,7 @@ impl Studio {
             Group::Brush => self.view_tools.brush_slot,
             Group::Build => self.view_tools.build_slot,
             Group::Sample => self.view_tools.sample_slot,
+            Group::Type => self.view_tools.type_slot,
             Group::Shape => Tool::Shape,
         };
         match g {
@@ -542,6 +554,8 @@ pub enum RowIcon {
     Icon(Icon),
     /// A stitch type's own icon.
     Kind(zigzag::params::Kind),
+    /// What the thread does after an object, as the layers' rows show it.
+    Mark(crate::dock::Mark),
 }
 
 /// One row of a menu, in the tool flyouts' style: an icon, the name, its key
@@ -592,6 +606,7 @@ pub fn menu_row(
         RowIcon::None => {}
         RowIcon::Icon(i) => icons::paint(ui.painter(), ir, i, ink),
         RowIcon::Kind(k) => crate::widgets::draw_kind_icon(ui.painter(), ir, k, ink),
+        RowIcon::Mark(m) => crate::dock::paint_mark(ui.painter(), ir, m, ink),
     }
     let mut name_end = r.right() - 8.0;
     if !key.is_empty() {

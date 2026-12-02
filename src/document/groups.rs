@@ -140,7 +140,7 @@ impl Document {
             .collect();
         let ids = self.element_ids(&idx);
         let edits = {
-            let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+            let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
             let by_id = super::elements_by_id(&doc);
             let target = match into {
                 None => doc.root_element(),
@@ -280,7 +280,7 @@ impl Document {
         }
         self.sync()?;
         let (new, edits) = {
-            let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+            let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
             let g = doc
                 .descendants()
                 .find(|n| is_group(*n) && n.attribute("id") == Some(id))
@@ -326,7 +326,7 @@ impl Document {
             return Ok(());
         }
         let edits: Vec<(Range<usize>, String)> = {
-            let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+            let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
             let by_id = super::elements_by_id(&doc);
             let mut seen = HashSet::new();
             let cand: Vec<roxmltree::Node> = ids
@@ -401,7 +401,7 @@ impl Document {
             }
         };
         let (at, open, close) = {
-            let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+            let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
             let by_id = super::elements_by_id(&doc);
             let parent = match shared.last() {
                 Some(g) => *by_id
@@ -433,7 +433,7 @@ impl Document {
         // Where each goes: the group its group is in.
         let mut to: Vec<(Option<String>, Vec<usize>)> = Vec::new();
         {
-            let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+            let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
             let by_id = super::elements_by_id(&doc);
             for s in self.shapes.iter().filter(|s| uids.contains(&s.uid)) {
                 let Some(n) = by_id.get(s.id.as_str()) else {
@@ -759,7 +759,7 @@ mod tests {
     #[test]
     fn own_uses_last_css_declaration_case_insensitively() {
         let xml = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect id="r" fill="#111111" style="fill:#222222; FILL: #333333; stroke:#444444;"/></svg>"##;
-        let doc = roxmltree::Document::parse(xml).unwrap();
+        let doc = crate::svg::parse_xml(xml).unwrap();
         let rect = doc
             .descendants()
             .find(|n| n.attribute("id") == Some("r"))
@@ -801,7 +801,7 @@ mod tests {
         let all: Vec<usize> = (0..d.shapes.len()).collect();
         assert_eq!(d.ungroup(&all).unwrap(), 2);
         let out = d.to_svg().unwrap();
-        let parsed = roxmltree::Document::parse(&out).unwrap();
+        let parsed = crate::svg::parse_xml(&out).unwrap();
         let a = parsed
             .descendants()
             .find(|n| n.is_element() && n.tag_name().name() == "rect")

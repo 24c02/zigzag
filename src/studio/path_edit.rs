@@ -710,7 +710,7 @@ impl Studio {
             d.shown = Some((self.doc.rev(), was));
         }
         self.doc.preview_path(d.index, &d.path);
-        if !self.planner.slow {
+        if !self.planner.slow && !self.stitches_can_wait() {
             self.dirty = true;
             self.replan();
         }

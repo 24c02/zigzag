@@ -26,6 +26,74 @@ const PLAY_EASE_S: f32 = 0.35;
 /// its hover text to be the break's (what's done at the machine there).
 const BREAK_HOVER: f32 = 3.0;
 
+/// The gap (in points) between stops, with the bar opened up.
+const STOP_GAP: f32 = 3.0;
+
+/// The least of the bar a stop has (in points), half a gap either side of
+/// it included: however few its stitches, it shows, the gaps all alike.
+const STOP_LEAST: f32 = STOP_GAP + 3.0;
+
+/// Where along `bar` each of `stops` (stitch numbers, from 0 to all of
+/// them) is: as far as its stitches take it, but none less than `least`
+/// from the next, the longer ones giving up the room. On whole pixels, so
+/// that gaps of one width are drawn so.
+fn stop_edges(stops: &[usize], bar: Rect, least: f32, ppp: f32) -> Vec<f32> {
+    let counts: Vec<f32> = stops.windows(2).map(|w| (w[1] - w[0]) as f32).collect();
+    // Those too short for their share have the least instead, which leaves
+    // less to share out, and can make more of them too short.
+    let mut short = vec![false; counts.len()];
+    let per_stitch = loop {
+        let given = short.iter().filter(|s| **s).count() as f32 * least;
+        let rest: f32 = counts.iter().zip(&short).filter(|c| !c.1).map(|c| c.0).sum();
+        let per = if rest > 0.0 { (bar.width() - given).max(0.0) / rest } else { 0.0 };
+        let mut more = false;
+        for (c, s) in counts.iter().zip(&mut short) {
+            if !*s && c * per < least {
+                *s = true;
+                more = true;
+            }
+        }
+        if !more {
+            break per;
+        }
+    };
+    let pixel = |x: f32| (x * ppp).round() / ppp;
+    let mut x = bar.left();
+    let mut edges = vec![x];
+    for (c, s) in counts.iter().zip(&short) {
+        x += if *s { least } else { c * per_stitch };
+        // (Rounded, it can be a little past either end of the bar.)
+        edges.push(pixel(x).max(bar.left()).min(bar.right()));
+    }
+    if let Some(last) = edges.last_mut().filter(|_| !counts.is_empty()) {
+        *last = bar.right();
+    }
+    edges
+}
+
+/// Where stitch `i` is, between the `edges` of its stop.
+fn x_at(stops: &[usize], edges: &[f32], i: usize) -> f32 {
+    let k = stops.partition_point(|&s| s <= i).clamp(1, stops.len().max(2) - 1);
+    let (Some((&a, &z)), Some((&l, &r))) =
+        (stops.get(k - 1).zip(stops.get(k)), edges.get(k - 1).zip(edges.get(k)))
+    else {
+        return edges.first().copied().unwrap_or(0.0);
+    };
+    l + (r - l) * (i.min(z) - a) as f32 / (z - a).max(1) as f32
+}
+
+/// The stitch at `x`: [`x_at`] the other way.
+fn stitch_at(stops: &[usize], edges: &[f32], x: f32) -> usize {
+    let k = edges.partition_point(|&e| e <= x).clamp(1, edges.len().max(2) - 1);
+    let (Some((&a, &z)), Some((&l, &r))) =
+        (stops.get(k - 1).zip(stops.get(k)), edges.get(k - 1).zip(edges.get(k)))
+    else {
+        return 0;
+    };
+    let t = if r > l { ((x - l) / (r - l)).clamp(0.0, 1.0) } else { 0.0 };
+    a + (t * (z - a) as f32).round() as usize
+}
+
 fn bar_id() -> egui::Id {
     egui::Id::unique("stitch-out bar")
 }
@@ -134,7 +202,12 @@ impl Studio {
         let lerp = |a: f32, b: f32| a + (b - a) * open;
         // The bar itself, inset so the needle's knob fits at either end.
         let bar = Rect::from_center_size(rect.center(), Vec2::new(width - 2.0 * INSET, lerp(3.0, 8.0)));
-        let x_of = |i: usize| bar.left() + bar.width() * i as f32 / total.max(1) as f32;
+        // (Room for a gap between stops, opened up, when they're not too
+        // many for one. Each has its place whether or not it's open: they
+        // don't move as it opens.)
+        let gaps = bar.width() / (stops.len() as f32) > STOP_LEAST + 1.0;
+        let edges = stop_edges(&stops, bar, if gaps { STOP_LEAST } else { 0.0 }, ui.pixels_per_point());
+        let x_of = |i: usize| x_at(&stops, &edges, i);
 
         // Pressed or dragged: the needle goes there, onto a stop's end when
         // that's within a few points.
@@ -148,8 +221,7 @@ impl Studio {
                 .filter(|&s| (x_of(s) - at.x).abs() <= SNAP)
                 .min_by(|&a, &b| (x_of(a) - at.x).abs().total_cmp(&(x_of(b) - at.x).abs()));
             let to = snapped.unwrap_or_else(|| {
-                let t = ((at.x - bar.left()) / bar.width()).clamp(0.0, 1.0);
-                (t * total as f32).round() as usize
+                stitch_at(&stops, &edges, at.x)
             });
             self.playing = false;
             self.player = (to < total).then_some(to);
@@ -193,12 +265,7 @@ impl Studio {
             painter.rect_filled(bar, 2.0, p.hover);
             return;
         }
-        // (A gap between stops when there's room for one, opened up.)
-        let gap = if bar.width() / (stops.len() as f32) > 6.0 {
-            1.5 * open
-        } else {
-            0.0
-        };
+        let gap = if gaps { STOP_GAP * open } else { 0.0 };
         let round = lerp(1.5, 2.0);
         // Where the pointer is along the bar: over it, or dragging the
         // needle (even off it, then at the nearer end).
@@ -231,16 +298,19 @@ impl Studio {
         for (k, (&bi, w)) in blocks.iter().zip(stops.windows(2)).enumerate() {
             let b = &self.design.blocks[bi];
             let (a, z) = (w[0], w[1]);
+            // (The same between any two: the shortest has room for it.)
+            let trim = gap / 2.0;
             let seg = Rect::from_x_y_ranges(
-                x_of(a) + if k == 0 { 0.0 } else { gap / 2.0 }
-                    ..=x_of(z) - if z == total { 0.0 } else { gap / 2.0 },
+                x_of(a) + if k == 0 { 0.0 } else { trim }
+                    ..=x_of(z) - if z == total { 0.0 } else { trim },
                 bar.y_range(),
             );
             let c = Color32::from_rgb(b.color[0], b.color[1], b.color[2]);
             // Faded where it's still to sew, bright where it's sewn (and
             // quieter at rest).
             painter.rect_filled(seg, round, c.gamma_multiply(lerp(0.22, 0.3)));
-            if pos > a {
+            // (Not while the needle is still in the gap before it.)
+            if x_of(pos) > seg.min.x {
                 let mut sewn = seg;
                 sewn.max.x = sewn.max.x.min(x_of(pos));
                 painter.rect_filled(sewn, round, c.gamma_multiply(lerp(0.75, 1.0)));
@@ -263,7 +333,7 @@ impl Studio {
             let bx = x_of(stops[j]);
             painter.line_segment(
                 [Pos2::new(bx, bar.top() - 3.0), Pos2::new(bx, bar.bottom() + 3.0)],
-                Stroke::new(1.0, p.secondary),
+                Stroke::new(2.0, p.secondary),
             );
         }
         // The needle: a short mark at rest (none at the end, the whole
@@ -471,6 +541,48 @@ mod tests {
             }
         }
         h
+    }
+
+    /// However few a stop's stitches, it shows, with the same gap beside
+    /// it as any other; and a press finds the stitch that's drawn there.
+    #[test]
+    fn the_gaps_are_alike_however_short_the_stops() {
+        use super::{STOP_GAP, STOP_LEAST, stitch_at, stop_edges, x_at};
+        use eframe::egui::{Rect, pos2};
+        let stops = [0, 9000, 9700, 9710, 9711, 9760, 9765, 20000];
+        for (left, ppp) in [(0.0, 1.0), (103.4, 1.0), (103.4, 2.0), (17.3, 1.5)] {
+            let bar = Rect::from_min_size(pos2(left, 0.0), eframe::egui::vec2(142.0, 8.0));
+            let edges = stop_edges(&stops, bar, STOP_LEAST, ppp);
+            assert_eq!((edges[0], edges[stops.len() - 1]), (bar.left(), bar.right()));
+            for (k, w) in edges.windows(2).enumerate() {
+                // (To within a pixel: they're on whole ones.)
+                assert!(w[1] - w[0] >= STOP_LEAST - 1.01 / ppp, "stop {k}: {edges:?}");
+                assert!(w[1] - w[0] - STOP_GAP > 1.0, "stop {k} shows: {edges:?}");
+            }
+            for e in &edges[1..stops.len() - 1] {
+                assert!((e * ppp - (e * ppp).round()).abs() < 0.01, "{e} at {ppp}");
+            }
+            let mut before = f32::MIN;
+            for i in 0..=20000 {
+                let x = x_at(&stops, &edges, i);
+                assert!(x >= before && x <= bar.right() + 0.01, "{i} at {x}, after {before}");
+                before = x;
+            }
+            for (k, &s) in stops.iter().enumerate() {
+                assert!((x_at(&stops, &edges, s) - edges[k]).abs() < 0.01);
+            }
+            for i in [0, 5, 4500, 9704, 9710, 9740, 15000, 20000] {
+                let back = stitch_at(&stops, &edges, x_at(&stops, &edges, i));
+                assert!(back.abs_diff(i) <= 1, "{i} came back {back}");
+            }
+            assert_eq!(stitch_at(&stops, &edges, bar.left() - 50.0), 0);
+            assert_eq!(stitch_at(&stops, &edges, bar.right() + 50.0), 20000);
+        }
+        // No room for gaps, and nothing to sew: as far as the stitches go.
+        let bar = Rect::from_min_size(pos2(0.0, 0.0), eframe::egui::vec2(100.0, 8.0));
+        assert_eq!(stop_edges(&[0, 25, 100], bar, 0.0, 1.0), [0.0, 25.0, 100.0]);
+        assert_eq!(x_at(&[0], &stop_edges(&[0], bar, STOP_LEAST, 1.0), 0), 0.0);
+        assert_eq!(stitch_at(&[0], &[0.0], 40.0), 0);
     }
 
     #[test]
@@ -733,5 +845,16 @@ mod tests {
         h.state_mut().player = Some(0);
         h.run_steps(2);
         assert_eq!(at(&h), full, "0 / … takes the room 13,250 / … does");
+    }
+
+    #[test]
+    fn stop_edges_stays_monotonic_without_gaps_on_fractional_bar() {
+        use eframe::egui::{Pos2, Rect};
+        let stops: Vec<usize> = (0..=40).map(|k| if k == 0 { 0 } else { 1 + k * 100 }).collect();
+        let bar = Rect::from_min_max(Pos2::new(100.3, 0.0), Pos2::new(308.7, 10.0));
+        let edges = super::stop_edges(&stops, bar, 0.0, 1.0);
+        assert_eq!(edges.first(), Some(&bar.left()));
+        assert_eq!(edges.last(), Some(&bar.right()));
+        assert!(edges.windows(2).all(|w| w[0] <= w[1]), "{edges:?}");
     }
 }

@@ -5,10 +5,11 @@
 //! transcript shows what it said and each step, with a spinner on the one
 //! running, and the canvas marks the objects it's working on.
 
+use crate::agent_turn::{self, Turn};
 use crate::app::Studio;
 use crate::icons::{self, Icon};
 use crate::theme::{pal_ui, space};
-use eframe::egui::{self, Color32, Key, Rect, Sense, Stroke, Vec2};
+use eframe::egui::{self, Color32, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -441,6 +442,8 @@ pub struct AgentState {
     run: Option<Run>,
     /// When the running prompt was sent.
     pub started: Option<Instant>,
+    /// What keeps its turn from going on and on (see `agent_turn`).
+    pub turn: Turn,
     /// What agents are doing on the canvas.
     pub work: Work,
     /// The panel's height apart from the transcript (last frame).
@@ -532,6 +535,13 @@ pub struct AgentState {
     deferred: Option<Deferred>,
     /// Where the panel was last frame (an image dropped there is attached).
     pub panel_rect: Option<Rect>,
+    /// A message sent while the stitches were still being planned on the
+    /// worker: it goes when they're in (the document it's for, and whether
+    /// the canvas's notes go with it). Sending needs the plan, and making it
+    /// here instead held the window still for as long as that takes.
+    held: Option<(u32, bool)>,
+    /// The Issues list's Fix, pressed then: likewise, for that document.
+    fix_held: Option<u32>,
 }
 
 /// A prompt waiting to start (see `AgentState::deferred`).
@@ -553,6 +563,7 @@ pub struct Chat {
     session_kind: Option<AgentKind>,
     run: Option<Run>,
     started: Option<Instant>,
+    turn: Turn,
     work: Work,
     calls: std::collections::HashMap<String, usize>,
     open_steps: std::collections::HashSet<usize>,
@@ -592,6 +603,12 @@ impl Chat {
     /// Its agent is working (or about to).
     pub fn running(&self) -> bool {
         self.run.is_some() || self.deferred.is_some()
+    }
+
+    /// Its turn, and how long that's been going.
+    pub fn turn(&mut self) -> (&mut Turn, Duration) {
+        let elapsed = self.started.map_or(Duration::ZERO, |t| t.elapsed());
+        (&mut self.turn, elapsed)
     }
 }
 
@@ -703,6 +720,19 @@ pub fn claude_message(text: &str, images: &[PathBuf]) -> String {
     format!("{msg}\n")
 }
 
+thread_local! {
+    /// When a run was last ended before its agent was done (the window's
+    /// thread ends them, and answers their calls).
+    static RUN_ENDED: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// When the panel's agent was last stopped mid-turn (Stop, Send Now, its
+/// time up, AI turned off), if it has been: a call of its that was waiting
+/// then is nobody's now (see `Studio::handle_mcp`).
+pub(crate) fn run_ended_at() -> Option<Instant> {
+    RUN_ENDED.with(std::cell::Cell::get)
+}
+
 /// End an agent's run and everything it started. The command it's run as
 /// may only launch the program that does the work (npm's `codex` is a Node
 /// script that starts Codex itself): ending just that would leave the work
@@ -711,6 +741,7 @@ pub fn claude_message(text: &str, images: &[PathBuf]) -> String {
 /// group is asked to end, then made to a moment later. On Windows its
 /// process tree is ended.
 fn end_run(child: &mut Child) {
+    RUN_ENDED.with(|at| at.set(Some(Instant::now())));
     let pid = child.id();
     #[cfg(unix)]
     {
@@ -1025,10 +1056,11 @@ After making changes, call render_preview to look at the stitches, and with artw
 zoom in with region or object to check the details, refine what looks crude. \
 Before you finish, call review_design: it reviews the design as an embroiderer would (thread changes, trims and what \
 causes them, pieces too small to read, threads that won't show on the fabric or can't be told apart) and shows it at \
-about its real size. Fix what it finds that you can without taking out shading, highlights or features: try the stitch \
+about its real size. Fix what it finds that you can without taking out shading, highlights or features (what you can't, or what only comes back as another problem, leave: a problem left and named is fine, going round and round on one isn't; try a fix twice at most): try the stitch \
 types it suggests (a narrow band as satin) and the fill angles it suggests (rows along a piece's length for flow, \
-touching pieces set apart for dimension), keeping each change that reads better close up. Review again, \
-and say in your summary what it costs to sew (threads, trims). Ask the person to choose only when there really are different ways to go or a trade-off that's theirs to weigh (fewer stops to cut the thread against some thread showing, two looks that are both fine): most replies need no choice, and when one way is clearly better and costs nothing they'd see, just do it. An optional change worth their while is always offered, never only mentioned in your summary (not \"optional X could …; I left it unchanged\"): one such change is offered as one choice, which shows as a question with a button for it and one for Not now. Then, at most one question in a reply, it goes to them with offer_choices: your question and a few options, each with its exact steps; they click one and it's made (an option to do them all, and one to keep it as it is, are added for you). Keep it short, so it fits the panel: up to four options, each a few words with one short sentence under it. Write it so a beginner understands the impact: each option in everyday words, and what they'd see on the fabric and what it means for sewing (\"the machine stops to cut the thread 27 times instead of 89, so it sews faster, but a few short lines of thread will show on the trunk\"), no setting names or unexplained jargon. Don't make those changes yourself, and don't only describe them. \
+touching pieces set apart for dimension), keeping each change that reads better close up. Then review once more to check them and finish: don't start another round \
+(only put back a change that made things worse), and say in your summary what's left and why, and what it costs to sew (threads, trims). \
+With a tool's result ZigZag may add a note on your time, or on problems to leave: it's from the studio, so do as it says. Ask the person to choose only when there really are different ways to go or a trade-off that's theirs to weigh (fewer stops to cut the thread against some thread showing, two looks that are both fine): most replies need no choice, and when one way is clearly better and costs nothing they'd see, just do it. An optional change worth their while is always offered, never only mentioned in your summary (not \"optional X could …; I left it unchanged\"): one such change is offered as one choice, which shows as a question with a button for it and one for Not now. Then, at most one question in a reply, it goes to them with offer_choices: your question and a few options, each with its exact steps; they click one and it's made (an option to do them all, and one to keep it as it is, are added for you). Keep it short, so it fits the panel: up to four options, each a few words with one short sentence under it. Write it so a beginner understands the impact: each option in everyday words, and what they'd see on the fabric and what it means for sewing (\"the machine stops to cut the thread 27 times instead of 89, so it sews faster, but a few short lines of thread will show on the trunk\"), no setting names or unexplained jargon. Don't make those changes yourself, and don't only describe them. \
 When they ask to clean up, refine, improve or add detail to something already there, work from what's there: \
 look at it close up first (render_preview with artwork and object), keep what's good about its shapes and improve them \
 (edit_path to reshape, set_object for its stitching) and add layers on top (shading, highlights, fur or feather lines, \
@@ -1400,6 +1432,7 @@ impl AgentState {
         swap(&mut self.session_kind, &mut c.session_kind);
         swap(&mut self.run, &mut c.run);
         swap(&mut self.started, &mut c.started);
+        swap(&mut self.turn, &mut c.turn);
         swap(&mut self.work, &mut c.work);
         swap(&mut self.calls, &mut c.calls);
         swap(&mut self.open_steps, &mut c.open_steps);
@@ -1415,6 +1448,15 @@ impl AgentState {
         swap(&mut self.attach, &mut c.attach);
         swap(&mut self.queued, &mut c.queued);
         swap(&mut self.was_running, &mut c.was_running);
+    }
+
+    /// Stopped, with the AI features turned off: nothing of its last turn
+    /// is left to finish, or shows on the canvas.
+    pub(crate) fn rest(&mut self) {
+        self.was_running = false;
+        self.held = None;
+        self.fix_held = None;
+        self.work = Default::default();
     }
 
     /// Put what was queued back in the prompt box, before anything being
@@ -1461,11 +1503,14 @@ impl AgentState {
     /// chat says so when it comes forward).
     pub fn stop_parked(&mut self, c: &mut Chat) {
         let stopped = self.stopped;
+        let (held, fix_held) = (self.held.take(), self.fix_held.take());
         self.swap_chat(c);
         self.stop();
         self.swap_chat(c);
-        // (Not the chat in front's Stop.)
+        // (Not the chat in front's Stop: nor does what's waiting to be
+        // sent in it go.)
         self.stopped = stopped;
+        (self.held, self.fix_held) = (held, fix_held);
     }
 
     /// As if a prompt were running (a process that waits; `stop` ends it):
@@ -1489,16 +1534,61 @@ impl AgentState {
         });
     }
 
-    /// What it's doing now: the step of a tool call still running, else thinking.
+    /// What it's doing now: the step of a tool call still running, else
+    /// that it's working, or wrapping up.
     pub fn status(&self) -> &'static str {
         match self.log.last() {
             Some(Entry::Tool(name, _, None)) => activity(name),
-            _ => tr("Thinking"),
+            _ if self.wrapping() => tr("Wrapping up"),
+            _ => tr("Working"),
+        }
+    }
+
+    /// How long it's been working on its prompt.
+    pub fn elapsed(&self) -> Duration {
+        self.started.map_or(Duration::ZERO, |t| t.elapsed())
+    }
+
+    /// Its time is up: it has been told to finish (or will be, with the
+    /// result of its next tool call).
+    pub fn wrapping(&self) -> bool {
+        self.run.is_some() && self.turn.wrapping(self.elapsed())
+    }
+
+    /// Keep Going: it has more time.
+    pub fn keep_going(&mut self) {
+        self.turn.keep_going(self.elapsed());
+    }
+
+    /// End its run if it's out of time, whatever it's doing (it may not
+    /// have called a tool to be told, or not have listened). What it has
+    /// changed stays, as with Stop, and what's queued goes next.
+    fn end_if_out_of_time(&mut self) {
+        let elapsed = self.elapsed();
+        // (Not one that's ending: its result is in, or it has exited.)
+        let Some(run) = &self.run else { return };
+        if run.exit.is_some() || run.result_at.is_some() || !self.turn.left(elapsed).is_zero() {
+            return;
+        }
+        let Some(run) = self.run.take() else { return };
+        if let Ok(mut c) = run.child.lock() {
+            end_run(&mut c);
+        }
+        // (Done, and its program never left: that's all it was.)
+        let done = matches!(self.log.last(), Some(Entry::Done(_)));
+        self.settle(done);
+        if !done {
+            self.log.push(Entry::Info(tr!(
+                "Out of time: stopped after {n} minutes. Its changes are kept, but the last one may be unfinished. Ask it to carry on, or undo them.",
+                n = elapsed.as_secs() / 60
+            )));
         }
     }
 
     pub fn stop(&mut self) {
         self.unqueue();
+        self.held = None;
+        self.fix_held = None;
         if self.deferred.take().is_some() {
             self.log.push(Entry::Error(tr("Stopped.").into()));
         }
@@ -1868,6 +1958,7 @@ impl AgentState {
         // send waits, shown as working, and goes the moment they are.
         self.prompt.clear();
         self.started = Some(Instant::now());
+        self.turn = Turn::default();
         if self.ready_to_start(ctx) {
             self.launch(addr, text, images, ctx);
         } else {
@@ -2153,6 +2244,7 @@ impl AgentState {
                 )));
             }
         }
+        self.end_if_out_of_time();
     }
 
     /// Add an entry; a tool result (same id as its call) updates the call.
@@ -2873,9 +2965,29 @@ pub(crate) fn fingerprint(s: &zigzag::svg::Shape) -> u64 {
 
 impl Studio {
     /// Take in the agent's output; every frame, whether its panel shows or not.
+    /// (Nothing, with the AI features off: no agent's running, and their
+    /// programs aren't looked for.)
     pub fn agent_tick(&mut self, ctx: &egui::Context) {
+        if !self.ai() {
+            return;
+        }
         self.recall_chat();
         self.agent.poll();
+        // What was sent while the stitches were being planned goes now
+        // they're in (if its document is still the one in front).
+        if !self.planner.pending && !self.dirty {
+            let here = self.session.rec;
+            if let Some(rec) = self.agent.fix_held.take() {
+                self.agent.held = None;
+                if rec == here && !self.planner.failed {
+                    self.fix_issues_with_agent(ctx);
+                }
+            } else if let Some((rec, notes)) = self.agent.held.take()
+                && rec == here
+            {
+                self.agent_send_with(ctx, notes);
+            }
+        }
         // Find the agents' programs before they're wanted: the login shell
         // can take a moment, and a first send shouldn't wait on it.
         // (Not in tests: a login shell for every one of them.)
@@ -3191,11 +3303,10 @@ impl Studio {
             p.accent,
             time,
         );
-        let secs = self.agent.started.map_or(0, |t| t.elapsed().as_secs());
         let right = painter.text(
             egui::pos2(header.right() - 82.0, header.center().y),
             egui::Align2::RIGHT_CENTER,
-            format!("{secs} s"),
+            agent_turn::clock(self.agent.elapsed()),
             egui::FontId::proportional(11.0),
             p.secondary,
         );
@@ -3232,6 +3343,9 @@ impl Studio {
     /// Open the Agent panel (wherever it lives) with the prompt focused.
     pub fn ask_agent(&mut self) {
         use crate::dock::{PanelId, Place};
+        if !self.ai() {
+            return;
+        }
         self.dock.reveal(PanelId::Agent);
         let place = self.dock.place_of(self.dock.lead_of(PanelId::Agent));
         if place != Place::Float && self.dock_iconic(place) {
@@ -3245,7 +3359,14 @@ impl Studio {
     /// they're about selected for it to start on. A message being written
     /// there is kept for after, and so are the notes pinned on the canvas.
     pub fn fix_issues_with_agent(&mut self, ctx: &egui::Context) {
-        if self.issues.is_empty() || self.agent.running() {
+        if !self.ai() || self.issues.is_empty() || self.agent.running() {
+            return;
+        }
+        // (The issues are the plan's: asked about once it's the one being
+        // made, not the one before.)
+        if self.planner.pending {
+            self.agent.fix_held = Some(self.session.rec);
+            self.status = tr("Waiting for the stitches, then asking the agent…").into();
             return;
         }
         let mut lines = Vec::new();
@@ -3263,7 +3384,7 @@ impl Studio {
             lines.push(format!("{}. {what}: {}", k + 1, issue.message));
         }
         let prompt = format!(
-            "Fix these problems the studio found in the design (its Issues list):\n\n{}\n\nChange only what each one needs, and keep the design looking as it does.",
+            "Fix these problems the studio found in the design (its Issues list):\n\n{}\n\nChange only what each one needs, and keep the design looking as it does. If one can't be fixed without making something else worse, leave it and say why.",
             lines.join("\n")
         );
         if !objects.is_empty() {
@@ -3355,6 +3476,7 @@ impl Studio {
         let mut act: Option<crate::review::TurnAction> = None;
         let mut open_earlier: Option<String> = None;
         let mut apply_choices: Option<usize> = None;
+        let mut ai_off = false;
         let busy = self.agent.running();
         let has_design = !self.doc.shapes.is_empty();
         let a = &mut self.agent;
@@ -3401,13 +3523,27 @@ impl Studio {
                                 .max_rect(r)
                                 .layout(egui::Layout::top_down(egui::Align::Min)),
                         );
+                        // At the foot, whatever scrolls above it: none of
+                        // this wanted.
+                        let foot = if install { SETUP_FOOT } else { 0.0 };
+                        if install {
+                            let at = Rect::from_min_max(Pos2::new(r.left(), r.bottom() - foot), r.max);
+                            let mut ui = ui.new_child(
+                                egui::UiBuilder::new()
+                                    .max_rect(at)
+                                    .layout(egui::Layout::left_to_right(egui::Align::Max)),
+                            );
+                            ai_off = text_link(&mut ui, tr("Turn Off AI Features"), p.tertiary)
+                                .on_hover_text(crate::ai::about_off())
+                                .clicked();
+                        }
                         // (From the top, like the conversation.)
                         // (Scrolls when the terminal steps are open: they don't fit.)
                         egui::ScrollArea::vertical()
                             .id_salt("agent-setup-card")
                             // (A press is a click on what it holds, not a drag.)
                             .scroll_source(egui::containers::scroll_area::ScrollSource { scroll_bar: true, mouse_wheel: true, ..egui::containers::scroll_area::ScrollSource::NONE })
-                            .max_height(child.available_height())
+                            .max_height(child.available_height() - foot)
                             .auto_shrink([false, true])
                             .show(&mut child, |ui| {
                                 ui.set_width(ui.available_width() - space::S);
@@ -3620,8 +3756,7 @@ impl Studio {
                             ui.horizontal(|ui| {
                                 let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
                                 spinner(ui.painter(), r.center(), 4.5, p.accent, time);
-                                let secs = a.started.map_or(0, |t| t.elapsed().as_secs());
-                                quiet(ui, tr!("{status}… {secs} s", status = a.status(), secs = secs));
+                                quiet(ui, format!("{} · {}", a.status(), agent_turn::clock(a.elapsed())));
                             });
                         }
                     });
@@ -3633,6 +3768,13 @@ impl Studio {
         let has_notes = self.review.pending(self.session.rec) > 0;
         let annotating = self.review.annotating;
         let mut annotate = false;
+        // Out of time, near enough: how long it has, and Keep Going.
+        if self.agent.wrapping() {
+            if wrapping_row(ui, self.agent.turn.left(self.agent.elapsed())) {
+                self.agent.keep_going();
+            }
+            ui.add_space(space::S);
+        }
         // What's waiting for its turn to end, just above the prompt.
         if !self.agent.queued.is_empty() {
             if let Some(k) = queued_box(ui, &mut self.agent.queued, &p) {
@@ -3861,6 +4003,9 @@ impl Studio {
                 st.store(ui.ctx(), field_id);
             }
         }
+        if ai_off {
+            self.turn_off_ai(&ui.ctx().clone());
+        }
         if annotate {
             self.set_annotating(!annotating);
         }
@@ -3904,6 +4049,9 @@ impl Studio {
     /// Send the prompt, with the canvas's notes or (`notes` false) on its
     /// own, the notes left open for a later message.
     fn agent_send_with(&mut self, ctx: &egui::Context, notes: bool) {
+        if !self.ai() {
+            return;
+        }
         let here = self.session.rec;
         let has_notes = notes && self.review.pending(here) > 0;
         // A slash command runs here (it isn't sent), even while the agent works.
@@ -3932,6 +4080,13 @@ impl Studio {
             return;
         }
         if self.agent.prompt.trim().is_empty() && !has_notes && self.agent.attach.is_empty() {
+            return;
+        }
+        // The stitches are still with the worker: the message stays in the
+        // box and goes when they're in (see `AgentState::held`).
+        if self.planner.pending {
+            self.agent.held = Some((here, notes));
+            self.status = tr("Waiting for the stitches, then asking the agent…").into();
             return;
         }
         let addr = self.mcp.as_ref().map(|m| m.addr);
@@ -4109,6 +4264,22 @@ fn queued_box(ui: &mut egui::Ui, queued: &mut Vec<String>, p: &crate::theme::Pal
         return None;
     }
     now
+}
+
+/// While it wraps up: when it'll be stopped, and Keep Going (whether
+/// that's clicked).
+fn wrapping_row(ui: &mut egui::Ui, left: Duration) -> bool {
+    ui.horizontal(|ui| {
+        ui.add_space(space::S);
+        quiet(ui, tr!("Stops in {time}", time = agent_turn::clock(left)));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.button(tr("Keep Going"))
+                .on_hover_text(tr("Give it 10 more minutes"))
+                .clicked()
+        })
+        .inner
+    })
+    .inner
 }
 
 /// The look of a piece being worked on: a soft wash, a light sweeping
@@ -4352,6 +4523,9 @@ fn quiet(ui: &mut egui::Ui, text: impl Into<String>) -> egui::Response {
         .wrap(),
     )
 }
+
+/// The foot of the Setup page, with Turn Off AI Features in it.
+const SETUP_FOOT: f32 = 22.0;
 
 /// Between the lines of the conversation.
 const FEED_GAP: f32 = 16.0;
@@ -5973,6 +6147,59 @@ mod tests {
         assert!(!h.state().agent.unread);
     }
 
+    /// A message sent while the stitches are still being planned on the
+    /// worker waits for them, in the box, and goes when they're in: the
+    /// plan isn't made on the spot instead, the window held up for it.
+    #[test]
+    fn a_message_sent_while_the_stitches_are_planned_waits_for_them() {
+        let _env = AGENT_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("tl-held-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("claude");
+        std::fs::write(&fake, "#!/bin/sh\nread -r p\nsleep 2\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        unsafe { std::env::set_var("ZIGZAG_CLAUDE", &fake) };
+        let mut h = studio();
+        h.state_mut().agent.kind = AgentKind::Claude;
+        h.state_mut().agent.config = None;
+        h.state_mut().mcp = Some(
+            crate::mcp::start(0, crate::tools::tool_specs(), String::new(), || {}).unwrap(),
+        );
+        let ctx = h.ctx.clone();
+        let replans = h.state().replans;
+        h.state_mut().planner.pending = true;
+        h.state_mut().agent.prompt = "make a badge".into();
+        h.state_mut().agent_send(&ctx);
+        h.run_steps(2);
+        assert!(!h.state().agent.running(), "not yet");
+        assert_eq!(h.state().agent.prompt, "make a badge", "still in the box");
+        assert_eq!(h.state().replans, replans, "nothing planned here meanwhile");
+        // The plan's in.
+        h.state_mut().planner.pending = false;
+        h.run_steps(2);
+        assert!(h.state().agent.running(), "sent");
+        assert!(h.state().agent.prompt.is_empty());
+        h.state_mut().agent.stop();
+        unsafe { std::env::remove_var("ZIGZAG_CLAUDE") };
+    }
+
+    #[test]
+    fn what_waits_for_the_stitches_goes_with_its_own_chats_stop_only() {
+        let mut a = AgentState { held: Some((1, true)), fix_held: Some(1), ..Default::default() };
+        // Another document's chat stopped: this one's message still waits.
+        a.stop_parked(&mut Chat::default());
+        assert_eq!((a.held, a.fix_held), (Some((1, true)), Some(1)));
+        a.stop();
+        assert_eq!((a.held, a.fix_held), (None, None));
+        a.held = Some((1, false));
+        a.new_chat();
+        assert_eq!(a.held, None);
+    }
+
     /// What's written while the agent works waits, and goes as one message
     /// when its turn ends; what's being written then stays in the box.
     #[test]
@@ -6843,6 +7070,178 @@ mod tests {
         );
     }
 
+    /// A studio whose agent is at work on a design with a problem (a
+    /// satin too wide to be one).
+    fn at_work_on_a_problem() -> egui_kittest::Harness<'static, Studio> {
+        let mut h = studio();
+        h.state_mut().agent.config = None;
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="60mm" viewBox="0 0 60 60">
+            <rect id="wide_satin" x="5" y="5" width="30" height="40" fill="#aa0000"/></svg>"##;
+        h.state_mut()
+            .set_document(zigzag::document::Document::from_svg(svg, "t", None).unwrap());
+        h.state_mut().replan();
+        h.run_steps(2);
+        assert!(!h.state().issues.is_empty());
+        h.state_mut().agent.start_fake_run();
+        h.state_mut().agent.started = Some(Instant::now());
+        h
+    }
+
+    /// What ZigZag added to the answer to a call.
+    fn note_of(r: &crate::mcp::ToolResult) -> Option<&str> {
+        r.content.iter().find_map(|c| match c {
+            crate::mcp::Content::Text(t) => t.strip_prefix("Note from ZigZag: "),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn an_agent_is_told_to_leave_a_problem_it_cant_fix() {
+        // (And with another document in front: its turn is its own.)
+        for parked in [false, true] {
+            let mut h = at_work_on_a_problem();
+            let s = h.state_mut();
+            if parked {
+                s.new_tab();
+            }
+            let mut told = None;
+            for round in 0..4 {
+                // (An undo is a try too: the design's as it was.)
+                let r = if round % 2 == 0 {
+                    let args = serde_json::json!({ "object": 0, "color": "#00aa00" });
+                    s.answer_call("set_object", &args, true)
+                } else {
+                    s.answer_call("undo", &serde_json::json!({}), true)
+                };
+                assert!(!r.is_error, "{round}: parked {parked}");
+                assert!(note_of(&r).is_none());
+                // An agent from outside looks, and isn't told, or counted.
+                // (It's shown the document in front.)
+                let r = s.answer_call("check_design", &serde_json::json!({}), false);
+                assert!(note_of(&r).is_none());
+                let r = s.answer_call("check_design", &serde_json::json!({}), true);
+                if let Some(n) = note_of(&r) {
+                    assert!(n.contains("don't try again"), "{n}");
+                    told = Some(round);
+                    break;
+                }
+            }
+            assert_eq!(told, Some(2), "parked: {parked}");
+            // The next prompt is a turn of its own.
+            if !parked {
+                s.agent.stop();
+                s.agent.prompt = "again".into();
+                // (No real agent is started.)
+                let none = std::env::temp_dir().join("zigzag-no-such-agent");
+                s.agent.found = std::array::from_fn(|_| Some(Some(none.clone())));
+                s.agent.send(Some(([127, 0, 0, 1], 9).into()), &egui::Context::default());
+                let now = s.agent.elapsed();
+                assert_eq!(s.agent.turn.time_note(now), None);
+                let seen = crate::agent_turn::Checked {
+                    rec: s.session.rec,
+                    problems: s.problems(),
+                    review: false,
+                    version: false,
+                };
+                s.agent.turn.changed();
+                assert_eq!(s.agent.turn.checked(seen), None);
+                s.agent.stop();
+            }
+        }
+    }
+
+    #[test]
+    fn an_agent_is_told_of_the_time_with_its_answers() {
+        let mut h = at_work_on_a_problem();
+        let s = h.state_mut();
+        let ask = |s: &mut Studio, panel| s.answer_call("get_design", &serde_json::json!({}), panel);
+        s.agent.started = Instant::now().checked_sub(Duration::from_secs(601));
+        assert!(note_of(&ask(s, false)).is_none(), "not one from outside");
+        assert!(note_of(&ask(s, true)).unwrap().contains("Time to wrap up"));
+        // Its own answer is as it was, first.
+        assert!(matches!(&ask(s, true).content[0], crate::mcp::Content::Text(t)
+            if serde_json::from_str::<Value>(t).is_ok()));
+        s.new_tab();
+        assert!(note_of(&ask(s, true)).unwrap().contains("Time to wrap up"));
+        s.switch_tab(0);
+        s.agent.stop();
+    }
+
+    #[test]
+    fn an_agent_out_of_time_is_stopped_and_its_changes_kept() {
+        for parked in [false, true] {
+            let mut h = at_work_on_a_problem();
+            let args = serde_json::json!({ "object": 0, "color": "#00aa00" });
+            assert!(!h.state_mut().answer_call("set_object", &args, true).is_error);
+            let child = h.state().agent.run.as_ref().unwrap().child.clone();
+            h.state_mut().agent.started = Instant::now().checked_sub(Duration::from_secs(899));
+            if !parked {
+                h.state_mut().agent.poll();
+                assert!(h.state().agent.running(), "not yet");
+            }
+            h.state_mut().agent.started = Instant::now().checked_sub(Duration::from_secs(901));
+            if parked {
+                h.state_mut().new_tab();
+            }
+            h.run_steps(3);
+            assert_eq!(h.state().agent_tab(), None, "parked: {parked}");
+            assert!(child.lock().unwrap().wait().is_ok(), "its program has ended");
+            if parked {
+                h.state_mut().switch_tab(0);
+            }
+            let s = h.state();
+            assert!(
+                s.agent.log.iter().any(|e| matches!(e, Entry::Info(m)
+                    if m.starts_with("Out of time: stopped after 15 minutes"))),
+                "{:?}",
+                s.agent.log
+            );
+            assert_eq!(s.doc.shapes[0].color, [0, 0xaa, 0]);
+        }
+        // One that had finished, its program still about: done, as it said.
+        let mut a = AgentState::default();
+        a.start_fake_run();
+        a.log.push(Entry::Done(String::new()));
+        a.started = Instant::now().checked_sub(Duration::from_secs(901));
+        a.poll();
+        assert!(!a.running());
+        assert_eq!(a.log, [Entry::Done(String::new())]);
+    }
+
+    #[test]
+    fn keep_going_gives_an_agent_more_time() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = at_work_on_a_problem();
+        h.state_mut().dock.reveal(crate::dock::PanelId::Agent);
+        h.run_steps(5);
+        assert!(h.query_by_label("Keep Going").is_none());
+        assert_eq!(h.state().agent.status(), "Working");
+        h.state_mut().agent.started = Instant::now().checked_sub(Duration::from_secs(890));
+        h.run_steps(5);
+        assert_eq!(h.state().agent.status(), "Wrapping up");
+        h.get_by_label("Keep Going").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("Keep Going").is_none());
+        assert_eq!(h.state().agent.status(), "Working");
+        let s = h.state_mut();
+        let r = s.answer_call("get_design", &serde_json::json!({}), true);
+        assert!(note_of(&r).unwrap().contains("asked you to keep going"));
+        // (Past when it would have been stopped.)
+        s.agent.started = s.agent.started.and_then(|t| t.checked_sub(Duration::from_secs(60)));
+        s.agent.poll();
+        assert!(s.agent.running());
+        // Its time is its own chat's: with another document in front it
+        // has it still, and one started there doesn't.
+        s.new_tab();
+        assert!(s.agent.turn.wrapping(Duration::from_secs(900)));
+        h.run_steps(3);
+        assert_eq!(h.state().agent_tab(), Some(0), "still at work");
+        let s = h.state_mut();
+        s.switch_tab(0);
+        assert!(!s.agent.turn.wrapping(Duration::from_secs(900)));
+        s.agent.stop();
+    }
+
     #[test]
     fn a_step_cut_short_stops_spinning() {
         let mut a = AgentState::default();
@@ -6856,7 +7255,7 @@ mod tests {
             a.log[1],
             Entry::Tool("add_svg".into(), String::new(), Some(false))
         );
-        assert_eq!(a.status(), "Thinking");
+        assert_eq!(a.status(), "Working");
     }
 
     #[test]
@@ -6951,7 +7350,7 @@ mod tests {
     #[test]
     fn the_running_step_is_the_status() {
         let mut a = AgentState::default();
-        assert_eq!(a.status(), "Thinking");
+        assert_eq!(a.status(), "Working");
         a.push(
             Some("1".into()),
             Entry::Tool("transform_objects".into(), String::new(), None),
@@ -6961,7 +7360,7 @@ mod tests {
             Some("1".into()),
             Entry::Tool(String::new(), String::new(), Some(true)),
         );
-        assert_eq!(a.status(), "Thinking");
+        assert_eq!(a.status(), "Working");
     }
 
     /// Lines as Antigravity's `--output-format stream-json` writes them.

@@ -100,6 +100,9 @@ impl Case {
     }
 }
 
+/// On a text's baseline that's only part of its path: the whole of it.
+const WHOLE_PATH: &str = "data-tl-path";
+
 /// A text object's settings: Illustrator's Character and Paragraph panels,
 /// the parts that matter for stitching, plus the baseline (straight, an
 /// arc, or along a path you drew) and the stitch type.
@@ -130,8 +133,14 @@ pub struct TextSpec {
     /// Type on a path: the path (design units, relative to the text's
     /// origin) the baseline follows, instead of a line or arc.
     pub path: Option<crate::bezier::BezPath>,
-    /// Where along the path the text starts, 0–1.
+    /// Where along the path the text starts, 0–1. (With no end of its own,
+    /// it's where the text is aligned to, however it's aligned.)
     pub path_offset: f64,
+    /// Where along the path the text's room ends, 0–1, if that's been set:
+    /// it's aligned between the two, and what doesn't fit isn't drawn.
+    /// Round a closed path it can be before the start, and at it is all
+    /// the way round. (See [`Self::path_span`].)
+    pub path_end: Option<f64>,
     /// Letters on the other side of the path (upside down, for the bottom
     /// of a circle).
     pub path_flip: bool,
@@ -142,6 +151,40 @@ pub struct TextSpec {
     /// [`svg::FontLike`]): kept, so a computer without the font sets the
     /// text in one like it.
     pub like: Option<svg::FontLike>,
+}
+
+/// A path's shape, to know it by wherever it is: places evenly along each
+/// of its lines, from its center.
+struct Outline {
+    center: P,
+    lines: Vec<(bool, Vec<P>)>,
+}
+
+impl Outline {
+    /// How far apart two places can be and be the same one: 0.2 mm (a
+    /// text's path is written in the SVG, rounded).
+    const NEAR: f64 = 2.0;
+    const STEPS: usize = 16;
+
+    fn of(path: &crate::bezier::BezPath) -> Option<Outline> {
+        let center = crate::bezier::bounds(path).center();
+        let lines = path
+            .iter()
+            .map(|sp| {
+                let m = crate::bezier::Measured::new(sp)?;
+                let at = |k| m.at(k as f64 / Self::STEPS as f64).0 - center;
+                Some((m.closed, (0..=Self::STEPS).map(at).collect()))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        (!lines.is_empty()).then_some(Outline { center, lines })
+    }
+
+    fn same(&self, other: &Outline) -> bool {
+        self.lines.len() == other.lines.len()
+            && self.lines.iter().zip(&other.lines).all(|((ac, a), (bc, b))| {
+                ac == bc && a.iter().zip(b).all(|(p, q)| p.dist(*q) <= Self::NEAR)
+            })
+    }
 }
 
 impl Default for TextSpec {
@@ -163,6 +206,7 @@ impl Default for TextSpec {
             case: Case::AsTyped,
             path: None,
             path_offset: 0.0,
+            path_end: None,
             path_flip: false,
             kern: Vec::new(),
             like: None,
@@ -455,6 +499,9 @@ impl TextSpec {
                 n(self.path_offset),
                 self.path_flip as u8
             ));
+            if let Some(end) = self.path_end {
+                s.push_str(&format!(";end={}", n(end)));
+            }
         }
         if let Some(like) = self.font_like() {
             s.push_str(";like=");
@@ -492,6 +539,7 @@ impl TextSpec {
             case: Case::AsTyped,
             path: None,
             path_offset: 0.0,
+            path_end: None,
             path_flip: false,
             kern: Vec::new(),
             like: None,
@@ -518,6 +566,7 @@ impl TextSpec {
                 "vscale" => s.v_scale = num.unwrap_or(100.0).clamp(20.0, 400.0),
                 "case" => s.case = Case::parse(v).unwrap_or_default(),
                 "offset" => s.path_offset = num.unwrap_or(0.0).clamp(0.0, 1.0),
+                "end" => s.path_end = num.map(|n| n.clamp(0.0, 1.0)),
                 "flip" => s.path_flip = v == "1",
                 "like" => s.like = svg::FontLike::parse(v),
                 "kern" => {
@@ -536,6 +585,56 @@ impl TextSpec {
             s.font = default_font();
         }
         s
+    }
+
+    /// The path as the letters go along it (the other way when they're
+    /// flipped), by how far along it things are. Only of one line: text
+    /// on a path of several has no one start and end.
+    pub fn measured_path(&self) -> Option<crate::bezier::Measured> {
+        let [sp] = self.path.as_deref()? else {
+            return None;
+        };
+        if self.path_flip {
+            crate::bezier::Measured::new(&crate::bezier::reversed(sp))
+        } else {
+            crate::bezier::Measured::new(sp)
+        }
+    }
+
+    /// From where to where along its path ([`Self::measured_path`], whose
+    /// `closed` this is) the text has its room. Round a closed path the end
+    /// can be past 1. (After VectorCraft's `TextKind::path_span`.)
+    pub fn path_span(&self, closed: bool) -> (f64, f64) {
+        let s = self.path_offset.clamp(0.0, 1.0);
+        match (self.path_end, self.align) {
+            (Some(e), _) if closed => {
+                let run = (e - s).rem_euclid(1.0);
+                (s, s + if !(1e-6..=1.0 - 1e-6).contains(&run) { 1.0 } else { run })
+            }
+            (Some(e), _) => (s, e.clamp(s, 1.0)),
+            (None, Align::Left) => (s, 1.0),
+            // (As much of it as is the same on either side.)
+            (None, Align::Center) => (s - s.min(1.0 - s), s + s.min(1.0 - s)),
+            (None, Align::Right) => (0.0, s),
+        }
+    }
+
+    /// Give the text its room along its path, as [`Self::path_span`] says
+    /// it.
+    pub fn set_path_span(&mut self, (s, e): (f64, f64), closed: bool) {
+        let within = |f: f64| if closed { f.rem_euclid(1.0) } else { f.clamp(0.0, 1.0) };
+        self.path_offset = within(s);
+        self.path_end = Some(if e - s >= 1.0 - 1e-6 && closed { within(s) } else { within(e) });
+    }
+
+    /// Put the letters on the other side of the path, where they are.
+    pub fn flip_path(&mut self) {
+        if let Some(m) = self.measured_path() {
+            let (s, e) = self.path_span(m.closed);
+            let start = m.from_other_end(e);
+            self.set_path_span((start, start + (e - s)), m.closed);
+        }
+        self.path_flip = !self.path_flip;
     }
 
     /// The scale the glyphs are drawn at, if not 1: h_scale and v_scale as
@@ -592,16 +691,30 @@ impl TextSpec {
             if self.path_flip {
                 p = p.iter().map(crate::bezier::reversed).collect();
             }
-            let scale = 0.1;
-            for sp in &mut p {
-                for a in &mut sp.anchors {
-                    a.p = a.p * scale;
-                    a.h_in = a.h_in * scale;
-                    a.h_out = a.h_out * scale;
-                }
-            }
-            let d = crate::bezier::to_svg_d(&p);
+            let mm = [0.1, 0.0, 0.0, 0.1, 0.0, 0.0];
+            let d = crate::bezier::to_svg_d(&crate::bezier::transform(&p, mm));
             let text = lines.first().cloned().unwrap_or_default();
+            // With an end of its own, its baseline is only the part of the
+            // path that's its room: the letters are aligned in that, none
+            // are drawn past its ends, and round a closed path they go on
+            // over its start. The whole path's beside it.
+            let room = self.path_end.and_then(|_| {
+                let m = self.measured_path()?;
+                let (s, e) = self.path_span(m.closed);
+                m.part(s, e)
+            });
+            if let Some(room) = room {
+                let room = crate::bezier::to_svg_d(&crate::bezier::transform(&vec![room], mm));
+                let offset = match self.align {
+                    Align::Left => 0,
+                    Align::Center => 50,
+                    Align::Right => 100,
+                };
+                return format!(
+                    "<path id=\"{arc_id}\" d=\"{room}\" {WHOLE_PATH}=\"{d}\" fill=\"none\" stroke=\"none\"/><text {common}><textPath href=\"#{arc_id}\" startOffset=\"{offset}%\">{}</textPath></text>",
+                    body(&text)
+                );
+            }
             let offset = match self.align {
                 Align::Left => self.path_offset * 100.0,
                 Align::Center => 50.0 + (self.path_offset - 0.5) * 100.0,
@@ -718,7 +831,7 @@ impl Document {
             ),
         };
         let used: HashSet<String> = {
-            let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+            let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
             doc.descendants()
                 .filter_map(|n| n.attribute("id").map(str::to_string))
                 .collect()
@@ -784,6 +897,73 @@ impl Document {
         self.lettering_at(index, None)
     }
 
+    /// The objects left over from putting the texts among `going` on
+    /// them, to go with those: once no other text is on it, a path that's
+    /// still not sewn is nothing but its text's. (VectorCraft and
+    /// Illustrator put the path itself in the text. Here it's an object
+    /// still, so two texts can share one, or it can be sewn again.)
+    ///
+    /// The text has a path of its own, as it was drawn, which is what the
+    /// object's known by: ids change with what's set on it. That's the one
+    /// object that's that shape, in its place or (the text having been
+    /// moved) in the whole design. Where it could be another, none.
+    pub fn paths_left_by(&self, going: &[usize]) -> Vec<usize> {
+        let on_path = |i: usize| self.lettering(i).and_then(|t| t.path).filter(|p| !p.is_empty());
+        let texts: Vec<(usize, Outline)> = going
+            .iter()
+            .filter(|&&i| self.is_lettering(i))
+            .filter_map(|&i| Some((i, Outline::of(&on_path(i)?)?)))
+            .collect();
+        if texts.is_empty() {
+            return Vec::new();
+        }
+        let staying: Vec<Outline> = (0..self.shapes.len())
+            .filter(|i| self.is_lettering(*i) && !going.contains(i))
+            .filter_map(|i| Outline::of(&on_path(i)?))
+            .collect();
+        // (An object once, by its shape: its outline's the same path.)
+        let objects: Vec<(usize, Outline)> = self
+            .all_edit_paths()
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| !self.is_lettering(i) && !going.contains(&i))
+            .filter(|&(i, _)| self.shapes[..i].iter().all(|s| s.id != self.shapes[i].id))
+            .filter_map(|(i, p)| Some((i, Outline::of(p.as_ref()?)?)))
+            .collect();
+        let mut out = Vec::new();
+        for (i, text) in &texts {
+            if staying.iter().any(|t| t.same(text)) {
+                continue;
+            }
+            let like: Vec<&(usize, Outline)> =
+                objects.iter().filter(|(_, o)| o.same(text)).collect();
+            let place = self
+                .text_frame(*i)
+                .map(|m| crate::geom::affine_apply(m, text.center));
+            let here: Vec<usize> = like
+                .iter()
+                .filter(|(_, o)| place.is_some_and(|c| c.dist(o.center) <= Outline::NEAR))
+                .map(|(j, _)| *j)
+                .collect();
+            let path = match (here.as_slice(), like.as_slice()) {
+                ([one], _) => *one,
+                ([], [one]) => one.0,
+                _ => continue,
+            };
+            let id = &self.shapes[path].id;
+            let parts: Vec<usize> =
+                (0..self.shapes.len()).filter(|&j| self.shapes[j].id == *id).collect();
+            let left = parts.iter().all(|&j| {
+                let p = &self.shapes[j].params;
+                p.kind == Some(Kind::Skip) && !p.locked() && !p.hidden()
+            });
+            if left && !out.contains(&path) {
+                out.extend(parts);
+            }
+        }
+        out
+    }
+
     /// [`Self::lettering`]; `node` is its element when the caller has the
     /// document parsed already (saving a parse of the whole SVG).
     pub(super) fn lettering_at(
@@ -820,7 +1000,7 @@ impl Document {
 
     /// [`Self::lettering`], read from the SVG (a parse of the whole document).
     fn read_lettering(&self, s: &crate::svg::Shape) -> Option<TextSpec> {
-        let doc = roxmltree::Document::parse(&self.xml).ok()?;
+        let doc = crate::svg::parse_xml(&self.xml).ok()?;
         let n = doc.descendants().find(|n| {
             n.is_element()
                 && n.tag_name().name() == "text"
@@ -851,7 +1031,7 @@ impl Document {
             return Ok(());
         }
         let s = &self.shapes[index];
-        let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+        let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
         let Some(n) = doc.descendants().find(|n| {
             n.is_element()
                 && n.tag_name().name() == "text"
@@ -929,7 +1109,7 @@ impl Document {
             return Ok(false);
         }
         let (range, el, mini, next_group) = {
-            let Ok(doc) = roxmltree::Document::parse(&self.xml) else {
+            let Ok(doc) = crate::svg::parse_xml(&self.xml) else {
                 return Ok(false);
             };
             let root = doc.root_element();
@@ -1034,6 +1214,12 @@ impl Document {
         let Ok((mut new_shapes, mini_tree)) = svg::load_with_tree(mini.as_bytes()) else {
             return Ok(false);
         };
+        // (Nothing drawn, as where a path has no room for a letter: the
+        // whole document read again would find the same, twice over, and
+        // a bracket dragged there asks every time it moves.)
+        if new_shapes.is_empty() {
+            bail!("the font draws nothing for that text");
+        }
         if new_shapes.len() != 1 || new_shapes[0].id != id || new_shapes[0].is_single_line() {
             return Ok(false);
         }
@@ -1082,7 +1268,7 @@ impl Document {
             .find(|s| s.uid == uid)
             .ok_or_else(|| anyhow!("object vanished"))?;
         let id = s.id.clone();
-        let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+        let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
         let n = doc
             .descendants()
             .find(|n| {
@@ -1219,7 +1405,7 @@ fn lettering_of(n: roxmltree::Node, s: &crate::svg::Shape) -> Option<TextSpec> {
     if data.contains("onpath=1")
         && let Some(prev) = n.prev_sibling_element()
         && prev.tag_name().name() == "path"
-        && let Some(d) = prev.attribute("d")
+        && let Some(d) = prev.attribute(WHOLE_PATH).or_else(|| prev.attribute("d"))
     {
         // The baseline, back in design units.
         let mut p = crate::bezier::from_svg_d(d);
@@ -1361,7 +1547,7 @@ impl Document {
     /// invisible baseline path doesn't count).
     fn drop_empty_groups(&mut self, which: impl Fn(&str) -> bool) -> Result<()> {
         let mut ranges: Vec<std::ops::Range<usize>> = {
-            let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+            let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
             doc.descendants()
                 .filter(|n| n.is_element() && n.tag_name().name() == "g")
                 .filter(|n| n.attribute("id").is_some_and(&which))
@@ -1406,7 +1592,7 @@ impl Document {
     /// where it was, at its rotation, in its place in the sewing order.
     pub(super) fn adopt_foreign_lettering(&mut self) -> Result<()> {
         let ids: Vec<String> = {
-            let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+            let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
             doc.descendants()
                 .filter(|n| {
                     n.is_element()
@@ -1545,6 +1731,203 @@ mod tests {
         let e = Document::from_svg(&saved, "t", None).unwrap();
         assert_eq!(e.lettering(0).unwrap().text, "CAMP\nFIRE");
         assert_eq!(Case::Title.apply("hello big WORLD"), "Hello Big World");
+    }
+
+    /// Text on a path with no end of its own (all there was before it
+    /// could have one) is written just as it was.
+    #[test]
+    fn text_with_no_end_on_its_path_is_written_as_before() {
+        let path = crate::bezier::from_svg_d("M -300 0 C -300 -150 300 -150 300 0");
+        let closed = crate::bezier::ellipse(P::new(-200.0, -200.0), P::new(200.0, 200.0));
+        for (path, flip) in [(&path, false), (&path, true), (&closed, false), (&closed, true)] {
+            for (align, at) in [(Align::Left, 0.0), (Align::Center, 0.25), (Align::Right, 0.75)] {
+                let spec = TextSpec {
+                    path: Some(path.clone()),
+                    path_flip: flip,
+                    path_offset: at,
+                    align,
+                    ..TextSpec::default()
+                };
+                let el = spec.element("t", "tl-arc-1", None);
+                // (As it was worked out: scaled point by point.)
+                let mut p = path.clone();
+                if flip {
+                    p = p.iter().map(crate::bezier::reversed).collect();
+                }
+                for a in p.iter_mut().flat_map(|sp| &mut sp.anchors) {
+                    a.p = a.p * 0.1;
+                    a.h_in = a.h_in * 0.1;
+                    a.h_out = a.h_out * 0.1;
+                }
+                let d = crate::bezier::to_svg_d(&p);
+                let start = format!("<path id=\"tl-arc-1\" d=\"{d}\" fill=\"none\" stroke=\"none\"/>");
+                assert!(el.starts_with(&start), "{el}");
+                let offset = crate::params::fmt_num(at * 100.0);
+                assert!(el.contains(&format!("startOffset=\"{offset}%\"")), "{el}");
+                assert!(!el.contains(";end=") && !el.contains(WHOLE_PATH), "{el}");
+                // Where it's aligned to in the room it's said to have is
+                // where it was.
+                let (s, e) = spec.path_span(path[0].closed);
+                let anchor = match align {
+                    Align::Left => s,
+                    Align::Center => (s + e) / 2.0,
+                    Align::Right => e,
+                };
+                assert!((anchor - at).abs() < 1e-9 && s >= 0.0 && e <= 1.0, "{align:?}");
+            }
+        }
+    }
+
+    /// Given an end, its letters are aligned between the two, and none are
+    /// past them; round a circle they go on over its start. The whole path
+    /// comes back from the file, as does its record in an id.
+    #[test]
+    fn text_has_its_room_along_its_path() {
+        let mut d = Document::empty();
+        let line = crate::bezier::line(P::new(-500.0, 0.0), P::new(500.0, 0.0));
+        let spec = TextSpec {
+            text: "HHH".into(),
+            size_mm: 5.0,
+            path: Some(line),
+            path_offset: 0.2,
+            path_end: Some(0.8),
+            align: Align::Left,
+            ..TextSpec::default()
+        };
+        let i = d.add_lettering(&spec, (0.0, 0.0)).unwrap();
+        let bounds = |d: &Document| svg::shapes_bounds(&d.shapes[i..=i]);
+        let left = bounds(&d);
+        assert!((left.min.x + 300.0).abs() < 12.0, "{left:?}");
+        for (align, want) in [(Align::Center, 0.0), (Align::Right, 300.0)] {
+            d.set_lettering(i, &TextSpec { align, ..spec.clone() }).unwrap();
+            let b = bounds(&d);
+            let at = if align == Align::Center { b.center().x } else { b.max.x };
+            assert!((at - want).abs() < 12.0, "{align:?}: {b:?}");
+            assert!((b.width() - left.width()).abs() < 1.0);
+        }
+        // Too short for them all: those that fit. For none: as it was.
+        d.set_lettering(i, &TextSpec { path_end: Some(0.27), ..spec.clone() }).unwrap();
+        assert!(bounds(&d).width() < left.width() * 0.8, "{:?}", bounds(&d));
+        assert!(d.set_lettering(i, &TextSpec { path_end: Some(0.2), ..spec.clone() }).is_ok());
+        d.set_lettering(i, &spec).unwrap();
+        let back = Document::from_svg(&d.to_svg().unwrap(), "t", None).unwrap();
+        let again = back.lettering(0).unwrap();
+        assert_eq!((again.path_offset, again.path_end), (0.2, Some(0.8)));
+        let ends = again.path.as_ref().unwrap()[0].anchors.clone();
+        assert!(ends[0].p.dist(P::new(-500.0, 0.0)) < 0.1, "{ends:?}");
+        assert!(ends.last().unwrap().p.dist(P::new(500.0, 0.0)) < 0.1, "{ends:?}");
+        let id = spec.id_tokens().join("_");
+        let recorded = TextSpec::from_id(&id, spec.color, spec.kind).unwrap();
+        assert_eq!((recorded.path_offset, recorded.path_end), (0.2, Some(0.8)));
+
+        // Round a circle, across where it starts.
+        let circle = crate::bezier::ellipse(P::new(-200.0, -200.0), P::new(200.0, 200.0));
+        let round = TextSpec {
+            text: "HHHHHH".into(),
+            path: Some(circle.clone()),
+            path_offset: 0.9,
+            path_end: None,
+            ..spec.clone()
+        };
+        let cut = d.add_lettering(&round, (0.0, 0.0)).unwrap();
+        let cut_w = d.per_letter_area(cut);
+        let whole = TextSpec { path_end: Some(0.9), ..round.clone() };
+        assert_eq!(whole.path_span(true), (0.9, 1.9));
+        d.set_lettering(cut, &whole).unwrap();
+        assert!(d.per_letter_area(cut) > cut_w * 1.3, "the rest go on over the start");
+        let some = TextSpec { path_end: Some(0.15), ..round };
+        let (s, e) = some.path_span(true);
+        assert!((s - 0.9).abs() < 1e-9 && (e - 1.15).abs() < 1e-9);
+    }
+
+    impl Document {
+        /// How much the letters of `i` cover.
+        fn per_letter_area(&self, i: usize) -> f64 {
+            let Geometry::Fill { rings, .. } = &self.shapes[i].geometry else {
+                panic!("no outlines");
+            };
+            let area = |r: &Vec<P>| {
+                let next = r.iter().cycle().skip(1);
+                r.iter().zip(next).map(|(a, b)| a.x * b.y - b.x * a.y).sum::<f64>() / 2.0
+            };
+            rings.iter().map(area).sum::<f64>().abs()
+        }
+    }
+
+    /// Flipped, text keeps its place along its path: its room runs between
+    /// the same two points, the other way.
+    #[test]
+    fn flipped_text_stays_where_it_is() {
+        let open = crate::bezier::from_svg_d("M -300 0 C -300 -150 300 -150 300 0");
+        let closed = crate::bezier::ellipse(P::new(-200.0, -100.0), P::new(200.0, 100.0));
+        for path in [open, closed] {
+            for (s, e) in [(0.1, 0.4), (0.55, 0.95)] {
+                let mut spec = TextSpec {
+                    path: Some(path.clone()),
+                    path_offset: s,
+                    path_end: Some(e),
+                    ..TextSpec::default()
+                };
+                let ends = |t: &TextSpec| {
+                    let m = t.measured_path().unwrap();
+                    let (s, e) = t.path_span(m.closed);
+                    (m.at(s).0, m.at(e).0)
+                };
+                let was = ends(&spec);
+                spec.flip_path();
+                let now = ends(&spec);
+                assert!(spec.path_flip);
+                assert!(was.0.dist(now.1) < 1.0 && was.1.dist(now.0) < 1.0, "{was:?} {now:?}");
+                spec.flip_path();
+                let again = ends(&spec);
+                assert!(was.0.dist(again.0) < 1.0 && was.1.dist(again.1) < 1.0);
+            }
+        }
+    }
+
+    /// A copy of text on a path has a baseline of its own: it's text on a
+    /// path still, and what's done to the original's doesn't move it.
+    #[test]
+    fn a_copy_of_text_on_a_path_has_its_own_path() {
+        let mut d = Document::empty();
+        let path = vec![crate::bezier::SubPath {
+            anchors: vec![
+                crate::bezier::Anchor::corner(P::new(-300.0, 0.0)),
+                crate::bezier::Anchor::corner(P::new(0.0, -150.0)),
+                crate::bezier::Anchor::corner(P::new(300.0, 0.0)),
+            ],
+            closed: false,
+        }];
+        let spec = TextSpec {
+            text: "WAVE TEXT".into(),
+            size_mm: 5.0,
+            path: Some(path),
+            align: Align::Left,
+            ..TextSpec::default()
+        };
+        let i = d.add_lettering(&spec, (0.0, 0.0)).unwrap();
+        let copies = d.duplicate(&[i], P::new(0.0, 400.0)).unwrap();
+        assert_eq!(copies.len(), 1);
+        let j = copies[0];
+        let i = (0..d.shapes.len()).find(|&k| k != j).unwrap();
+        let copy = d.lettering(j).expect("still text");
+        assert!(copy.path.is_some(), "on a path of its own");
+        let xml = d.to_svg().unwrap();
+        assert_eq!(xml.matches("<path id=\"tl-arc-").count(), 2, "{xml}");
+        assert_eq!(xml.matches("<textPath").count(), 2);
+        // The original's room is cut short: the copy keeps all its letters.
+        let was = svg::shapes_bounds(&d.shapes[j..=j]);
+        let uid = d.shapes[j].uid;
+        let mut short = d.lettering(i).unwrap();
+        short.path_end = Some(0.5);
+        d.set_lettering(i, &short).unwrap();
+        d.sync().unwrap();
+        let map = d.uid_map(&HashMap::new());
+        d.import(&map).unwrap();
+        let j = d.shapes.iter().position(|s| s.uid == uid).unwrap();
+        let now = svg::shapes_bounds(&d.shapes[j..=j]);
+        assert!((now.width() - was.width()).abs() < 1.0, "{} then {}", was.width(), now.width());
+        assert_eq!(d.lettering(j).unwrap().text, "WAVE TEXT");
     }
 
     #[test]

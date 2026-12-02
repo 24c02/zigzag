@@ -114,7 +114,7 @@ impl SyncFile {
             let _ = std::fs::create_dir_all(dir);
         }
         let v = json!({ "times": self.times, "seen": self.seen });
-        let _ = std::fs::write(path, v.to_string());
+        let _ = zigzag::safe_write::write(path.as_ref(), v.to_string().as_bytes());
     }
 
     /// Forget it all (signed out: the next account starts fresh).

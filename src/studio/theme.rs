@@ -399,11 +399,10 @@ pub fn caption(ui: &mut egui::Ui, text: impl Into<String>) -> Response {
 
 // ---------------------------------------------------------------- compact layout
 
-/// Below this width a panel lays out for a narrow dock: a setting's name
-/// over its control rather than beside it, and rows of controls that wrap.
-/// Only in the Compact layout (Settings › General), whose docks can be
-/// that narrow.
-pub const NARROW_W: f32 = 250.0;
+/// Below this width a panel lays out for a narrow dock: its labels'
+/// column is narrower, and values are underlined text without a box. It
+/// goes by the panel's width, in either layout (Settings › General).
+pub const NARROW_W: f32 = 240.0;
 
 /// Where this frame's layout is kept, for what's drawn without the studio
 /// to hand (see [`compact`]).
@@ -412,8 +411,8 @@ fn compact_id() -> egui::Id {
 }
 
 /// Whether the window is laid out compact (Settings › General › Layout):
-/// slimmer bars, docks that start at their narrowest, and panels that stack
-/// and wrap to fit them. Set each frame by [`set_compact`].
+/// slimmer bars, docks that start at their narrowest, and panels whose rows
+/// are cut down to fit them (as a panel made narrow is in either layout). Set each frame by [`set_compact`].
 pub fn compact(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp(compact_id())).unwrap_or(false)
 }
@@ -423,56 +422,458 @@ pub fn set_compact(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_temp(compact_id(), on));
 }
 
-/// Whether this panel is narrow enough to stack and wrap (see [`NARROW_W`]).
-pub fn narrow(ui: &egui::Ui) -> bool {
-    compact(ui.ctx()) && ui.available_width() < NARROW_W
+/// Below this width a panel's rows each keep to one line: sliders are
+/// shorter, what's still too long ends in "…", and choices that don't fit
+/// side by side are a menu. (The right dock starts just wider.)
+const SNUG_W: f32 = 302.0;
+
+/// And below this one its lengths leave off the status bar's unit: a
+/// slider and "0.25 mm" no longer fit beside a label.
+const UNITS_W: f32 = 270.0;
+
+/// The panel being drawn: everything in it goes by its width, not by
+/// what's left of its row. Only on its own layer: a menu or a window
+/// opened from it has room of its own.
+#[derive(Clone, Copy)]
+struct PanelFit {
+    layer: egui::LayerId,
+    w: f32,
 }
 
-/// A row of controls: one line, or in a narrow panel as many as it takes.
-pub fn row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+fn panel_fit_id() -> egui::Id {
+    egui::Id::unique("zigzag-panel-fit")
+}
+
+/// How wide the panel being drawn is. Endless outside one: a window is as
+/// wide as what's in it, and nothing there is cut down to fit.
+fn panel_w(ui: &egui::Ui) -> f32 {
+    ui.data(|d| d.get_temp::<PanelFit>(panel_fit_id()))
+        .filter(|f| f.layer == ui.layer_id())
+        .map_or(f32::INFINITY, |f| f.w)
+}
+
+/// Draw what's in a panel `w` wide: it's fitted to that (see [`snug`]).
+pub fn fitted<R>(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let id = panel_fit_id();
+    let was = ui.data(|d| d.get_temp::<PanelFit>(id));
+    let layer = ui.layer_id();
+    ui.data_mut(|d| d.insert_temp(id, PanelFit { layer, w }));
+    let r = add(ui);
+    ui.data_mut(|d| match was {
+        Some(was) => {
+            d.insert_temp(id, was);
+        }
+        None => d.remove::<PanelFit>(id),
+    });
+    r
+}
+
+/// Whether this panel is narrow (see [`NARROW_W`]).
+pub fn narrow(ui: &egui::Ui) -> bool {
+    panel_w(ui) < NARROW_W
+}
+
+/// Whether this panel's rows are fitted to one line each (see [`SNUG_W`]):
+/// so are a narrow one's.
+pub fn snug(ui: &egui::Ui) -> bool {
+    panel_w(ui) < SNUG_W
+}
+
+/// Whether this panel's lengths leave off the status bar's unit (see
+/// [`UNITS_W`]).
+pub fn drops_units(ui: &egui::Ui) -> bool {
+    panel_w(ui) < UNITS_W
+}
+
+/// How wide a small button that says `label` is, with the gap before it.
+pub fn small_button_w(ui: &egui::Ui, label: &str) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text = ui.painter().layout_no_wrap(label.to_string(), font, Color32::WHITE);
+    text.size().x + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x
+}
+
+/// Whether checkboxes named `names` fit side by side in what's left of a
+/// row.
+fn checks_fit(ui: &egui::Ui, names: &[&str]) -> bool {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let s = ui.spacing();
+    let each = |n: &&str| {
+        let text = ui.painter().layout_no_wrap(n.to_string(), font.clone(), Color32::WHITE);
+        s.icon_width + s.icon_spacing + text.size().x
+    };
+    let gaps = s.item_spacing.x * names.len().saturating_sub(1) as f32;
+    names.iter().map(each).sum::<f32>() + gaps <= ui.available_width()
+}
+
+/// A stitch setting's unit. Where units are left off, "mm" is while it's
+/// the unit the status bar says, and shown when that's another: stitch
+/// settings are in millimetres whatever it is. ("°" and "%" always show.)
+pub fn unit<'a>(ui: &egui::Ui, suffix: &'a str) -> &'a str {
+    let said = suffix.trim() == crate::units::current().suffix();
+    if said && drops_units(ui) { "" } else { suffix }
+}
+
+/// Draw what's added next as text alone, a link's color when pointed at:
+/// a narrow panel's values, whose boxes would take the room they need.
+fn as_text(ui: &mut egui::Ui) {
+    let accent = pal_ui(ui).accent;
+    let w = &mut ui.visuals_mut().widgets;
+    for (v, lit) in [
+        (&mut w.inactive, false),
+        (&mut w.hovered, true),
+        (&mut w.active, true),
+        (&mut w.open, true),
+    ] {
+        v.bg_fill = Color32::TRANSPARENT;
+        v.weak_bg_fill = Color32::TRANSPARENT;
+        v.bg_stroke = Stroke::NONE;
+        v.expansion = 0.0;
+        if lit {
+            v.fg_stroke.color = accent;
+        }
+    }
+    let s = ui.spacing_mut();
+    s.button_padding.x = 0.0;
+    s.interact_size.x = 0.0;
+    s.icon_width = 0.0;
+}
+
+/// A number to set. In a narrow panel it's underlined text, and a field
+/// to type in once it's clicked (it's dragged either way).
+pub fn number(ui: &mut egui::Ui, field: egui::DragValue) -> Response {
+    if !narrow(ui) {
+        return ui.add(field);
+    }
+    ui.scope(|ui| {
+        // (The id the field is about to take: focused, it's typed in.)
+        let id = ui.next_auto_id();
+        if ui.memory(|m| m.has_focus(id)) {
+            return ui.add(field);
+        }
+        as_text(ui);
+        let r = ui.add(field);
+        let ink = ui.style().interact(&r).fg_stroke.color;
+        let y = r.rect.center().y + 7.5;
+        ui.painter().hline(r.rect.x_range(), y, Stroke::new(1.0, ink));
+        r
+    })
+    .inner
+}
+
+/// What's shown for a setting the selected objects have different values
+/// of. (What's chosen for one is for them all, whatever it was.)
+pub const MIXED: &str = "?";
+
+/// A [`number`] for `v`, with its unit (`suffix`); `mixed`, it's [`MIXED`]
+/// until it's set. Whether a person set it, to what it was or not.
+pub fn number_of(
+    ui: &mut egui::Ui,
+    v: &mut f64,
+    mixed: bool,
+    suffix: &str,
+    build: impl for<'a> FnOnce(egui::DragValue<'a>) -> egui::DragValue<'a>,
+) -> (Response, bool) {
+    let set = std::cell::Cell::new(false);
+    let r = {
+        // (A value outside the field's range, as a file can have, stays
+        // what it is until it's set: clamped by being shown, it would be
+        // "set" by a click in the field, for every object selected.)
+        let field = build(egui::DragValue::from_get_set(|to| {
+            if let Some(to) = to {
+                *v = to;
+                set.set(true);
+            }
+            *v
+        }))
+        .clamp_existing_to_range(false);
+        let field = if mixed {
+            field.custom_formatter(|_, _| MIXED.to_string())
+        } else {
+            field.suffix(suffix.to_string())
+        };
+        number(ui, field)
+    };
+    let hand = r.dragged() || r.has_focus() || r.lost_focus();
+    (r, set.get() && hand)
+}
+
+/// A slider for `v`; `mixed`, its bar alone, without a handle or the part
+/// before it filled in, until it's set.
+pub fn slider_of(
+    ui: &mut egui::Ui,
+    v: &mut f64,
+    mixed: bool,
+    range: std::ops::RangeInclusive<f64>,
+    step: f64,
+) -> Response {
+    let slider = egui::Slider::new(v, range).show_value(false).step_by(step);
+    if !mixed {
+        return ui.add(slider);
+    }
+    // (In no scope: it's the same slider when it's set, so it can go on
+    // being dragged.)
+    let was = ui.visuals().widgets.clone();
+    let rail = was.inactive.bg_fill;
+    let w = &mut ui.visuals_mut().widgets;
+    for v in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+        v.bg_fill = rail;
+        v.fg_stroke = Stroke::NONE;
+        v.expansion = 0.0;
+    }
+    let r = ui.add(
+        slider
+            .trailing_fill(false)
+            .handle_shape(egui::style::HandleShape::Rect { aspect_ratio: 0.0 }),
+    );
+    ui.visuals_mut().widgets = was;
+    r
+}
+
+/// Whether a person is setting a slider: with the pointer, or its keys.
+/// (Not by its being shown with the keyboard's focus: a value off its
+/// steps is moved onto one by that alone.)
+pub fn slid(r: &Response) -> bool {
+    use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp};
+    let keyed = || {
+        r.ctx.input(|i| {
+            [ArrowLeft, ArrowRight, ArrowUp, ArrowDown].iter().any(|&k| i.key_pressed(k))
+        })
+    };
+    r.dragged() || r.clicked() || (r.has_focus() && r.changed() && keyed())
+}
+
+/// A checkbox; `mixed`, [`MIXED`] in its box, and a click checks it.
+pub fn check_of(ui: &mut egui::Ui, on: &mut bool, label: &str, mixed: bool) -> Response {
+    if !mixed {
+        return ui.checkbox(on, label);
+    }
+    let mut none = false;
+    let r = ui.checkbox(&mut none, label);
+    let mid = Pos2::new(r.rect.left() + ui.spacing().icon_width / 2.0, r.rect.center().y);
+    let ink = pal_ui(ui).text;
+    let font = FontId::proportional(11.0);
+    ui.painter().text(mid, egui::Align2::CENTER_CENTER, MIXED, font, ink);
+    if r.changed() {
+        *on = true;
+    }
+    r
+}
+
+/// What a menu is set to, as it says it: underlined in a narrow panel
+/// (see [`ShowValue`]).
+pub fn value_text(ui: &egui::Ui, now: impl Into<String>) -> egui::RichText {
+    let text = egui::RichText::new(now);
     if narrow(ui) {
-        ui.horizontal_wrapped(add)
+        // (In no color of its own, so that the line takes the text's, as
+        // it's drawn: a line's is otherwise the text's at rest.)
+        text.underline().color(Color32::PLACEHOLDER)
     } else {
-        ui.horizontal(add)
+        text
     }
 }
 
-/// A slider's length: `usual`, or in a narrow panel what's left beside the
-/// value field after it (up to 67 points, "12.5 mm", and the gap), but never
-/// under 40.
-pub fn slider_w(ui: &egui::Ui, usual: f32) -> f32 {
-    if narrow(ui) {
-        (ui.available_width() - 78.0).clamp(40.0, usual)
+/// A menu of choices: in a narrow panel just its text, underlined (its
+/// text is [`value_text`]'s), that opens it when clicked.
+pub trait ShowValue {
+    fn show_value<R>(
+        self,
+        ui: &mut egui::Ui,
+        add: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> egui::InnerResponse<Option<R>>;
+}
+
+impl ShowValue for egui::ComboBox<'_> {
+    fn show_value<R>(
+        self,
+        ui: &mut egui::Ui,
+        add: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> egui::InnerResponse<Option<R>> {
+        if !narrow(ui) {
+            return self.show_ui(ui, add);
+        }
+        ui.scope(|ui| {
+            as_text(ui);
+            self.icon(|_, _, _, _| {}).show_ui(ui, add)
+        })
+        .inner
+    }
+}
+
+/// Several checkboxes (`names`) for one setting: side by side, or where
+/// they don't fit on their line, under a menu that says what they're set
+/// to (`now`).
+pub fn folded<R>(
+    ui: &mut egui::Ui,
+    id: &str,
+    label: egui::Id,
+    now: &str,
+    names: &[&str],
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    if !snug(ui) || checks_fit(ui, names) {
+        return Some(add(ui));
+    }
+    let r = egui::ComboBox::from_id_salt(id)
+        .selected_text(value_text(ui, now))
+        .width(ui.available_width())
+        .truncate()
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show_value(ui, add);
+    r.response.labelled_by(label).on_hover_text(now);
+    r.inner
+}
+
+/// A slider's length: `usual`, or where rows keep to one line, what's
+/// left beside the value after it (up to 38 points, "12.345", and the
+/// gap; with the box it has unless the panel's narrow, 56) and `more`
+/// points of other controls, but never under 24.
+pub fn slider_w(ui: &egui::Ui, usual: f32, more: f32) -> f32 {
+    let value = if narrow(ui) { 42.0 } else { 60.0 };
+    if snug(ui) {
+        (ui.available_width() - value - more).clamp(24.0, usual)
     } else {
         usual
     }
 }
 
+/// What a length's unit, where it shows, takes from its slider.
+pub const UNIT_W: f32 = 16.0;
+
 /// How far in a form's controls start (past its labels' column), for
-/// something under them that isn't a row of its own. None in a narrow
-/// panel, whose labels sit over their controls.
+/// something under them that isn't a row of its own.
 pub fn control_indent(ui: &egui::Ui) -> f32 {
-    if narrow(ui) { 0.0 } else { LABEL_W + space::S }
+    if narrow(ui) { narrow_label_w(ui) + space::XS } else { LABEL_W + space::S }
 }
 
 /// A two-column form: labels right-aligned in a fixed column, controls after.
-/// In a narrow panel (see [`narrow`]) each label sits over its controls.
+/// In a narrow panel (see [`narrow`]) the column is narrower, and nothing wraps.
 pub fn form(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut Form)) {
     form_with(ui, id, true, None, add);
 }
 
 /// A form in a dock's panel whose advanced rows show only when `advanced`
 /// (or when they've been changed: see [`Form::advanced`]). Returns how many
-/// it left out. Like [`panel_form`], its rows wrap at the panel's edge.
+/// it left out. Its rows are fitted to one line each when the panel's
+/// snug (see [`snug`]); wider, controls that still don't fit beside their
+/// label go on under it, rather than past the panel's edge.
 pub fn form_for(ui: &mut egui::Ui, id: &str, advanced: bool, add: impl FnOnce(&mut Form)) -> usize {
     let right = ui.max_rect().right();
     form_with(ui, id, advanced, Some(right), add)
 }
 
-/// A form in a dock's panel: a row's controls that don't fit beside its
-/// label go on under it, rather than past the panel's edge.
-pub fn panel_form(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut Form)) {
-    form_for(ui, id, true, add);
+/// What becomes of a panel's advanced rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Advanced {
+    /// They're among the others.
+    Shown,
+    /// Below the others, `open` by the panel's More or not. Shut, the
+    /// changed ones are among the others, so that nothing out of sight
+    /// changes the stitches. Opened, each stays where it is: those that
+    /// were among the others are still, and the rest are below, where one
+    /// that's changed stays until it's shut. (Afresh for another object:
+    /// see [`basic_form`].)
+    Folded { open: bool },
+}
+
+/// A panel's form, or where its advanced rows are folded away, all of it
+/// but those: [`advanced_form`] draws them, with the same `add`. Returns
+/// how many it left out. For that, rows that are neither advanced nor rare
+/// are drawn when [`Form::basic`] says. `of`: what its settings are of (the
+/// object, say), which its rows keep their places for.
+pub fn basic_form(
+    ui: &mut egui::Ui,
+    id: &str,
+    of: impl std::hash::Hash + std::fmt::Debug,
+    how: Advanced,
+    add: impl FnOnce(&mut Form),
+) -> usize {
+    let right = ui.max_rect().right();
+    let of = egui::Id::unique(("form-of", of));
+    let kept = ui.make_persistent_id(("form-rows-kept", id));
+    let was: Option<(egui::Id, Vec<Asked>)> = ui.data(|d| d.get_temp(kept));
+    let placed = was.filter(|w| w.0 == of && how == (Advanced::Folded { open: true })).map(|w| w.1);
+    let part = match how {
+        Advanced::Folded { open } => Part::Basic { open },
+        _ => Part::Whole,
+    };
+    let (left_out, shown) =
+        form_part(ui, id, (how == Advanced::Shown, part, placed), Some(right), add);
+    ui.data_mut(|d| match how {
+        Advanced::Folded { .. } => {
+            d.insert_temp(kept, (of, shown));
+        }
+        // (None were folded: there are no places to keep.)
+        Advanced::Shown => d.remove::<(egui::Id, Vec<Asked>)>(kept),
+    });
+    left_out
+}
+
+/// The advanced rows of a [`basic_form`] that folds them away, under a
+/// divider: what's below it is what More opened.
+pub fn advanced_form(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut Form)) {
+    section_break(ui);
+    let right = ui.max_rect().right();
+    let kept = ui.make_persistent_id(("form-rows-kept", id));
+    let above: Option<(egui::Id, Vec<Asked>)> = ui.data(|d| d.get_temp(kept));
+    let above = Some(above.map_or_else(Vec::new, |a| a.1));
+    let id = format!("{id}-advanced");
+    form_part(ui, &id, (false, Part::Advanced, above), Some(right), add);
+}
+
+/// Which advanced row (or rows) [`Form::advanced`] was asked about: where
+/// in the code it was. (Not how many had been before it: those come and
+/// go.)
+type Asked = &'static std::panic::Location<'static>;
+
+/// How tall [`more_button`] is, its divider included.
+pub const MORE_H: f32 = 1.0 + space::XS + 24.0;
+
+/// At the bottom of a panel that folds its advanced rows away: More,
+/// or Less while they're `open`, under a divider. True when it's clicked.
+pub fn more_button(ui: &mut egui::Ui, open: bool) -> bool {
+    use zigzag::i18n::trc;
+    let label = if open { trc("panel", "Less") } else { trc("panel", "More") };
+    // (As far from the divider wherever it is: see `MORE_H`.)
+    ui.spacing_mut().item_spacing.y = 0.0;
+    hline(ui);
+    ui.add_space(space::XS);
+    let size = Vec2::new(ui.available_width(), 24.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    let p = pal_ui(ui);
+    if resp.hovered() || resp.has_focus() {
+        ui.painter().rect_filled(rect, 6.0, p.hover);
+    }
+    let ink = if resp.hovered() { p.text } else { p.secondary };
+    // The words and a chevron after them, together in the middle.
+    const GAP: f32 = 6.0;
+    const CHEVRON: f32 = 8.0;
+    let mut job = egui::text::LayoutJob::simple_singleline(label.into(), FontId::proportional(12.0), ink);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - GAP - CHEVRON - 12.0);
+    let text = ui.painter().layout_job(job);
+    let left = rect.center().x - (text.size().x + GAP + CHEVRON) / 2.0;
+    let at = Pos2::new(left, rect.center().y - text.size().y / 2.0);
+    let mid = Pos2::new(left + text.size().x + GAP + CHEVRON / 2.0, rect.center().y);
+    ui.painter().galley(at, text, ink);
+    let dy = if open { -2.0 } else { 2.0 };
+    let points = vec![
+        mid + Vec2::new(-CHEVRON / 2.0, -dy),
+        mid + Vec2::new(0.0, dy),
+        mid + Vec2::new(CHEVRON / 2.0, -dy),
+    ];
+    ui.painter().add(egui::Shape::line(points, Stroke::new(1.3, ink)));
+    resp.clicked()
+}
+
+/// Which of a form's rows are being drawn.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    /// All it shows.
+    Whole,
+    /// Those that aren't folded away, the rest being `open` or not.
+    Basic { open: bool },
+    /// Those that are.
+    Advanced,
 }
 
 fn form_with(
@@ -482,37 +883,61 @@ fn form_with(
     wrap_at: Option<f32>,
     add: impl FnOnce(&mut Form),
 ) -> usize {
+    form_part(ui, id, (advanced, Part::Whole, None), wrap_at, add).0
+}
+
+/// What a form shows: every row, or which of them; and, with its advanced
+/// ones open, those that have kept their places among the others (none
+/// yet: the changed ones do).
+type Showing = (bool, Part, Option<Vec<Asked>>);
+
+/// Returns how many rows it left out, and which advanced ones it didn't.
+fn form_part(
+    ui: &mut egui::Ui,
+    id: &str,
+    showing: Showing,
+    wrap_at: Option<f32>,
+    add: impl FnOnce(&mut Form),
+) -> (usize, Vec<Asked>) {
     // (The changed rows Basic showed last frame, and whether something is
     // in hand: see [`Form::advanced`].)
     let rows = ui.make_persistent_id(("form-rows-shown", id));
-    let was: Vec<usize> = ui.data(|d| d.get_temp(rows)).unwrap_or_default();
+    let was: Vec<Asked> = ui.data(|d| d.get_temp(rows)).unwrap_or_default();
     let in_hand = ui.ctx().egui_is_using_pointer() || ui.memory(|m| m.focused().is_some());
-    let (left_out, shown) = form_rows(ui, id, advanced, was, in_hand, wrap_at, add);
-    ui.data_mut(|d| d.insert_temp(rows, shown));
-    left_out
+    let w = if wrap_at.is_some() { ui.available_width() } else { f32::INFINITY };
+    let (left_out, shown) =
+        fitted(ui, w, |ui| {
+            form_rows(ui, id, showing, was, in_hand, wrap_at, add)
+        });
+    ui.data_mut(|d| d.insert_temp(rows, shown.clone()));
+    (left_out, shown)
 }
 
 fn form_rows(
     ui: &mut egui::Ui,
     id: &str,
-    advanced: bool,
-    was: Vec<usize>,
+    (advanced, part, placed): Showing,
+    was: Vec<Asked>,
     in_hand: bool,
     wrap_at: Option<f32>,
     add: impl FnOnce(&mut Form),
-) -> (usize, Vec<usize>) {
+) -> (usize, Vec<Asked>) {
     let cell_ids = ui.make_persistent_id(("form-cell-heights", id));
     if narrow(ui) {
         return ui
             .vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = space::XS;
+                let label_w = narrow_label_w(ui);
                 let mut f = Form {
                     ui,
-                    stacked: true,
+                    tight: Some(label_w),
                     all: advanced,
+                    part,
+                    heading: None,
+                    group: None,
                     mark: false,
                     left_out: 0,
-                    asked: 0,
+                    placed,
                     was,
                     in_hand,
                     shown: Vec::new(),
@@ -533,11 +958,14 @@ fn form_rows(
         .show(ui, |ui| {
             let mut f = Form {
                 ui,
-                stacked: false,
+                tight: None,
                 all: advanced,
+                    part,
+                    heading: None,
+                    group: None,
                 mark: false,
                 left_out: 0,
-                asked: 0,
+                placed,
                 was,
                 in_hand,
                 shown: Vec::new(),
@@ -554,25 +982,75 @@ fn form_rows(
 
 pub const LABEL_W: f32 = 84.0;
 
+/// The labels' column at its narrowest, in a narrow panel.
+const NARROW_LABEL_W: f32 = 58.0;
+
+/// How wide a narrow panel's labels' column is (`ui` the whole panel's):
+/// its values' starts [`space::XS`] after it.
+pub fn narrow_label_w(ui: &egui::Ui) -> f32 {
+    (ui.available_width() * 0.34).clamp(NARROW_LABEL_W, LABEL_W)
+}
+
+/// Before a row's first icon button, in a narrow panel: the icon itself,
+/// not the room around it, starts where the other rows' values do.
+pub fn icons_flush(ui: &mut egui::Ui) {
+    ui.add_space(-(PANEL_ICON * 0.22));
+}
+
+/// The room a [`named_number`]'s name takes, its number after it.
+pub const NUMBER_NAME_W: f32 = 13.0;
+
+/// A number with its name, a letter or so, before it, `w` wide in all: so
+/// that those over one another line up.
+pub fn named_number(ui: &mut egui::Ui, w: f32, name: &str, field: egui::DragValue) -> Response {
+    let size = Vec2::new(w, ui.spacing().interact_size.y);
+    let row = egui::Layout::left_to_right(egui::Align::Center);
+    ui.allocate_ui_with_layout(size, row, |ui| {
+        ui.set_min_width(w);
+        ui.spacing_mut().item_spacing.x = 3.0;
+        if !name.is_empty() {
+            // (Letters aren't all as wide: the numbers start together.)
+            let text = egui::RichText::new(name).size(11.0).color(pal_ui(ui).secondary);
+            let start = ui.cursor().left();
+            ui.label(text);
+            let gap = start + NUMBER_NAME_W - ui.cursor().left();
+            if gap > 0.0 {
+                ui.add_space(gap);
+            }
+        }
+        number(ui, field)
+    })
+    .inner
+}
+
 pub struct Form<'a> {
     pub ui: &'a mut egui::Ui,
-    /// Each label over its controls (a narrow panel), not beside them.
-    stacked: bool,
+    /// In a narrow panel, how wide the labels' column is: every row is one
+    /// line, its label and its controls cut short to fit.
+    tight: Option<f32>,
     /// Every row shows (Advanced), not only the basic ones.
     all: bool,
+    /// Which rows are being drawn.
+    part: Part,
+    /// A group's heading, drawn before the first of its rows there is.
+    heading: Option<String>,
+    /// The group being drawn: its label, how many rows it had last time,
+    /// and how many it's had so far.
+    group: Option<(String, usize, usize)>,
     /// The next row is an advanced one shown in Basic because it's been
     /// changed: its label says so.
     mark: bool,
     /// Advanced rows left out.
     left_out: usize,
-    /// How many times [`Form::advanced`] has been asked, this frame.
-    asked: usize,
-    /// Which of those askings Basic showed a row for last frame, whether
-    /// a control is in hand (the pointer down on one, or one typed in),
-    /// and which it shows this frame.
-    was: Vec<usize>,
+    /// With the advanced rows open, those among the others: see
+    /// [`Showing`].
+    placed: Option<Vec<Asked>>,
+    /// Which advanced rows Basic showed last frame, whether a control is
+    /// in hand (the pointer down on one, or one typed in), and which it
+    /// shows this frame.
+    was: Vec<Asked>,
     in_hand: bool,
-    shown: Vec<usize>,
+    shown: Vec<Asked>,
     /// Where rows wrap (a panel's edge), or nowhere.
     wrap_at: Option<f32>,
     /// The wrapping cells there have been, this frame: each one's name (its
@@ -587,6 +1065,22 @@ pub struct Form<'a> {
     cell_ids: egui::Id,
 }
 
+/// What the dot by a changed advanced setting means.
+fn changed_tip() -> &'static str {
+    zigzag::i18n::tr(
+        "An advanced setting, shown because it's been changed. Reset to Defaults puts it back.",
+    )
+}
+
+/// The dot by a changed advanced setting's label, which says what it is
+/// when it, or a little round it, is pointed at.
+fn changed_dot(ui: &egui::Ui, at: Pos2) {
+    ui.painter().circle_filled(at, 2.5, pal_ui(ui).accent);
+    let near = Rect::from_center_size(at, Vec2::new(16.0, 22.0));
+    let id = ui.next_auto_id().with("changed-dot");
+    ui.interact(near, id, Sense::hover()).on_hover_text(changed_tip());
+}
+
 impl Form<'_> {
     /// Whether to show an advanced row (or rows): always in Advanced; in
     /// Basic only when `changed` from what the fabric would do, so that
@@ -596,14 +1090,23 @@ impl Form<'_> {
     /// A row that's showing stays while a control is in hand: dragged
     /// through the value it had before it was changed (a slider across
     /// its default), it would otherwise go from under the pointer.
+    ///
+    /// Where they're folded away, see [`Advanced::Folded`].
+    #[track_caller]
     pub fn advanced(&mut self, changed: bool) -> bool {
         if self.all {
             return true;
         }
-        let k = self.asked;
-        self.asked += 1;
-        let show = changed || (self.in_hand && self.was.contains(&k));
-        self.mark = show;
+        let k = std::panic::Location::caller();
+        let show = match &self.placed {
+            // (Those that aren't among the others. They've no dots, all
+            // of them being advanced.)
+            Some(above) if self.part == Part::Advanced => return !above.contains(&k),
+            Some(placed) => placed.contains(&k),
+            None => changed || (self.in_hand && self.was.contains(&k)),
+        };
+        // (One that's been put back can keep its place, without its dot.)
+        self.mark = show && changed;
         if show {
             self.shown.push(k);
         } else {
@@ -612,50 +1115,81 @@ impl Form<'_> {
         show
     }
 
+    /// Whether to show rows that are always there: not while the advanced
+    /// ones below them are drawn.
+    pub fn basic(&self) -> bool {
+        self.part != Part::Advanced
+    }
+
+    /// Whether to show a row few designs need: in the Compact layout it's
+    /// one of the advanced ones, shown when it's `changed`; otherwise it's
+    /// always there.
+    #[track_caller]
+    pub fn rare(&mut self, changed: bool) -> bool {
+        if !compact(self.ui.ctx()) || self.part == Part::Whole {
+            return self.basic();
+        }
+        let show = self.advanced(changed);
+        // (No dot: it isn't always one that Reset to Defaults puts back.)
+        self.mark = false;
+        show
+    }
+
     /// One row: a right-aligned label and whatever `add` puts next to it.
     /// Returns the label's id so controls can be `labelled_by` it.
+    /// (What in it has no name of its own has `label`: a number's only
+    /// name is its unit, which it may not show.)
     pub fn row<R>(&mut self, label: &str, add: impl FnOnce(&mut egui::Ui, egui::Id) -> R) -> R {
         let p = pal_ui(self.ui);
         let marked = std::mem::take(&mut self.mark);
-        if self.stacked {
-            // The name on a line of its own, the controls under it (as
-            // many lines as they take), then a little room.
-            let l = self
-                .ui
-                .horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = space::XS;
-                    if marked {
-                        let (dot, _) = ui.allocate_exact_size(Vec2::splat(6.0), Sense::hover());
-                        ui.painter().circle_filled(dot.center(), 2.5, p.accent);
-                    }
-                    ui.label(egui::RichText::new(label).size(11.0).color(p.secondary))
-                })
-                .inner;
-            let l = if marked {
-                l.on_hover_text(zigzag::i18n::tr(
-                    "An advanced setting, shown because it's been changed. Reset to Defaults puts it back.",
-                ))
-            } else {
-                l
-            };
-            let r = self.ui.horizontal_wrapped(|ui| add(ui, l.id)).inner;
-            self.ui.add_space(space::XS);
-            return r;
+        if let Some(w) = self.tight {
+            return tight_line(self.ui, |ui| {
+                let l = ui
+                    .allocate_ui_with_layout(
+                        Vec2::new(w, 22.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_min_size(Vec2::new(w, 22.0));
+                            if marked {
+                                let (dot, _) = ui.allocate_exact_size(Vec2::splat(6.0), Sense::hover());
+                                changed_dot(ui, dot.center());
+                            }
+                            let text = egui::RichText::new(label).size(11.0).color(p.secondary);
+                            ui.add(egui::Label::new(text).truncate())
+                        },
+                    )
+                    .inner;
+                let l = if marked {
+                    l.on_hover_text(changed_tip())
+                } else {
+                    l
+                };
+                ui.label_inputs_by(l.id, |ui| add(ui, l.id))
+            });
         }
         let put_label = |ui: &mut egui::Ui| {
             ui.allocate_ui_with_layout(
                 Vec2::new(LABEL_W, 22.0),
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
-                    let l = ui.label(egui::RichText::new(label).color(p.secondary));
+                    let text = egui::Label::new(egui::RichText::new(label).color(p.secondary));
+                    // (Within its column, and clear of its dot.)
+                    let l = if snug(ui) {
+                        let w = LABEL_W - if marked { 6.0 + space::S } else { 0.0 };
+                        ui.scope(|ui| {
+                            ui.set_max_width(w);
+                            ui.add(text.truncate())
+                        })
+                        .inner
+                    } else {
+                        ui.add(text)
+                    };
                     if marked {
                         // (A dot before the label: an advanced setting,
                         // changed.)
                         let (dot, _) = ui.allocate_exact_size(Vec2::splat(6.0), Sense::hover());
-                        ui.painter().circle_filled(dot.center(), 2.5, p.accent);
-                        l.on_hover_text(zigzag::i18n::tr(
-                            "An advanced setting, shown because it's been changed. Reset to Defaults puts it back.",
-                        ))
+                        changed_dot(ui, dot.center());
+                        l.on_hover_text(changed_tip())
                     } else {
                         l
                     }
@@ -670,7 +1204,9 @@ impl Form<'_> {
         let tall = self
             .wrap_at
             .and_then(|_| self.ui.data(|d| d.get_temp::<f32>(key)))
-            .filter(|&h| h > 22.0 + 1.0);
+            // (One line of icons is a little taller than the label, which
+            // is halfway down it.)
+            .filter(|&h| h > PANEL_ICON + 1.0);
         let l = match tall {
             Some(h) => {
                 self.ui
@@ -684,16 +1220,92 @@ impl Form<'_> {
             None => put_label(self.ui),
         };
         let r = match self.wrap_at {
-            Some(right) => self.wrapping_cell(right, key, |ui| add(ui, l.id)),
-            None => self.ui.horizontal(|ui| add(ui, l.id)).inner,
+            Some(right) if snug(self.ui) => self.cell(right, key, false, |ui| {
+                ui.spacing_mut().item_spacing.x = space::XS;
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                ui.label_inputs_by(l.id, |ui| add(ui, l.id))
+            }),
+            Some(right) => self.cell(right, key, true, |ui| ui.label_inputs_by(l.id, |ui| add(ui, l.id))),
+            None => self.ui.horizontal(|ui| ui.label_inputs_by(l.id, |ui| add(ui, l.id))).inner,
         };
         self.ui.end_row();
         r
     }
 
+    /// Rows that belong together and whose controls say what they are
+    /// (checkboxes, a row of icons): [`Form::item`]s. In a narrow panel
+    /// they're under `label`, set in from it, unless there's only one (and
+    /// it isn't all the group is: it has a label of its own), which is a
+    /// row like any other; otherwise each has its own.
+    pub fn group<R>(&mut self, label: &str, add: impl FnOnce(&mut Self) -> R) -> R {
+        self.heading = self.tight.is_some().then(|| label.to_string());
+        let key = self.cell_key(egui::Id::unique(("group", label)));
+        let had = self.ui.data(|d| d.get_temp::<usize>(key));
+        self.group = Some((label.to_string(), had.unwrap_or(0), 0));
+        let r = add(self);
+        self.heading = None;
+        let has = self.group.take().map_or(0, |g| g.2);
+        if had != Some(has) {
+            self.ui.data_mut(|d| d.insert_temp(key, has));
+            if self.tight.is_some() && (has == 1 || had == Some(1)) {
+                // (Drawn again before it's seen.)
+                self.ui.ctx().request_discard("a group's rows came or went");
+            }
+        }
+        r
+    }
+
+    /// One row of a [`Form::group`]; `label` is its own, where there's
+    /// room for it.
+    pub fn item<R>(&mut self, label: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        let mut alone = false;
+        if let Some((name, had, so_far)) = &mut self.group {
+            *so_far += 1;
+            alone = *had == 1 && name != label;
+        }
+        if self.tight.is_none() || alone {
+            return self.row(label, |ui, _| add(ui));
+        }
+        let marked = std::mem::take(&mut self.mark);
+        let p = pal_ui(self.ui);
+        if let Some(heading) = self.heading.take() {
+            tight_line(self.ui, |ui| {
+                ui.set_min_height(22.0);
+                let text = egui::RichText::new(heading).size(11.0).color(p.secondary);
+                ui.add(egui::Label::new(text).truncate());
+            });
+        }
+        tight_line(self.ui, |ui| {
+            // (An advanced setting's dot is in the room it's set in by.)
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let (dot, _) = ui.allocate_exact_size(Vec2::new(space::S, 22.0), Sense::hover());
+            ui.spacing_mut().item_spacing.x = space::XS;
+            if marked {
+                changed_dot(ui, dot.left_center() + Vec2::new(2.5, 0.0));
+            }
+            add(ui)
+        })
+    }
+
+    /// In a narrow panel, a divider between the rows before it and after.
+    pub fn narrow_break(&mut self) {
+        if self.tight.is_some() {
+            section_break(self.ui);
+        }
+    }
+
+    /// A line of controls that keeps to the form's columns itself (see
+    /// [`narrow_label_w`]); with its label where there's room for it.
+    pub fn columns<R>(&mut self, label: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        if self.tight.is_none() {
+            return self.row(label, |ui, _| add(ui));
+        }
+        tight_line(self.ui, add)
+    }
+
     /// A full-width row without a label (notes, checkbox groups).
     pub fn wide(&mut self, add: impl FnOnce(&mut egui::Ui)) {
-        if self.stacked {
+        if self.tight.is_some() {
             self.ui.horizontal_wrapped(add);
             return;
         }
@@ -701,7 +1313,7 @@ impl Form<'_> {
         match self.wrap_at {
             Some(right) => {
                 let key = self.cell_key(egui::Id::unique(("wide", self.last_label)));
-                self.wrapping_cell(right, key, add);
+                self.cell(right, key, true, add);
             }
             None => {
                 self.ui.horizontal_wrapped(add);
@@ -727,16 +1339,18 @@ impl Form<'_> {
         self.cell_ids.with((name, nth))
     }
 
-    /// A row's controls, wrapping at `right` (a panel's edge). Placed as
+    /// A row's controls, up to `right` (a panel's edge), where they go on
+    /// to another line if they `wrap`. Placed as
     /// wide as the rest of the panel and as tall as they were last frame,
     /// said outright: a grid lays a cell out at its first line's height,
     /// centred in the row, and a cell that wraps to more lines would start
     /// low and run into the row under it. (On a grid's first frame its
     /// column is narrower than the panel, too.)
-    fn wrapping_cell<R>(
+    fn cell<R>(
         &mut self,
         right: f32,
         key: egui::Id,
+        wrap: bool,
         add: impl FnOnce(&mut egui::Ui) -> R,
     ) -> R {
         let w = (right - self.ui.cursor().left()).max(0.0);
@@ -746,12 +1360,16 @@ impl Form<'_> {
             .ui
             .allocate_ui_with_layout(
                 Vec2::new(w, was.unwrap_or(line)),
-                egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
+                egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(wrap),
                 |ui| {
                     // (Measured on its own, in a line's height: the cell is
                     // as tall as asked, and what's centred in it would move
                     // down with it.)
-                    let first = Rect::from_min_size(ui.max_rect().min, Vec2::new(w, line));
+                    // (One line of icons is as tall as they are, from its
+                    // start: what's before the first of them is level with
+                    // it, not with where a line of text would be.)
+                    let one = was.filter(|&h| h <= PANEL_ICON + 1.0).unwrap_or(line);
+                    let first = Rect::from_min_size(ui.max_rect().min, Vec2::new(w, one));
                     let r = ui.scope_builder(egui::UiBuilder::new().max_rect(first), add);
                     (r.inner, r.response.rect.height())
                 },
@@ -767,6 +1385,16 @@ impl Form<'_> {
     }
 }
 
+/// A narrow panel's row: one line, what doesn't fit cut short with "…".
+fn tight_line<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = space::XS;
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+        add(ui)
+    })
+    .inner
+}
+
 /// Slider plus an editable value field, for a setting that falls back to a
 /// default until changed. Returns the slider's response.
 #[allow(clippy::too_many_arguments)]
@@ -780,20 +1408,33 @@ pub fn value_row(
     step: f64,
     tip: &str,
 ) -> Response {
+    value_row_of(f, label, value, default, range, suffix, step, tip, false).0
+}
+
+/// [`value_row`], `mixed` while the selected objects have different values
+/// of it. Whether it was set then, too, if only to what `value` was.
+#[allow(clippy::too_many_arguments)]
+pub fn value_row_of(
+    f: &mut Form,
+    label: &str,
+    value: &mut Option<f64>,
+    default: f64,
+    range: std::ops::RangeInclusive<f64>,
+    suffix: &str,
+    step: f64,
+    tip: &str,
+    mixed: bool,
+) -> (Response, bool) {
     f.row(label, |ui, lid| {
         let shown = value.unwrap_or((default / step).round() * step);
         let mut v = shown;
         // (Wide enough for what the value is now: a control narrower than
         // its value would pull the value in just by being shown.)
         let range = range.start().min(shown)..=range.end().max(shown);
-        ui.spacing_mut().slider_width = slider_w(ui, 100.0);
-        let r = ui
-            .add(
-                egui::Slider::new(&mut v, range.clone())
-                    .show_value(false)
-                    .step_by(step),
-            )
-            .labelled_by(lid);
+        let suffix = unit(ui, suffix);
+        let more = if suffix.len() > 2 { UNIT_W } else { 0.0 };
+        ui.spacing_mut().slider_width = slider_w(ui, 100.0, more);
+        let r = slider_of(ui, &mut v, mixed, range.clone(), step).labelled_by(lid);
         let r = if tip.is_empty() {
             r
         } else {
@@ -806,13 +1447,9 @@ pub fn value_row(
         } else {
             2
         };
-        let field = ui.add(
-            egui::DragValue::new(&mut v)
-                .range(range)
-                .speed(step)
-                .fixed_decimals(decimals)
-                .suffix(suffix),
-        );
+        let (field, typed) = number_of(ui, &mut v, mixed, suffix, |d| {
+            d.range(range).speed(step).fixed_decimals(decimals)
+        });
         // Only a change someone made counts: the slider snaps to its steps,
         // and a value that isn't on one would be moved by being shown.
         let touched = r.dragged()
@@ -821,10 +1458,11 @@ pub fn value_row(
             || field.dragged()
             || field.has_focus()
             || field.lost_focus();
-        if (r.changed() || field.changed()) && touched && v != shown {
+        let set = mixed && (slid(&r) || typed);
+        if set || ((r.changed() || field.changed()) && touched && v != shown) {
             *value = Some(v);
         }
-        r
+        (r, set)
     })
 }
 
@@ -876,6 +1514,18 @@ pub fn segmented<T: PartialEq + Copy>(
     value: &mut T,
     options: &[(T, &str)],
 ) -> bool {
+    segmented_of(ui, id, value, options, false)
+}
+
+/// [`segmented`], none of them on while it's `mixed`: then choosing any
+/// counts, `value`'s own too.
+pub fn segmented_of<T: PartialEq + Copy>(
+    ui: &mut egui::Ui,
+    id: &str,
+    value: &mut T,
+    options: &[(T, &str)],
+    mixed: bool,
+) -> bool {
     let p = pal_ui(ui);
     let font = FontId::proportional(12.0);
     let text: Vec<f32> = options
@@ -887,11 +1537,31 @@ pub fn segmented<T: PartialEq + Copy>(
                 .x
         })
         .collect();
-    // Room either side of each label; less in a narrow panel, to fit it.
+    // Room either side of each label; less in a panel with less room, to
+    // fit it, and where it still doesn't fit, a menu instead.
     let mut pad = 22.0;
-    if narrow(ui) && !options.is_empty() {
+    if panel_w(ui).is_finite() && !options.is_empty() {
         let room = ui.available_width() - 4.0 - text.iter().sum::<f32>();
-        pad = (room / options.len() as f32).clamp(8.0, 22.0);
+        pad = (room / options.len() as f32).min(22.0);
+        if pad < 8.0 {
+            let was = *value;
+            let mut changed = false;
+            let now = options.iter().find(|o| o.0 == was && !mixed).map_or(MIXED, |o| o.1);
+            egui::ComboBox::from_id_salt(id)
+                .selected_text(value_text(ui, now))
+                .width(ui.available_width())
+                .truncate()
+                .show_value(ui, |ui| {
+                    for (v, label) in options {
+                        let on = !mixed && *v == was;
+                        if ui.selectable_label(on, *label).clicked() && !on {
+                            *value = *v;
+                            changed = true;
+                        }
+                    }
+                });
+            return changed;
+        }
     }
     let widths: Vec<f32> = text.iter().map(|t| t + pad).collect();
     let total: f32 = widths.iter().sum::<f32>() + 4.0;
@@ -910,7 +1580,7 @@ pub fn segmented<T: PartialEq + Copy>(
             Vec2::new(*w, rect.height() - 4.0),
         );
         let resp = ui.interact(r, ui.make_persistent_id((id, k)), Sense::click());
-        let on = *value == *v;
+        let on = !mixed && *value == *v;
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, *label));
         if on {
             let sel = if p.dark {
@@ -988,13 +1658,84 @@ pub fn hline(ui: &mut egui::Ui) {
         .hline(r.x_range(), r.center().y, Stroke::new(1.0, p.separator));
 }
 
-/// Rounded "callout" box (tips, issues inside a panel).
-pub fn callout(ui: &mut egui::Ui, color: Color32, icon: Icon, text: &str) {
-    let p = pal_ui(ui);
+fn callout_frame(p: &Pal, color: Color32) -> egui::Frame {
     egui::Frame::new()
         .fill(color.gamma_multiply(if p.dark { 0.18 } else { 0.12 }))
         .corner_radius(6)
         .inner_margin(Margin::symmetric(space::S as i8, space::XS as i8 + 2))
+}
+
+/// The most lines of a [`callout_brief`] there are until it's clicked.
+const BRIEF_LINES: usize = 2;
+
+/// A [`callout`] of what a check says (see `checks::brief`): where that's
+/// more than a couple of lines, only what it's about, till it's clicked
+/// for the rest, and again to put that away. `id`: what it's of, and which
+/// it is.
+pub fn callout_brief(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    color: Color32,
+    icon: Icon,
+    text: &str,
+) {
+    const ICON: f32 = 14.0;
+    const CHEVRON: f32 = 9.0;
+    let p = pal_ui(ui);
+    let frame = callout_frame(&p, color);
+    let gap = ui.spacing().item_spacing.x;
+    let room = ui.available_width() - frame.total_margin().sum().x - ICON - gap;
+    let lay = |ui: &egui::Ui, text: &str, w: f32, most: usize| {
+        let font = FontId::proportional(12.0);
+        let mut job = egui::text::LayoutJob::simple(text.into(), font, p.text, w.max(20.0));
+        job.wrap.max_rows = most;
+        ui.painter().layout_job(job)
+    };
+    if lay(ui, text, room, usize::MAX).rows.len() <= BRIEF_LINES {
+        return callout(ui, color, icon, text);
+    }
+    let id = ui.make_persistent_id(("callout", id));
+    let open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let w = room - CHEVRON - gap;
+    let galley = if open {
+        lay(ui, text, w, usize::MAX)
+    } else {
+        lay(ui, &zigzag::checks::brief(text), w, BRIEF_LINES)
+    };
+    let said = galley.text().to_string();
+    let rect = frame
+        .show(ui, |ui| {
+            let size = Vec2::new(ui.available_width(), galley.size().y.max(ICON));
+            let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+            let mark = Rect::from_min_size(r.min, Vec2::splat(ICON));
+            icons::paint(ui.painter(), mark, icon, color);
+            let at = Pos2::new(mark.right() + gap, r.top());
+            ui.painter().galley(at, galley, p.text);
+        })
+        .response
+        .rect;
+    let r = ui
+        .interact(rect, id.with("click"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, &said));
+    let ink = if r.hovered() || r.has_focus() { p.text } else { p.secondary };
+    let mid = Pos2::new(
+        rect.right() - space::S - CHEVRON / 2.0,
+        rect.top() + space::XS + 2.0 + ICON / 2.0,
+    );
+    let dy = if open { -2.0 } else { 2.0 };
+    let half = CHEVRON / 2.0;
+    let points = [(-half, -dy), (0.0, dy), (half, -dy)].map(|(x, y)| mid + Vec2::new(x, y));
+    ui.painter().add(egui::Shape::line(points.to_vec(), Stroke::new(1.3, ink)));
+    if r.clicked() {
+        ui.data_mut(|d| d.insert_temp(id, !open));
+    }
+}
+
+/// Rounded "callout" box (tips, issues inside a panel).
+pub fn callout(ui: &mut egui::Ui, color: Color32, icon: Icon, text: &str) {
+    let p = pal_ui(ui);
+    callout_frame(&p, color)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_top(|ui| {

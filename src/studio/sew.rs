@@ -302,6 +302,16 @@ fn needle_movable(st: Status) -> bool {
     )
 }
 
+/// How long the status bar says a connection was lost (seconds).
+const LOST_S: f64 = 30.0;
+
+/// How long it says what a connected machine that's at rest is waiting
+/// for (seconds): that it needs homing, or is ready.
+const REST_S: f64 = 10.0;
+
+/// How long what it says takes to close (seconds).
+const CLOSE_S: f64 = 0.25;
+
 fn headline(s: &Snapshot) -> String {
     match &s.link {
         Link::Connected => {
@@ -632,7 +642,7 @@ impl Studio {
             show_jumps: false,
             limit: usize::MAX,
             thread_mm: 0.4,
-            view: self.view_tools.stitch_view,
+            view: self.view_tools.stitch_view.of_stitches(),
             background: self.doc.settings.cloth,
             moving: None,
             copy: false,
@@ -1502,7 +1512,7 @@ impl Studio {
         let s = self.machine.snapshot();
         self.machine_attention(&s);
         let p = pal_ui(ui);
-        let attention = matches!(
+        let needed = matches!(
             s.status,
             Some(
                 Status::WaitingForColorChange
@@ -1513,6 +1523,11 @@ impl Studio {
                     | Status::ReadyToSew
             )
         ) || protocol::error_help(s.error).is_some_and(|h| !h.informational);
+        let open = self.said_open(ui, &s, needed);
+        let lost = matches!(s.link, Link::Lost(_));
+        let lost_shown = lost && open > 0.0;
+        // (Not from what was last heard, once it's as if never connected.)
+        let attention = needed && (lost_shown || !lost);
         let (ink, text, frac) = match &s.link {
             Link::Connected => {
                 let frac = self.machine.ours(&s).and_then(|sent| {
@@ -1551,11 +1566,15 @@ impl Studio {
                 (ink, Some(text), frac.or(s.upload))
             }
             Link::Searching => (p.secondary, Some(tr("Connecting…").to_string()), None),
-            Link::Lost(_) => (p.error, Some(tr("Connection lost").to_string()), None),
+            Link::Lost(_) if lost_shown => {
+                (p.error, Some(tr("Connection lost").to_string()), None)
+            }
             Link::NotPaired => (p.warning, Some(tr("Not paired").to_string()), None),
             _ => (p.secondary, None, None),
         };
-        let galley = text.map(|t| {
+        // (Closed, it's in the tooltip.)
+        let closed = text.clone().filter(|_| open == 0.0);
+        let galley = text.filter(|_| open > 0.0).map(|t| {
             ui.painter()
                 .layout_no_wrap(t, egui::FontId::proportional(11.5), ink)
         });
@@ -1564,7 +1583,7 @@ impl Studio {
         let dot_w = if s.link == Link::Connected { 8.0 } else { 0.0 };
         let w = 26.0
             + dot_w
-            + galley.as_ref().map(|g| g.size().x + 6.0).unwrap_or(0.0)
+            + galley.as_ref().map_or(0.0, |g| (g.size().x + 6.0) * open)
             + if bar_w > 0.0 { bar_w + 8.0 } else { 0.0 };
         let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 22.0), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Skitch status")));
@@ -1608,8 +1627,15 @@ impl Studio {
         let mut x = r.left() + 26.0 + dot_w;
         if let Some(g) = galley {
             let gw = g.size().x;
-            ui.painter()
-                .galley(Pos2::new(x, r.center().y - g.size().y / 2.0), g, ink);
+            let at = Pos2::new(x, r.center().y - g.size().y / 2.0);
+            if open < 1.0 {
+                // Closing: cut off at the edge that's coming in, and fading.
+                let mut p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+                p.multiply_opacity(open);
+                p.galley(at, g, ink);
+            } else {
+                ui.painter().galley(at, g, ink);
+            }
             x += gw + 8.0;
         }
         if let Some(f) = frac {
@@ -1633,11 +1659,60 @@ impl Studio {
         let tip = match &s.link {
             Link::Off => tr("Skitch: not connected. Click to connect."),
             _ if self.machine.open => tr("Minimize the Skitch window"),
+            Link::Lost(_) if !lost_shown => tr("Skitch: not connected. Click to connect."),
             _ => tr("Show the Skitch window"),
+        };
+        let tip = match closed {
+            Some(said) => format!("{said}\n{tip}"),
+            None => tip.to_string(),
         };
         if resp.on_hover_text(tip).clicked() {
             self.toggle_machine_window();
         }
+    }
+
+    /// How far open what the status bar says of the machine is, 1 to 0.
+    /// A connected machine that's at rest is said to be for `REST_S`, and a
+    /// lost connection for `LOST_S`; then it closes, to the icon alone (the
+    /// window still says). Anything else stays, and so does what needs you
+    /// (`needed`), and a connection lost partway through a job, until
+    /// there's another try at it: the machine can be sewing with nothing
+    /// following it.
+    fn said_open(&mut self, ui: &egui::Ui, s: &Snapshot, needed: bool) -> f32 {
+        let (what, shown_for) = match &s.link {
+            Link::Lost(_) if !s.status.is_some_and(crate::machine::mid_job) => {
+                ((true, None), LOST_S)
+            }
+            Link::Connected
+                if !needed
+                    && s.upload.is_none()
+                    && matches!(s.status, None | Some(Status::Initial | Status::Idle)) =>
+            {
+                ((false, s.status), REST_S)
+            }
+            _ => {
+                self.machine.said = None;
+                return 1.0;
+            }
+        };
+        let now = ui.input(|i| i.time);
+        let since = match self.machine.said {
+            Some((same, since)) if same == what => since,
+            _ => now,
+        };
+        self.machine.said = Some((what, since));
+        let left = shown_for - (now - since);
+        if left > 0.0 {
+            // (Nothing else need draw a frame when it's time.)
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(left));
+            return 1.0;
+        }
+        let closing = (-left / CLOSE_S).min(1.0) as f32;
+        if closing < 1.0 {
+            ui.ctx().request_repaint();
+        }
+        1.0 - egui::emath::easing::cubic_out(closing)
     }
 
     /// Bring the window back when the machine starts needing you.
@@ -1903,6 +1978,99 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
     use zigzag::machine::sim::{Sim, SimConfig};
+
+    /// A lost connection is said in the status bar for a while, then the
+    /// machine's as any that isn't connected; but not partway through a
+    /// job, and afresh each time.
+    #[test]
+    fn a_lost_connection_is_said_for_a_while() {
+        let (mut h, _sim) = studio(SimConfig::default());
+        let width = |h: &Harness<'_, Studio>| h.get_by_label("Skitch status").rect().width();
+        let set = |h: &mut Harness<'_, Studio>, link: Link, status: Option<Status>| {
+            {
+                let mut s = h.state().machine.shared.lock().unwrap();
+                s.link = link;
+                s.status = status;
+            }
+            h.run_steps(2);
+        };
+        // (A quarter of a second a step.)
+        let wait = |h: &mut Harness<'_, Studio>, s: f64| h.run_steps((s * 4.0) as usize);
+        let lost = || Link::Lost("gone".into());
+        let icon = width(&h);
+        for _ in 0..2 {
+            set(&mut h, lost(), Some(Status::Idle));
+            assert!(width(&h) > icon + 40.0, "it's said");
+            wait(&mut h, LOST_S - 5.0);
+            assert!(width(&h) > icon + 40.0, "for a while");
+            wait(&mut h, 10.0);
+            assert_eq!(width(&h), icon, "then it's just the icon");
+            // The window still has it, to reconnect.
+            assert!(matches!(h.state().machine.snapshot().link, Link::Lost(_)));
+            set(&mut h, Link::Connected, Some(Status::Idle));
+        }
+        for st in [Status::Sewing, Status::WaitingForColorChange, Status::MaskTracing] {
+            set(&mut h, lost(), Some(st));
+            wait(&mut h, LOST_S + 10.0);
+            assert!(width(&h) > icon + 40.0, "{st:?}: it may be sewing still");
+            set(&mut h, Link::Off, None);
+            assert_eq!(width(&h), icon);
+        }
+    }
+
+    /// A machine at rest says so for a while, then closes to its icon and
+    /// dot, narrower bit by bit; afresh when it's in another state. What's
+    /// going on, or needs you, stays.
+    #[test]
+    fn a_machine_at_rest_says_so_for_a_while() {
+        let (mut h, _sim) = studio(SimConfig::default());
+        let width = |h: &Harness<'_, Studio>| h.get_by_label("Skitch status").rect().width();
+        let set = |h: &mut Harness<'_, Studio>, status: Option<Status>, error: u8| {
+            {
+                let mut s = h.state().machine.shared.lock().unwrap();
+                s.link = Link::Connected;
+                s.status = status;
+                s.error = error;
+            }
+            h.run_steps(2);
+        };
+        let wait = |h: &mut Harness<'_, Studio>, s: f64| h.run_steps((s * 4.0) as usize);
+        let none = protocol::NO_ERROR;
+        // (With the dot that says it's connected.)
+        let icon = width(&h) + 8.0;
+        for st in [Some(Status::Initial), Some(Status::Idle), None, Some(Status::Initial)] {
+            set(&mut h, st, none);
+            let said = width(&h);
+            assert!(said > icon + 20.0, "{st:?}: it's said");
+            wait(&mut h, REST_S - 2.0);
+            assert_eq!(width(&h), said, "{st:?}: for a while");
+            wait(&mut h, 4.0);
+            assert_eq!(width(&h), icon, "{st:?}: then it's just the icon");
+        }
+        // Partway closed.
+        set(&mut h, Some(Status::Idle), none);
+        let said = width(&h);
+        let now = h.ctx.input(|i| i.time);
+        h.state_mut().machine.said.as_mut().unwrap().1 = now - REST_S + 0.15;
+        h.run_steps(1);
+        let closing = width(&h);
+        assert!(closing > icon && closing < said, "{icon} < {closing} < {said}");
+        for st in [
+            Status::Sewing,
+            Status::Paused,
+            Status::ReadyToSew,
+            Status::WaitingForColorChange,
+            Status::Complete,
+        ] {
+            set(&mut h, Some(st), none);
+            wait(&mut h, REST_S + 5.0);
+            assert!(width(&h) > icon + 20.0, "{st:?}: stays");
+        }
+        // (At rest, but for a fault.)
+        set(&mut h, Some(Status::Idle), 0x00);
+        wait(&mut h, REST_S + 5.0);
+        assert!(width(&h) > icon + 20.0, "a fault stays");
+    }
 
     fn studio(sim: SimConfig) -> (Harness<'static, Studio>, Sim) {
         let path =

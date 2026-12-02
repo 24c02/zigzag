@@ -5,15 +5,15 @@
 //! flies out beside the strip. Panels can also be collapsed, hidden, and
 //! shown again from the Window menu. The layout is remembered.
 
-use crate::app::{Studio, Tool};
+use crate::app::{Mixed, Setting, Studio, Tool};
 use crate::commands::Flag;
 use crate::icons::{self, Icon};
-use crate::theme::{self, Form, callout, caption, form_for, icon_button, pal_ui, value_row};
+use crate::theme::{self, Advanced, Form, ShowValue as _, caption, form_for, icon_button, pal_ui, value_row};
 use crate::widgets::*;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use zigzag::checks::Level;
 use zigzag::design;
-use zigzag::params::{FABRICS, Join, Kind, Params, defaults, underlay};
+use zigzag::params::{FABRICS, Join, Kind, Params, defaults, fill_underlay, underlay};
 use zigzag::i18n::{tr, trc};
 use zigzag::svg::Geometry;
 use zigzag::{tr, trn};
@@ -51,6 +51,8 @@ pub struct PlannedAfter {
     /// The object sewn next, where the thread's cut between the two
     /// (uid to uid): its Trim Before is the same cut, shown on this row.
     cut_by: std::collections::HashMap<usize, usize>,
+    /// The object sewn next in its block (uid to uid), cut or not.
+    next: std::collections::HashMap<usize, usize>,
 }
 
 /// A color block kept in the order it's listed, for when a cut, a stop or
@@ -246,16 +248,22 @@ pub fn divider(ui: &mut egui::Ui) {
 pub const FLOAT_W: f32 = 300.0;
 
 /// A layer's name in its row, inside `rect`: a name too long for it ends
-/// in "…" rather than being cut off mid-letter.
-fn row_name(painter: &egui::Painter, rect: Rect, name: &str, color: Color32) {
-    row_name_as(painter, rect, name, color, false);
+/// in "…" rather than being cut off mid-letter. Whether it was.
+fn row_name(painter: &egui::Painter, rect: Rect, name: &str, color: Color32) -> bool {
+    row_name_as(painter, rect, name, color, false)
 }
 
 /// A row's name, struck through for what's hidden (a block of the
 /// Sequence that isn't sewn).
-fn row_name_as(painter: &egui::Painter, rect: Rect, name: &str, color: Color32, struck: bool) {
+fn row_name_as(
+    painter: &egui::Painter,
+    rect: Rect,
+    name: &str,
+    color: Color32,
+    struck: bool,
+) -> bool {
     if rect.width() <= 0.0 {
-        return;
+        return true;
     }
     let mut job = egui::text::LayoutJob::simple_singleline(
         name.to_string(),
@@ -270,7 +278,9 @@ fn row_name_as(painter: &egui::Painter, rect: Rect, name: &str, color: Color32, 
     job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
     let galley = painter.layout_job(job);
     let at = Pos2::new(rect.left(), rect.center().y - galley.size().y / 2.0);
+    let cut = galley.elided;
     painter.galley(at, galley, color);
+    cut
 }
 
 /// Whether this is a touch screen, where nothing is hovered to find a
@@ -424,8 +434,17 @@ pub struct DockUi {
     /// whatever is in it: the Stitch panel.
     body_fixed: bool,
     /// How tall the docked Stitch panel's body is with all of a fill's
-    /// settings in it, as last laid out (none yet: `STITCH_H`).
-    stitch_fill_h: Option<f32>,
+    /// settings in it, as last laid out (none yet: `STITCH_H`): with its
+    /// advanced ones put away, and with them showing.
+    stitch_fill_h: [Option<f32>; 2],
+    /// The layout those are for (Compact, narrow), and what they were in
+    /// the others: a fill's settings are laid out again in each.
+    stitch_fill_key: (bool, bool),
+    stitch_fill_kept: std::collections::HashMap<(bool, bool), [Option<f32>; 2]>,
+    /// More (or Less: it's open) for the foot of the scrolling panel
+    /// being drawn, and which panels had one there last frame.
+    foot_more: Option<(&'static str, bool)>,
+    had_foot: [bool; N],
     /// What the Layers panel's body has besides its list (its buttons, its
     /// padding), as last drawn.
     layers_overhead: [f32; 2],
@@ -436,7 +455,7 @@ pub struct DockUi {
     natural: [f32; N],
     /// A panel's bottom edge being dragged: whose, and its body's height
     /// when the drag began.
-    height_drag: Option<(PanelId, f32)>,
+    height_drag: Option<(PanelId, f32, Option<f32>)>,
     /// The Layers rows' pictures of their objects.
     pub(crate) thumbs: crate::thumbs::Thumbs,
     /// Height of each dock column (for sizing the Layers list).
@@ -572,6 +591,9 @@ pub struct DockState {
     /// canvas or pick another tool (its menu's Auto-Hide); the
     /// Agent button brings it back. On by default.
     pub agent_auto_hide: bool,
+    /// The AI features are off (see `ai`): there's no Agent panel, however
+    /// it was left. That's kept for when they're on, and this isn't saved.
+    pub without_agent: bool,
     /// Where each panel lives.
     pub place: [Place; N],
     /// Panel order within the docks.
@@ -619,6 +641,8 @@ const PANEL_MIN_H: f32 = 48.0;
 /// The docked Stitch panel's height until a fill's settings have been laid
 /// out and measured (`DockUi::stitch_fill_h`): about what they come to.
 const STITCH_H: f32 = 444.0;
+/// How tall the place for More is, under a panel that scrolls.
+const FOOT_H: f32 = theme::MORE_H + theme::space::XS;
 /// How much of a docked panel's bottom edge takes hold of its height.
 const PANEL_EDGE: f32 = 5.0;
 /// A panel dragged to within this of all that's in it takes all of it.
@@ -652,6 +676,7 @@ impl Default for DockState {
             stitch_types_collapse: true,
             stitch_order: Vec::new(),
             agent_auto_hide: true,
+            without_agent: false,
             units: Default::default(),
             place: ALL.map(default_place),
             order: ALL.to_vec(),
@@ -924,15 +949,22 @@ impl DockState {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(path, serde_json::to_string_pretty(&v).unwrap_or_default());
+        let _ = zigzag::safe_write::write(path, serde_json::to_string_pretty(&v).unwrap_or_default().as_bytes());
     }
 }
 
 impl DockState {
     pub fn visible(&self, p: PanelId) -> bool {
-        !self.hidden[p.index()]
+        !self.hidden[p.index()] && !self.lacks(p)
+    }
+    /// Whether there's no panel `p` to show at all.
+    fn lacks(&self, p: PanelId) -> bool {
+        p == PanelId::Agent && self.without_agent
     }
     pub fn toggle(&mut self, p: PanelId) {
+        if self.lacks(p) {
+            return;
+        }
         let i = p.index();
         self.hidden[i] = !self.hidden[i];
         if !self.hidden[i] {
@@ -1009,7 +1041,10 @@ impl DockState {
         for q in moving {
             self.tab_of[q.index()] = Some(lead);
             self.place[q.index()] = self.place[lead.index()];
-            self.hidden[q.index()] = false;
+            // (Not a panel there isn't: that's as it was left.)
+            if !self.lacks(q) {
+                self.hidden[q.index()] = false;
+            }
             // Tabs follow their lead in the order.
             self.order.retain(|&x| x != q);
             let after = self
@@ -1042,22 +1077,28 @@ impl DockState {
         }
     }
 
-    /// Back to the standard layout (Window › Reset Panels).
+    /// Back to the standard layout (Window › Reset Panels). The Agent
+    /// panel goes back to its place too, but isn't opened, or closed.
     pub fn reset_layout(&mut self) {
         let path = self.path.take();
         let (show_palette, units) = (self.show_palette, self.units);
         let (layers_sewing_order, agent_auto_hide) = (self.layers_sewing_order, self.agent_auto_hide);
+        let without_agent = self.without_agent;
         let stitch_types_collapse = self.stitch_types_collapse;
         let sequence_commands = self.sequence_commands;
         let layers_commands = self.layers_commands;
+        let mut hidden = DockState::default().hidden;
+        hidden[PanelId::Agent.index()] = self.hidden[PanelId::Agent.index()];
         *self = DockState {
             path,
+            hidden,
             show_palette,
             layers_sewing_order,
             sequence_commands,
             layers_commands,
             stitch_types_collapse,
             agent_auto_hide,
+            without_agent,
             units,
             ..DockState::default()
         };
@@ -1069,6 +1110,9 @@ impl DockState {
     /// Show panel `p` open: unhidden, its group expanded with it in front,
     /// its dock on.
     pub fn reveal(&mut self, p: PanelId) {
+        if self.lacks(p) {
+            return;
+        }
         let lead = self.lead_of(p);
         self.hidden[p.index()] = false;
         self.collapsed[lead.index()] = false;
@@ -1334,7 +1378,10 @@ impl Studio {
                 p.secondary,
             );
             job.wrap = egui::text::TextWrapping::truncate_at_width(room);
-            let g = if galley.size().x > room {
+            // (With room for hardly a letter, it's left to the hover text.)
+            let g = if room < 24.0 {
+                painter.layout_no_wrap(String::new(), egui::FontId::proportional(12.0), p.secondary)
+            } else if galley.size().x > room {
                 painter.layout_job(job)
             } else {
                 galley
@@ -1585,6 +1632,14 @@ impl Studio {
                             ui.close();
                         }
                     }
+                    if ui
+                        .button(tr("Turn Off AI Features"))
+                        .on_hover_text(crate::ai::about_off())
+                        .clicked()
+                    {
+                        self.turn_off_ai(&ui.ctx().clone());
+                        ui.close();
+                    }
                     ui.separator();
                 }
                 if id == PanelId::Objects {
@@ -1723,6 +1778,17 @@ impl Studio {
                     ui.close();
                 }
                 ui.separator();
+                // (Every panel's, as it is in Settings: not this one's.)
+                if menu_toggle(ui, &mut self.prefs.compact, tr("Compact Layout"))
+                    .on_hover_text(tr(
+                        "Compact has slimmer bars, and panels that fit a narrow dock, leaving more of the window to your design.",
+                    ))
+                    .clicked()
+                {
+                    self.prefs.save();
+                    ui.close();
+                }
+                ui.separator();
                 if ui.button(tr("Hide Panel")).clicked() {
                     self.dock.toggle(id);
                     self.dock_ui.flyout = None;
@@ -1750,8 +1816,9 @@ impl Studio {
                 egui::Frame::new()
                     .inner_margin(theme::pad())
                     .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        body(s, ui);
+                        let w = ui.available_width();
+                        ui.set_width(w);
+                        theme::fitted(ui, w, |ui| body(s, ui));
                     });
             };
             match scroll {
@@ -1763,13 +1830,18 @@ impl Studio {
                     // (A panel held at one height is that tall whatever
                     // is in it, and scrolls with the wheel for the rest.)
                     let fixed = self.dock_ui.body_fixed;
+                    // (More isn't scrolled away: it's under what is.)
+                    let k = key.index();
+                    let foot = if self.dock_ui.had_foot[k] { FOOT_H } else { 0.0 };
+                    let h = (h - foot).max(0.0);
                     let least = if self.dock_ui.in_window {
                         64.0
                     } else if fixed {
                         h
                     } else {
-                        h.min(self.dock_ui.natural[key.index()])
+                        h.min((self.dock_ui.natural[k] - foot).max(0.0))
                     };
+                    self.dock_ui.foot_more = None;
                     let out = egui::ScrollArea::vertical()
                         .id_salt(("panel-body", key))
                         .max_height(h)
@@ -1783,7 +1855,27 @@ impl Studio {
                         })
                         .auto_shrink([false, !fixed])
                         .show(ui, |ui| padded(self, ui));
-                    self.dock_ui.natural[key.index()] = out.content_size.y;
+                    let more = self.dock_ui.foot_more.take();
+                    if let Some((panel, open)) = more {
+                        let size = Vec2::new(ui.available_width(), FOOT_H);
+                        let (foot, _) = ui.allocate_exact_size(size, Sense::hover());
+                        let at = foot.shrink2(Vec2::new(theme::space::M, 0.0));
+                        let clicked = ui
+                            .scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
+                                theme::more_button(ui, open)
+                            })
+                            .inner;
+                        if clicked {
+                            self.prefs.set_fold(&format!("more-{panel}"), !open);
+                        }
+                    }
+                    if more.is_some() != self.dock_ui.had_foot[k] {
+                        // (Not shown at the wrong height: laid out again.)
+                        self.dock_ui.had_foot[k] = more.is_some();
+                        ui.ctx().request_discard("a panel's More");
+                    }
+                    let foot = if more.is_some() { FOOT_H } else { 0.0 };
+                    self.dock_ui.natural[k] = out.content_size.y + foot;
                 }
                 None => padded(self, ui),
             }
@@ -1806,14 +1898,16 @@ impl Studio {
                     && !self.group_shown(p).is_empty()
             })
             .collect();
-        // Lettering comes to the top of its dock while text is selected,
-        // as Illustrator brings the Character panel forward: its settings
-        // aren't buried under the others.
+        // Lettering comes up its dock while text is selected, as
+        // Illustrator brings the Character panel forward: its settings
+        // aren't buried under the others. Layers, at the top, stays there:
+        // Lettering's under it. (One that's been put above it stays too.)
         if let Some(k) = v.iter().position(|&p| p == PanelId::Lettering)
             && k > 0
         {
             let l = v.remove(k);
-            v.insert(0, l);
+            let layers = self.group_shown(v[0]).contains(&PanelId::Objects);
+            v.insert(usize::from(layers), l);
         }
         v
     }
@@ -1833,6 +1927,25 @@ impl Studio {
             .into_iter()
             .flat_map(|l| self.group_shown(l))
             .collect()
+    }
+
+    /// The icons in a place's strip, each with the panels it's for: one
+    /// each, but Layers and Sequence, whose icons are the same, have one
+    /// between them while they're tabs of one group.
+    fn icons_in(&self, place: Place) -> Vec<Vec<PanelId>> {
+        let pair = [PanelId::Objects, PanelId::Sequence];
+        let mut icons: Vec<Vec<PanelId>> = Vec::new();
+        for id in self.panels_flat_in(place) {
+            let lead = self.dock.lead_of(id);
+            let with = icons.iter_mut().find(|of| {
+                pair.contains(&id) && pair.contains(&of[0]) && self.dock.lead_of(of[0]) == lead
+            });
+            match with {
+                Some(of) => of.push(id),
+                None => icons.push(vec![id]),
+            }
+        }
+        icons
     }
 
     /// Lettering only shows with lettering selected.
@@ -2011,6 +2124,12 @@ impl Studio {
                     let (Some(s), Some(block)) = (self.doc.shapes.get(i), d.blocks.get(b)) else {
                         continue;
                     };
+                    let then = d.stitch_shapes[b][r].get(k + 1).or_else(|| {
+                        d.stitch_shapes[b].get(r + 1).and_then(|spans| spans.first())
+                    });
+                    if let Some(to) = then.and_then(|span| self.doc.shapes.get(span.1)) {
+                        made.next.insert(s.uid, to.uid);
+                    }
                     if d.stitch_shapes[b][r].get(k + 1).is_some() {
                         made.sewn.insert(s.uid);
                     } else if let Some(next) = block.runs.get(r + 1) {
@@ -2036,6 +2155,46 @@ impl Studio {
             self.dock_ui.planned_after = Some((self.replans, std::rc::Rc::new(made)));
         }
         self.dock_ui.planned_after.as_ref().map(|c| c.1.clone()).unwrap_or_default()
+    }
+
+    /// The object the thread goes on to from `i` by a route of its own
+    /// (`via`, drawn on the canvas, kept with the object it goes to):
+    /// where there's one, it's sewn, so it's a run that's been set. None
+    /// where it doesn't count, the thread being cut or the machine
+    /// stopped between them.
+    fn routed_next(&mut self, i: usize) -> Option<usize> {
+        let j = self.route_kept(i)?;
+        let p = &self.doc.shapes[i].params;
+        (p.trim != Some(true)
+            && p.stop != Some(true)
+            && self.doc.shapes[j].params.trim_before != Some(true))
+        .then_some(j)
+    }
+
+    /// What's sewn after what is another document's now (one opened, or
+    /// another tab in front): none of it is this one's, though the same
+    /// numbers name its objects.
+    pub(crate) fn forget_planned_after(&mut self) {
+        self.dock_ui.planned_after = None;
+    }
+
+    /// [`Self::route_kept`], to take the route off: only while the plan
+    /// is the document's. What was sewn after `i` before an edit may be
+    /// another object now, whose route isn't this one's to take.
+    fn route_to_take_off(&mut self, i: usize) -> Option<usize> {
+        self.plan_is_current().then(|| self.route_kept(i)).flatten()
+    }
+
+    /// The object sewn after `i` that has a route from it, whether it's
+    /// sewn by that or cut: what's chosen for after `i` takes its place.
+    fn route_kept(&mut self, i: usize) -> Option<usize> {
+        let uid = self.doc.shapes.get(i)?.uid;
+        let next = *self.planned_after().next.get(&uid)?;
+        self.doc
+            .shapes
+            .iter()
+            .position(|s| s.uid == next)
+            .filter(|&j| self.doc.shapes[j].params.via.is_some())
     }
 
     /// The objects ZigZag cuts the thread after without being told to (by
@@ -2070,6 +2229,18 @@ impl Studio {
     /// rows' place for a cut, a stop or a join.
     fn commands_room(&self, id: PanelId) -> f32 {
         if matches!(id, PanelId::Objects | PanelId::Sequence) { COMMANDS_W } else { 0.0 }
+    }
+
+    /// How wide panel `id` is out of the docks, floating or opened from its
+    /// icon: in the Compact layout, as the right dock starts, so what's in
+    /// it is fitted as it is there. (Not the Agent's conversation.)
+    fn window_w(&self, id: PanelId) -> f32 {
+        let agent = id == PanelId::Agent || self.group_shown(id).contains(&PanelId::Agent);
+        if self.prefs.compact && !agent {
+            crate::app::RIGHT_DOCK_NARROWEST
+        } else {
+            float_w(id) + self.commands_room(id)
+        }
     }
 
     /// Always Show Trims, in the Layers and the Sequence panels' menus
@@ -2126,14 +2297,41 @@ impl Studio {
         // settings), and a panel that grew and shrank with it would move
         // every panel under it at each click on a layer. It scrolls for
         // what doesn't fit, and stands open under what's shorter.
-        // (With nothing selected it has a line to say so, and is as tall
-        // as that: the panels under it are in reach, as they were.)
-        let fixed = id == PanelId::Stitch && docked && self.sel_index().is_some();
+        // (With nothing selected, or objects of several stitch types, it
+        // has no settings, and is as tall as what it has: the panels under
+        // it are in reach, not below a big empty space.)
+        // (One height with its advanced settings put away and another with
+        // them showing, as they are now: More changes it once drawn.)
+        let rows_shown = self.stitch_rows_shown();
+        let fixed = id == PanelId::Stitch
+            && docked
+            && self.sel_index().is_some()
+            && !self.several_kinds();
+        if id == PanelId::Stitch && docked {
+            // (As wide as its settings will be: see `theme::fitted`.)
+            let w = ui.available_width() - theme::pad().sum().x;
+            let key = (self.prefs.compact, w < theme::NARROW_W);
+            let d = &mut self.dock_ui;
+            if d.stitch_fill_key != key {
+                // (Not measured in this one yet: as they were, until a
+                // fill's selected, rather than a height for neither.)
+                let was = d.stitch_fill_h;
+                d.stitch_fill_kept.insert(d.stitch_fill_key, was);
+                d.stitch_fill_key = key;
+                d.stitch_fill_h = d.stitch_fill_kept.get(&key).copied().unwrap_or(was);
+            }
+        }
         let set = if fixed {
             // (Its own height if its edge was dragged; else a fill's
             // settings exactly, as they were last laid out: no bar to
             // scroll a fill's by a few points.)
-            Some(set.unwrap_or(self.dock_ui.stitch_fill_h.unwrap_or(STITCH_H)))
+            // (With the advanced ones put away, no fill's yet: no taller
+            // than what's in it, or it would stand open above More.)
+            let usual = match self.dock_ui.natural[lead.index()] {
+                now if rows_shown == 0 && now > 0.0 => STITCH_H.min((now + PANEL_EDGE).ceil() + 1.0),
+                _ => STITCH_H,
+            };
+            Some(set.unwrap_or(self.dock_ui.stitch_fill_h[rows_shown].unwrap_or(usual)))
         } else {
             // (A height no less than what's in a panel of settings holds
             // nothing in: it's as tall as that, as if no height were set.)
@@ -2215,17 +2413,18 @@ impl Studio {
             {
                 let all = (self.dock_ui.natural[lead.index()] + PANEL_EDGE).ceil() + 1.0;
                 if all > PANEL_MIN_H {
-                    self.dock_ui.stitch_fill_h = Some(all);
+                    self.dock_ui.stitch_fill_h[rows_shown] = Some(all);
                 }
             }
-            self.panel_edge(ui, lead, id, r, set);
+            self.panel_edge(ui, lead, id, r, set, fixed);
         }
     }
 
     /// The bottom edge of a docked panel (`lead`'s group, `front` showing,
     /// drawn in `r`): drag it for the panel's height, double-click it to
     /// have the panel as tall as what's in it again (the Stitch panel, as
-    /// tall as it is to begin with). (After VectorCraft's
+    /// tall as it is to begin with). `fixed`: it's held at its height,
+    /// whatever's in it. (After VectorCraft's
     /// dividers between docked panels; here the dock scrolls as a whole,
     /// so the panels below move rather than give way.)
     fn panel_edge(
@@ -2235,6 +2434,7 @@ impl Studio {
         front: PanelId,
         r: Rect,
         set: Option<f32>,
+        fixed: bool,
     ) {
         let k = lead.index();
         let open = egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -2279,9 +2479,9 @@ impl Studio {
             );
         }
         if resp.drag_started() {
-            self.dock_ui.height_drag = Some((lead, body_h));
+            self.dock_ui.height_drag = Some((lead, body_h, self.dock.heights[k]));
         }
-        if let Some((whose, from)) = self.dock_ui.height_drag
+        if let Some((whose, from, was)) = self.dock_ui.height_drag
             && whose == lead
         {
             if resp.dragged() {
@@ -2298,7 +2498,7 @@ impl Studio {
                 // growing with what's in it).
                 // (The Stitch panel, held at one height: any height, as
                 // a list has, with all of what's in it now to snap to.)
-                self.dock.heights[k] = if list || front == PanelId::Stitch {
+                self.dock.heights[k] = if list || fixed {
                     let full = if list {
                         // (Of the list in front: Layers', or the Sequence's.)
                         let of = usize::from(front == PanelId::Sequence);
@@ -2313,7 +2513,9 @@ impl Studio {
                         want.clamp(PANEL_MIN_H, most.max(PANEL_MIN_H))
                     })
                 } else if want >= self.dock_ui.natural[k] - PANEL_SNAP {
-                    None
+                    // (The Stitch panel with no settings in it: a height
+                    // that's for when it has them, as it was.)
+                    was.filter(|h| front == PanelId::Stitch && *h + 1.0 >= self.dock_ui.natural[k])
                 } else {
                     Some(want.max(PANEL_MIN_H))
                 };
@@ -2373,13 +2575,16 @@ impl Studio {
             ui.vertical_centered(|ui| {
                 ui.spacing_mut().item_spacing.y = theme::space::XS;
                 ui.add_space(theme::space::S);
-                for id in self.panels_flat_in(side) {
-                    let on = self.dock_ui.flyout == Some(id);
+                for of in self.icons_in(side) {
+                    let id = of[0];
+                    let lead = self.dock.lead_of(id);
+                    let on = self.dock_ui.flyout.is_some_and(|f| of.contains(&f));
+                    let name = of.iter().map(|q| tr(q.title())).collect::<Vec<_>>().join(" · ");
                     // Click for the flyout; drag to move the panel elsewhere.
                     let (rect, r) =
                         ui.allocate_exact_size(Vec2::splat(30.0), Sense::click_and_drag());
                     r.widget_info(|| {
-                        egui::WidgetInfo::selected(egui::Role::Button, true, on, tr(id.title()))
+                        egui::WidgetInfo::selected(egui::Role::Button, true, on, &name)
                     });
                     let bg = if on {
                         Some(if p.dark {
@@ -2404,17 +2609,23 @@ impl Studio {
                         id.icon(),
                         if on { p.accent } else { p.secondary },
                     );
-                    self.dock_ui.drawn.push((side, id, rect));
+                    // (For each of its panels: a flyout opens beside its own.)
+                    self.dock_ui.drawn.extend(of.iter().map(|&q| (side, q, rect)));
                     if r.drag_started_by(egui::PointerButton::Primary)
                         && let Some(at) = ui.input(|i| i.pointer.press_origin())
                     {
-                        self.begin_panel_drag(id, rect, at, false);
+                        // (Two panels' icon takes them both, with their group.)
+                        let whole = of.len() > 1;
+                        self.begin_panel_drag(if whole { lead } else { id }, rect, at, whole);
                     }
-                    if r.on_hover_text(tr(id.title())).clicked() {
-                        self.dock_ui.flyout = if on { None } else { Some(id) };
-                        // A tab opens with its group, itself in front.
-                        let lead = self.dock.lead_of(id);
-                        self.dock.active[lead.index()] = Some(id);
+                    if r.on_hover_text(&name).clicked() {
+                        // A tab opens with its group, itself in front (of
+                        // two with one icon, the one that was last).
+                        let front = self.dock.active[lead.index()]
+                            .filter(|a| of.contains(a))
+                            .unwrap_or(id);
+                        self.dock_ui.flyout = if on { None } else { Some(front) };
+                        self.dock.active[lead.index()] = Some(front);
                     }
                 }
             });
@@ -2543,7 +2754,7 @@ impl Studio {
                         .inner_margin(egui::Margin::ZERO)
                         .corner_radius(8)
                         .show(ui, |ui| {
-                            ui.set_width(float_w(id) + self.commands_room(id));
+                            ui.set_width(self.window_w(id));
                             ui.spacing_mut().item_spacing.y = 0.0;
                             // Its body scrolls under its header, short of
                             // the window's top (it's placed by its bottom). (Not the Agent's: its
@@ -2632,7 +2843,7 @@ impl Studio {
                     .inner_margin(egui::Margin::ZERO)
                     .corner_radius(8)
                     .show(ui, |ui| {
-                        ui.set_width(float_w(id) + self.commands_room(id));
+                        ui.set_width(self.window_w(id));
                         // All the height it may take, not just last frame's
                         // (an area's room is the size it was): it shrinks to
                         // what's in it, and grows when that does, as a panel
@@ -2795,7 +3006,7 @@ impl Studio {
                         .floating_rect(pos, d)
                         .map_or(pos - d.grab, |r| r.left_bottom());
                 } else {
-                    let r = Rect::from_min_size(pos - d.grab, Vec2::new(FLOAT_W, 26.0));
+                    let r = Rect::from_min_size(pos - d.grab, Vec2::new(self.window_w(d.id), 26.0));
                     painter.rect_filled(r, 6.0, pal.accent.gamma_multiply(0.25));
                     painter.rect_stroke(
                         r,
@@ -3332,10 +3543,11 @@ impl Studio {
 
     /// A bar's name: the machine's number for its block and its thread
     /// (for an object that sews several, the numbers and the threads).
-    fn bar_name(&self, bar: &Bar) -> String {
+    /// `short`: without the threads' own numbers.
+    fn bar_name(&self, bar: &Bar, short: bool) -> String {
         let thread = |c: [u8; 3]| {
             let (_, name, number) = crate::threads::named(self.view_tools.brand, c);
-            crate::threads::label(name, number)
+            crate::threads::label(name, number.filter(|_| !short))
         };
         let (Some((a, b)), Some(c)) = (bar.at, bar.color) else {
             // (A hidden block is its thread's still.)
@@ -3642,8 +3854,13 @@ impl Studio {
             self.image_placements().into_iter().rev().collect::<Vec<_>>()
         };
         let row_count = rows.len() + images.len();
+        // (Most designs have no route drawn by hand: then no row has one
+        // to look up, each frame, among all the objects.)
+        let any_route = self.doc.shapes.iter().any(|s| s.params.via.is_some());
         // A letter's row: what's said of the thread after it.
         let mut letter_cmd: Option<(usize, usize, Option<zigzag::params::Link>)> = None;
+        // A stitch type picked from a row's bar, and for which objects.
+        let mut kind_cmd: Option<(Vec<usize>, Kind)> = None;
         let mut open_text: Option<usize> = None;
         // The list fills its dock when it's alone there; sharing, it's as
         // tall as its rows, up to a third of the dock (then it scrolls).
@@ -3665,8 +3882,9 @@ impl Studio {
                 }
             }
         };
+        let cols = RowCols::of(theme::compact(ui.ctx()) || theme::narrow(ui));
         let sel = self.sel_index();
-        let all_sel: std::collections::HashSet<usize> = self.sel_indices().into_iter().collect();
+        let mut all_sel: std::collections::HashSet<usize> = self.sel_indices().into_iter().collect();
         // Objects with a warning, found once rather than per row.
         let warned: std::collections::HashSet<usize> = self
             .issues
@@ -3692,9 +3910,8 @@ impl Studio {
         // Only the rows in view are laid out and painted (a traced design
         // has hundreds; each row is text, an icon and a hover check).
         const ROW: f32 = 26.0;
-        // The rows' pictures: on the cloth's color, checked again when the
-        // document or its plan changes, left alone during a drag.
-        let cloth = crate::canvas::color32(self.doc.settings.cloth);
+        // The rows' pictures: checked again when the document or its plan
+        // changes, left alone during a drag.
         let thumb_stamp = crate::thumbs::Stamp {
             rev: self.doc.rev(),
             plans: self.replans,
@@ -3725,15 +3942,11 @@ impl Studio {
         // dim marks (Show Commands).
         let cuts = self.planned_after();
         // A connection lit on the canvas (under the pointer, or in hand):
-        // lit here too, where it ends (before the object it leads to) and
-        // where it begins (after the one sewn before that).
-        let lit_to = self.route_hover.or(self.route_active);
-        let lit_from = lit_to.and_then(|uid| {
-            let i = self.doc.shapes.iter().position(|s| s.uid == uid)?;
-            let order = &self.design.sew_order;
-            let k = order.iter().position(|&j| j == i)?;
-            self.doc.shapes.get(*order.get(k.checked_sub(1)?)?).map(|s| s.uid)
-        });
+        // the objects at both its ends are marked here too (or the closed
+        // groups they're in), with a Run after the one it comes from.
+        let lit = self.route_ends;
+        let lit_from = lit.and_then(|l| l.0);
+        let at_end = |uid: usize| lit.is_some_and(|(from, to)| to == uid || from == Some(uid));
         let route_yellow = {
             let [r, g, b] = crate::tools::ROUTE_RGB;
             Color32::from_rgb(r, g, b)
@@ -3783,7 +3996,16 @@ impl Studio {
                         tr("No layers yet. Open or drop an SVG, add text, or draw with the pen."),
                     );
                 }
+                // The rows were listed from the document as it was. A row's
+                // menu can change it there and then (Delete, Remove Outline):
+                // the rows after it are of layers that may be gone, so
+                // they wait for the next frame's list.
+                let listed = (self.doc.rev(), self.doc.shapes.len(), self.redo_cleared);
                 for row_index in range {
+                    if (self.doc.rev(), self.doc.shapes.len(), self.redo_cleared) != listed {
+                        ui.ctx().request_repaint();
+                        break;
+                    }
                     if row_index >= rows.len() {
                         let image = &images[row_index - rows.len()];
                         let (rect, resp) = ui.allocate_exact_size(
@@ -3792,16 +4014,28 @@ impl Studio {
                         );
                         let selected = self.selected_images().contains(&image.id);
                         let painter = ui.painter();
-                        let body = row_body(rect);
-                        let gutter = gutter_flag(rect, resp.interact_pointer_pos());
-                        eye_and_lock(
-                            painter,
-                            rect,
-                            resp.hover_pos(),
+                        let body = cols.body(rect);
+                        let gutter = cols.flag(rect, resp.interact_pointer_pos());
+                        let thumb = Rect::from_center_size(
+                            Pos2::new(rect.left() + cols.gutter + cols.picture, rect.center().y),
+                            Vec2::splat(THUMB),
+                        );
+                        let badge = cols.badge(
+                            thumb,
+                            resp.interact_pointer_pos(),
                             image.hidden,
                             image.locked,
-                            &p,
                         );
+                        if !cols.compact {
+                            eye_and_lock(
+                                painter,
+                                rect,
+                                resp.hover_pos(),
+                                image.hidden,
+                                image.locked,
+                                &p,
+                            );
+                        }
                         if selected || resp.hovered() {
                             painter.rect_filled(
                                 body,
@@ -3816,22 +4050,72 @@ impl Studio {
                             p.secondary
                         };
                         let label = image.label.as_deref().unwrap_or_else(|| tr("Image"));
-                        let thumb = Rect::from_center_size(
-                            Pos2::new(rect.left() + GUTTER + 29., rect.center().y),
-                            Vec2::splat(THUMB),
-                        );
-                        self.paint_image_thumb(painter, thumb, image, cloth);
-                        icons::paint(
-                            painter,
-                            Rect::from_center_size(
-                                Pos2::new(rect.left() + GUTTER + 50., rect.center().y),
-                                Vec2::splat(13.),
-                            ),
-                            Icon::Page,
-                            fg2,
-                        );
+                        // (On white, as the layers' pictures are.)
+                        self.paint_image_thumb(painter, thumb, image, Color32::WHITE);
+                        if let Some(kind) = cols.kind {
+                            let at = Pos2::new(rect.left() + cols.gutter + kind, rect.center().y);
+                            crate::widgets::draw_reference_icon(painter, at, fg2);
+                        }
                         let mut right = rect.right() - 8.;
-                        if image.hidden {
+                        // Its menu, as a layer's.
+                        let more = cols
+                            .compact
+                            .then(|| {
+                                let id = ui.make_persistent_id(("image-menu", &image.id));
+                                row_menu_button(ui, rect, id, fg)
+                            })
+                            .flatten();
+                        // (In a compact row what's hidden or locked says so
+                        // over its picture, as a layer's does.)
+                        if cols.compact {
+                            paint_flags(
+                                painter,
+                                thumb,
+                                image.hidden,
+                                image.locked,
+                                resp.hover_pos(),
+                            );
+                            right -= compact_end(0.0, more.is_some());
+                        } else if !image.hidden {
+                            // Where a layer's count is, how strongly it's
+                            // drawn: a click sets it, locked or not.
+                            let galley = painter.layout_no_wrap(
+                                format!("{}%", self.image_percent(image)),
+                                egui::FontId::proportional(11.),
+                                fg2,
+                            );
+                            let size = galley.size();
+                            let at = Rect::from_min_max(
+                                Pos2::new(right - size.x - 4., rect.top() + 3.),
+                                Pos2::new(right + 4., rect.bottom() - 3.),
+                            );
+                            let id = ui.make_persistent_id(("image-opacity", &image.id));
+                            let chip = ui
+                                .interact(at, id, Sense::click())
+                                .on_hover_text(tr("Opacity"));
+                            chip.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::Role::Button,
+                                    true,
+                                    tr("Image opacity"),
+                                )
+                            });
+                            if chip.hovered() {
+                                painter.rect_filled(at, 5., fg.gamma_multiply(0.16));
+                            }
+                            painter.galley(
+                                Pos2::new(right - size.x, rect.center().y - size.y / 2.),
+                                galley,
+                                fg2,
+                            );
+                            right -= size.x + 6.;
+                            egui::Popup::menu(&chip)
+                                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                                .show(|ui| {
+                                    let ids = [image.id.clone()];
+                                    self.image_strength_slider(ui, image, &ids);
+                                });
+                        } else {
                             let galley = painter.layout_no_wrap(
                                 tr("hidden").into(),
                                 egui::FontId::proportional(11.),
@@ -3848,7 +4132,7 @@ impl Studio {
                         row_name(
                             painter,
                             Rect::from_min_max(
-                                Pos2::new(rect.left() + GUTTER + 62., rect.top()),
+                                Pos2::new(rect.left() + cols.gutter + cols.name, rect.top()),
                                 Pos2::new(right, rect.bottom()),
                             ),
                             label,
@@ -3885,26 +4169,37 @@ impl Studio {
                             );
                         }
                         if resp.clicked() {
-                            match gutter {
+                            match gutter.or(badge) {
                                 Some(flag) => {
                                     let lock = flag == Flag::Lock;
                                     let on = if lock { !image.locked } else { !image.hidden };
-                                    let ids = vec![image.id.clone()];
-                                    if let Err(e) =
-                                        self.structural(|d| d.image_flag(&ids, lock, on))
-                                    {
-                                        self.status = tr!("Couldn't change it: {error}", error = e);
-                                    }
-                                    if on {
-                                        self.layout.images.retain(|id| id != &image.id);
-                                    }
+                                    self.flag_images(&[image.id.clone()], lock, on);
                                 }
                                 None if !image.locked && !image.hidden => {
                                     self.select_image(image.id.clone(), toggle)
                                 }
                                 None => {}
                             }
+                        } else if !selected
+                            && gutter.is_none()
+                            && !image.locked
+                            && !image.hidden
+                            && (resp.secondary_clicked()
+                                || more.as_ref().is_some_and(|m| m.clicked()))
+                        {
+                            self.select_image(image.id.clone(), false);
                         }
+                        // (Open while its slider's dragged: its rows close
+                        // it themselves.)
+                        let stay = egui::PopupCloseBehavior::CloseOnClickOutside;
+                        if let Some(more) = &more {
+                            egui::Popup::menu(more)
+                                .close_behavior(stay)
+                                .show(|ui| scrolled(ui, |ui| self.image_menu_items(ui, image)));
+                        }
+                        egui::Popup::context_menu(&resp)
+                            .close_behavior(stay)
+                            .show(|ui| scrolled(ui, |ui| self.image_menu_items(ui, image)));
                         continue;
                     }
                     let row = &rows[row_index];
@@ -3928,16 +4223,21 @@ impl Studio {
                             // A color block is called by its number and its
                             // thread; a group by its name.
                             let name = match block {
-                                Some(bar) => self.bar_name(bar),
+                                Some(bar) => self.bar_name(bar, false),
                                 None => self.group_label(id),
                             };
-                            let indent = *depth as f32 * NEST + GUTTER;
+                            // (A thread without its number, for the room.)
+                            let shown_name = match block {
+                                Some(bar) if cols.compact => self.bar_name(bar, true),
+                                _ => name.clone(),
+                            };
+                            let indent = *depth as f32 * cols.nest + cols.gutter;
                             let (rect, resp) = ui.allocate_exact_size(
                                 Vec2::new(ui.available_width(), ROW),
                                 Sense::click_and_drag(),
                             );
-                            let body = row_body(rect);
-                            let gutter = gutter_flag(rect, resp.interact_pointer_pos());
+                            let body = cols.body(rect);
+                            let gutter = cols.flag(rect, resp.interact_pointer_pos());
                             // Dragged: the group's layers go (with the rest
                             // of the selection, when they're all in it).
                             if resp.drag_started_by(egui::PointerButton::Primary)
@@ -3985,12 +4285,12 @@ impl Studio {
                                     if q.y < rect.center().y {
                                         line(*first, rect.top(), rect.left() + indent, &None)
                                     } else if open {
-                                        line(*first, rect.bottom(), rect.left() + indent + NEST, &None)
+                                        line(*first, rect.bottom(), rect.left() + indent + cols.nest, &None)
                                     } else {
                                         line(*after, rect.bottom(), rect.left() + indent, &None)
                                     }
                                 } else if open && q.y >= rect.center().y {
-                                    line(above, rect.bottom(), rect.left() + indent + NEST, &inside)
+                                    line(above, rect.bottom(), rect.left() + indent + cols.nest, &inside)
                                 } else if open || q.y < rect.top() + third {
                                     line(above, rect.top(), rect.left() + indent, within)
                                 } else if q.y > rect.bottom() - third {
@@ -4002,14 +4302,22 @@ impl Studio {
                                     }
                                 });
                             }
-                            eye_and_lock(
-                                ui.painter(),
-                                rect,
-                                resp.hover_pos(),
+                            let (hidden, locked) = (
                                 self.flagged(members, Flag::Hide),
                                 self.flagged(members, Flag::Lock),
-                                &p,
                             );
+                            if !cols.compact {
+                                eye_and_lock(ui.painter(), rect, resp.hover_pos(), hidden, locked, &p);
+                            }
+                            // Its picture (a block's, its thread), and
+                            // whether a click is on the mark over it.
+                            let picture = Rect::from_center_size(
+                                Pos2::new(rect.left() + indent + cols.picture, rect.center().y),
+                                Vec2::splat(if block.is_some() { 14.0 } else { THUMB }),
+                            );
+                            let badge =
+                                cols.badge(picture, resp.interact_pointer_pos(), hidden, locked);
+                            let marked = cols.compact && (hidden || locked);
                             let open = *is_open;
                             let label = name;
                             let all = members.iter().all(|m| all_sel.contains(m));
@@ -4025,6 +4333,9 @@ impl Studio {
                             } else if some {
                                 painter.rect_filled(body, 5.0, p.accent.gamma_multiply(0.18));
                             }
+                            if !open && members.iter().any(|&m| at_end(self.doc.shapes[m].uid)) {
+                                paint_route_end(painter, body, route_yellow);
+                            }
                             let fg = if all { Color32::WHITE } else { p.text };
                             let fg2 = if all {
                                 Color32::from_white_alpha(200)
@@ -4032,7 +4343,7 @@ impl Studio {
                                 p.secondary
                             };
                             let chev = Rect::from_center_size(
-                                Pos2::new(rect.left() + indent + 10.0, rect.center().y),
+                                Pos2::new(rect.left() + indent + cols.arrow, rect.center().y),
                                 Vec2::splat(9.0),
                             );
                             icons::paint(
@@ -4056,7 +4367,7 @@ impl Studio {
                                 // The block's thread, as the Threads panel
                                 // shows it. A click on it changes it.
                                 let sw = Rect::from_center_size(
-                                    Pos2::new(rect.left() + indent + 29.0, rect.center().y),
+                                    Pos2::new(rect.left() + indent + cols.picture, rect.center().y),
                                     Vec2::splat(14.0),
                                 );
                                 if let Some(c) = color {
@@ -4066,13 +4377,19 @@ impl Studio {
                                     .interact(
                                         sw.expand(2.0),
                                         ui.make_persistent_id(("block-swatch", id)),
-                                        Sense::click(),
+                                        // (Under a mark, a click is the
+                                        // mark's: the row's to take.)
+                                        if marked { Sense::hover() } else { Sense::click() },
                                     )
-                                    .on_hover_text(tr("Change this block's thread"));
+                                    .on_hover_text(match (marked, hidden) {
+                                        (true, true) => tr("Show"),
+                                        (true, false) => tr("Unlock"),
+                                        _ => tr("Change this block's thread"),
+                                    });
                                 swr.widget_info(|| {
                                     egui::WidgetInfo::labeled(
                                         egui::Role::Button,
-                                        true,
+                                        !marked,
                                         tr!(
                                             "Thread of block {n}",
                                             n = at.map_or(String::new(), |(a, b)| {
@@ -4113,7 +4430,7 @@ impl Studio {
                                 self.dock_ui.thumbs.paint(
                                     painter,
                                     Rect::from_center_size(
-                                        Pos2::new(rect.left() + indent + 29.0, rect.center().y),
+                                        Pos2::new(rect.left() + indent + cols.picture, rect.center().y),
                                         Vec2::splat(THUMB),
                                     ),
                                     // (A row of its own for each run.)
@@ -4122,45 +4439,65 @@ impl Studio {
                                         part.first().map_or(0, |&m| self.doc.shapes[m].uid),
                                     ),
                                     &shown,
-                                    cloth,
                                     thumb_stamp,
                                     thumb_hold,
                                 );
                             }
-                            let painter = ui.painter();
                             let stitches: usize = part
                                 .iter()
                                 .map(|&m| self.design.per_shape.get(m).copied().unwrap_or(0))
                                 .sum();
                             let right = rect.right() - 8.0;
+                            let more = cols
+                                .compact
+                                .then(|| {
+                                    let id = ui.make_persistent_id(("row-menu", self.dock_ui.in_sequence, id, part.first()));
+                                    row_menu_button(ui, rect, id, fg)
+                                })
+                                .flatten();
+                            let painter = ui.painter();
                             let galley = painter.layout_no_wrap(
-                                fmt_int(stitches),
+                                if cols.compact {
+                                    // (No count: the Threads panel has it.)
+                                    String::new()
+                                } else {
+                                    fmt_int(stitches)
+                                },
                                 egui::FontId::proportional(11.0),
                                 fg2,
                             );
-                            let cw = galley.size().x;
-                            painter.galley(
-                                Pos2::new(right - cw, rect.center().y - galley.size().y / 2.0),
-                                galley,
-                                fg2,
-                            );
+                            let mut cw = galley.size().x + 6.0;
+                            if more.is_none() {
+                                painter.galley(
+                                    Pos2::new(right + 6.0 - cw, rect.center().y - galley.size().y / 2.0),
+                                    galley,
+                                    fg2,
+                                );
+                            }
+                            if cols.compact {
+                                cw = compact_end(0.0, more.is_some());
+                                paint_flags(painter, picture, hidden, locked, resp.hover_pos());
+                            }
                             let name_rect = Rect::from_min_max(
-                                Pos2::new(rect.left() + indent + 44.0, rect.top()),
-                                Pos2::new(right - cw - 6.0, rect.bottom()),
+                                Pos2::new(rect.left() + indent + cols.group_name, rect.top()),
+                                Pos2::new(right - cw, rect.bottom()),
                             );
                             // (Its name, or "Group" for one nobody named,
                             // as Illustrator has "<Group>". How many layers,
                             // and how many of them are under this row, is
                             // in its tooltip.)
                             let struck = block.is_some_and(|b| b.hid);
-                            row_name_as(painter, name_rect, &label, if struck { fg2 } else { fg }, struck);
+                            let quiet = struck || (cols.compact && hidden);
+                            row_name_as(painter, name_rect, &shown_name, if quiet { fg2 } else { fg }, struck);
                             let on_chevron = resp
                                 .interact_pointer_pos()
-                                .is_some_and(|q| q.x < rect.left() + indent + 18.0);
+                                .is_some_and(|q| q.x < rect.left() + indent + cols.arrow + 8.0);
                             if let Some(flag) = gutter {
                                 if resp.clicked() {
                                     flag_click = Some((members.clone(), flag, others));
                                 }
+                            } else if let Some(flag) = badge.filter(|_| resp.clicked()) {
+                                flag_click = Some((members.clone(), flag, false));
                             } else if (resp.clicked() && on_chevron) || resp.double_clicked() {
                                 if block.is_some() {
                                     if !self.dock_ui.closed_blocks.remove(id) {
@@ -4170,8 +4507,41 @@ impl Studio {
                                     // (This row: not the group's other runs.)
                                     self.toggle_run(id, m);
                                 }
-                            } else if resp.clicked() || (resp.secondary_clicked() && !all) {
-                                group_click = Some(members.clone());
+                            } else if resp.clicked() {
+                                let free: Vec<usize> =
+                                    members.iter().copied().filter(|&m| self.free(m)).collect();
+                                if !free.is_empty() {
+                                    group_click = Some(free);
+                                }
+                            } else if !all
+                                && (resp.secondary_clicked()
+                                    || more.as_ref().is_some_and(|m| m.clicked()))
+                            {
+                                // (With all that can be selected, selected
+                                // already, whatever else is stays so.)
+                                let free: Vec<usize> =
+                                    members.iter().copied().filter(|&m| self.free(m)).collect();
+                                if !free.iter().all(|m| all_sel.contains(m)) {
+                                    self.set_selection(&free);
+                                    all_sel = free.into_iter().collect();
+                                }
+                            }
+                            let menu = |ui: &mut egui::Ui, s: &mut Studio| {
+                                if cols.compact {
+                                    let of = menu_of(members, &all_sel);
+                                    s.row_menu_items(ui, &of, None, None);
+                                } else {
+                                    s.object_menu_items(ui);
+                                }
+                                // (In a compact row's, they're left to the
+                                // panel's menu.)
+                                if block.is_some() && !cols.compact {
+                                    ui.separator();
+                                    s.sequence_menu_items(ui);
+                                }
+                            };
+                            if let Some(more) = &more {
+                                egui::Popup::menu(more).show(|ui| scrolled(ui, |ui| menu(ui, self)));
                             }
                             resp.on_hover_text(if block.is_some() {
                                 trn!(
@@ -4200,10 +4570,10 @@ impl Studio {
                                 )
                             })
                             .context_menu(|ui| {
-                                self.object_menu_items(ui);
-                                if block.is_some() {
-                                    ui.separator();
-                                    self.sequence_menu_items(ui);
+                                if cols.compact {
+                                    scrolled(ui, |ui| menu(ui, self));
+                                } else {
+                                    menu(ui, self);
                                 }
                             });
                             continue;
@@ -4224,10 +4594,10 @@ impl Studio {
                             let (i, depth) = (*i, *depth);
                             let (rect, resp) = ui
                                 .allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::hover());
-                            let indent = depth as f32 * NEST + GUTTER;
+                            let indent = depth as f32 * cols.nest + cols.gutter;
                             let painter = ui.painter();
                             if resp.hovered() {
-                                painter.rect_filled(row_body(rect), 5.0, p.hover);
+                                painter.rect_filled(cols.body(rect), 5.0, p.hover);
                             }
                             let said = self.doc.shapes.get(i).and_then(|s| {
                                 s.params.letters.as_ref()?.iter().find(|l| l.0 == visit.glyph).map(|l| l.1)
@@ -4239,7 +4609,7 @@ impl Studio {
                             row_name(
                                 painter,
                                 Rect::from_min_max(
-                                    Pos2::new(rect.left() + indent + 30.0, rect.top()),
+                                    Pos2::new(rect.left() + indent + cols.letter, rect.top()),
                                     Pos2::new(slot.left() - 4.0, rect.bottom()),
                                 ),
                                 &visit.label,
@@ -4306,7 +4676,7 @@ impl Studio {
                             continue;
                         }
                     };
-                    let indent = depth as f32 * NEST + GUTTER;
+                    let indent = depth as f32 * cols.nest + cols.gutter;
                     let (kind, hidden, locked) = {
                         let s = &self.doc.shapes[i];
                         (
@@ -4354,7 +4724,7 @@ impl Studio {
                         let uid = self.doc.shapes[i].uid;
                         let open = self.dock_ui.open_texts.contains(&uid);
                         let at = Rect::from_center_size(
-                            Pos2::new(rect.left() + indent + 10.0, rect.center().y),
+                            Pos2::new(rect.left() + indent + cols.arrow, rect.center().y),
                             Vec2::splat(16.0),
                         );
                         let arrow = ui
@@ -4368,10 +4738,69 @@ impl Studio {
                             open_text = Some(uid);
                         }
                     }
+                    // Its stitch type, to pick another from a small bar
+                    // under it, as what the thread does after it is set.
+                    // (Not what's locked or hidden, as it can't be
+                    // selected. A compact row's is in its menu.)
+                    let kind_at = cols.kind.map(|x| {
+                        Rect::from_center_size(
+                            Pos2::new(rect.left() + indent + x, rect.center().y),
+                            Vec2::new(20.0, ROW - 4.0),
+                        )
+                    });
+                    let kind_place = kind_at.filter(|_| !hidden && !locked).map(|at| {
+                        // (Its own in each of Layers and Sequence: both can be
+                        // showing.)
+                        let id = ui
+                            .scope_id()
+                            .with(("stitch type", self.doc.shapes[i].uid, sequence));
+                        let r = ui.interact(at, id, Sense::click());
+                        r.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Stitch Type"))
+                        });
+                        r.on_hover_text(kind_label(kind))
+                    });
+                    let kind_open = kind_place.as_ref().is_some_and(|r| {
+                        egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(r))
+                    });
+                    let on_kind = kind_open || kind_place.as_ref().is_some_and(|r| r.hovered());
+                    if let Some(place) = &kind_place {
+                        let more = place.id.with("more");
+                        if !kind_open {
+                            // (Afresh, the next time it's opened.)
+                            ui.data_mut(|d| d.remove::<bool>(more));
+                        }
+                        egui::Popup::menu(place)
+                            .align(egui::RectAlign::BOTTOM)
+                            .gap(2.0)
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                            .frame(
+                                egui::Frame::popup(ui.style())
+                                    .corner_radius(9)
+                                    .inner_margin(egui::Margin::same(4)),
+                            )
+                            .show(|ui| {
+                                // (One of several selected: for them all.)
+                                let of = Some(self.subjects())
+                                    .filter(|of| of.contains(&i))
+                                    .unwrap_or_else(|| vec![i]);
+                                if let Some(k) = self.kind_bar(ui, &of, more) {
+                                    kind_cmd = Some((of, k));
+                                    ui.close();
+                                }
+                            });
+                    }
                     let painter = ui.painter();
-                    let body = row_body(rect);
-                    let gutter = gutter_flag(rect, resp.interact_pointer_pos());
-                    eye_and_lock(painter, rect, resp.hover_pos(), hidden, locked, &p);
+                    let body = cols.body(rect);
+                    let gutter = cols.flag(rect, resp.interact_pointer_pos());
+                    let picture = Rect::from_center_size(
+                        Pos2::new(rect.left() + indent + cols.picture, rect.center().y),
+                        Vec2::splat(THUMB),
+                    );
+                    let badge = cols.badge(picture, resp.interact_pointer_pos(), hidden, locked);
+                    if !cols.compact {
+                        eye_and_lock(painter, rect, resp.hover_pos(), hidden, locked, &p);
+                    }
                     if selected {
                         let c = if Some(i) == sel {
                             p.accent
@@ -4379,8 +4808,11 @@ impl Studio {
                             p.accent.gamma_multiply(0.55)
                         };
                         painter.rect_filled(body, 5.0, c);
-                    } else if resp.hovered() || self.hovered == Some(i) {
+                    } else if resp.hovered() || on_kind || self.hovered == Some(i) {
                         painter.rect_filled(body, 5.0, p.hover);
+                    }
+                    if at_end(self.doc.shapes[i].uid) {
+                        paint_route_end(painter, body, route_yellow);
                     }
                     let fg = if selected { Color32::WHITE } else { p.text };
                     let fg2 = if selected {
@@ -4402,20 +4834,21 @@ impl Studio {
                     self.dock_ui.thumbs.paint(
                         painter,
                         Rect::from_center_size(
-                            Pos2::new(rect.left() + indent + 29.0, rect.center().y),
+                            Pos2::new(rect.left() + indent + cols.picture, rect.center().y),
                             Vec2::splat(THUMB),
                         ),
                         crate::thumbs::Key::Shape(self.doc.shapes[i].uid),
                         &[&self.doc.shapes[i]],
-                        cloth,
                         thumb_stamp,
                         thumb_hold,
                     );
-                    let icon = Rect::from_center_size(
-                        Pos2::new(rect.left() + indent + 50.0, rect.center().y),
-                        Vec2::splat(13.0),
-                    );
-                    draw_kind_icon(painter, icon, kind, fg2);
+                    if let Some(at) = kind_at {
+                        if on_kind {
+                            painter.rect_filled(at.shrink2(Vec2::new(0.0, 1.0)), 5.0, p.hover);
+                        }
+                        let icon = Rect::from_center_size(at.center(), Vec2::splat(13.0));
+                        draw_kind_icon(painter, icon, kind, if on_kind { fg } else { fg2 });
+                    }
                     // (Off, or hidden: dimmed, and saying which.)
                     let name_color = if kind == Kind::Skip || hidden {
                         fg2
@@ -4423,7 +4856,12 @@ impl Studio {
                         fg
                     };
                     let right = rect.right() - 8.0;
-                    let count_text = if hidden {
+                    let count_text = if cols.compact && (hidden || kind != Kind::Skip) {
+                        // (No count: the Threads panel has it, and the
+                        // Stitch panel the selected object's. What's hidden
+                        // has an eye crossed out over its picture.)
+                        String::new()
+                    } else if hidden {
                         tr("hidden").to_string()
                     } else if kind == Kind::Skip {
                         tr("off").to_string()
@@ -4433,15 +4871,33 @@ impl Studio {
                     let galley =
                         painter.layout_no_wrap(count_text, egui::FontId::proportional(11.0), fg2);
                     let cw = galley.size().x;
-                    painter.galley(
-                        Pos2::new(right - cw, rect.center().y - galley.size().y / 2.0),
-                        galley,
-                        fg2,
-                    );
+                    let more = cols
+                        .compact
+                        .then(|| {
+                            let id = ui.make_persistent_id(("row-menu", self.dock_ui.in_sequence, self.doc.shapes[i].uid, depth));
+                            row_menu_button(ui, rect, id, fg)
+                        })
+                        .flatten();
+                    if more.is_none() {
+                        painter.galley(
+                            Pos2::new(right - cw, rect.center().y - galley.size().y / 2.0),
+                            galley,
+                            fg2,
+                        );
+                    }
                     let warn = warned.contains(&i);
                     // (The commands in one column down the list, whatever
                     // the counts beside them come to.)
-                    let mut name_right = right - cw.max(count_w) - 6.0;
+                    let mut name_right = right
+                        - if cols.compact {
+                            compact_end(cw, more.is_some())
+                        } else {
+                            cw.max(count_w) + 6.0
+                        };
+                    if cols.compact {
+                        paint_flags(painter, picture, hidden, locked, resp.hover_pos());
+                    }
+                    let mut after_bar: Option<AfterBar> = None;
                     // What the thread does after this object (a cut, a
                     // stop, on to the next), beside its count: what the
                     // person set, always; the rest when the row's pointed
@@ -4454,12 +4910,16 @@ impl Studio {
                         self.dock.layers_commands
                     };
                     if !hidden && kind != Kind::Skip {
+                        let routed = any_route && self.routed_next(i).is_some();
                         let pr = &self.doc.shapes[i].params;
                         let uid = self.doc.shapes[i].uid;
                         let own = if pr.stop == Some(true) {
                             Some(Mark::Stop)
                         } else if pr.trim == Some(true) {
                             Some(Mark::Trim)
+                        } else if routed {
+                            // (Its route's sewn, whatever else is said.)
+                            Some(Mark::Run)
                         } else {
                             // (Not cut: on to the next by a jump or a run.)
                             pr.join.map(|j| match j {
@@ -4487,33 +4947,12 @@ impl Studio {
                         let change = cuts.change.get(&uid).copied().filter(|_| after.is_none());
                         let last = after.is_none() && cuts.end == Some(uid);
                         let block_end = cuts.change.contains_key(&uid) || cuts.end == Some(uid);
-                        let end_r = Rect::from_center_size(
-                            Pos2::new(name_right - 9.0, rect.center().y),
-                            Vec2::new(18.0, ROW - 4.0),
-                        );
-                        let end = ui
-                            .interact(end_r, ui.scope_id().with(("end command", sequence, uid, row_index)), Sense::click())
-                            .on_hover_text(match after {
-                                Some(Mark::Stop) => tr("The machine stops after this object"),
-                                Some(Mark::Jump) => tr("The thread jumps to the next object, uncut"),
-                                Some(Mark::Run) => tr("The thread is sewn on to the next object, uncut"),
-                                Some(_) => tr("The thread is cut after this object"),
-                                None if cut => tr("ZigZag cuts the thread after this object"),
-                                None if sewn => tr("ZigZag sews the thread on to the next object"),
-                                None if change.is_some() => tr("The thread changes after this object"),
-                                None if last => tr("The last object sewn"),
-                                None => tr("After this object: left to ZigZag"),
-                            });
-                        end.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::Button, true, tr("After this object"))
-                        });
-                        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&end));
-                        // Pointed at (or being set): where that is, on
-                        // the canvas.
-                        if end.hovered() || open {
-                            self.dock_ui.link_shown = self.link_at(i, true);
-                        }
-                        let offered = resp.hovered() || end.hovered() || open;
+                        // (Its block ends there for its own stop, with more
+                        // of the same thread after it: that's not the
+                        // thread's end.)
+                        let stopped = pr.stop == Some(true)
+                            && cuts.change.get(&uid) == Some(&self.doc.shapes[i].color);
+                        let thread_end = block_end && !stopped;
                         // Set by the person: blue. An agent's: as ZigZag's
                         // own (it's the automatic choice made for them),
                         // as quiet as the count beside it.
@@ -4521,148 +4960,130 @@ impl Studio {
                             Some(j) => self.doc.shapes[j].params.agent_set == Some(true),
                             None => self.doc.shapes[i].params.agent_set == Some(true),
                         };
-                        let set = if by_agent {
-                            fg2
-                        } else if selected {
-                            Color32::WHITE
-                        } else {
-                            p.accent
-                        };
-                        let faint = if selected {
-                            Color32::from_white_alpha(120)
-                        } else {
-                            p.tertiary
-                        };
                         // (The canvas's connection, lit: where it begins.)
                         let from_here = lit_from == Some(uid);
-                        if from_here {
-                            painter.rect_filled(
-                                end_r.shrink2(Vec2::new(0.0, 1.0)),
-                                5.0,
-                                route_yellow.gamma_multiply(0.28),
+                        let bar = AfterBar { i, next_cut, routed, block_end, thread_end, by_agent };
+                        // (The last of its thread, nothing set: nothing to
+                        // choose, so its mark only says so.)
+                        let choices = !thread_end || after.is_some();
+                        after_bar = choices.then_some(bar);
+                        // (In a compact row there's a place for it only
+                        // while something's shown: what's shown at rest, and
+                        // the rest under the pointer, beside the ⋮, or while
+                        // it's being set. A finger sets it from the row's
+                        // menu.)
+                        let end_id = ui.scope_id().with(("end command", sequence, uid, row_index));
+                        let setting = egui::Popup::is_id_open(ui.ctx(), end_id.with("popup"));
+                        let pointed = cols.compact && (more.is_some() || setting);
+                        if !cols.compact || pointed || always || from_here || (after.is_some() && !by_agent) {
+                            if cols.compact {
+                                // (Left of the ⋮ whether or not that's there:
+                                // it doesn't move as the pointer comes to it.)
+                                name_right = right - compact_end(0.0, true);
+                            }
+                            let end_r = Rect::from_center_size(
+                                Pos2::new(name_right - 9.0, rect.center().y),
+                                Vec2::new(18.0, ROW - 4.0),
                             );
-                        }
-                        // At rest a row shows only what the person set
-                        // (blue). What ZigZag decided, or an agent set, is
-                        // there when the row's pointed at or its object is
-                        // selected: a row's worth at a time, not a column
-                        // of marks down the list.
-                        let mine = !by_agent;
-                        let shown = offered || selected || always;
-                        // Under the pointer: lit, with its mark brighter,
-                        // to say it's to be clicked.
-                        if end.hovered() {
-                            painter.rect_filled(end_r.shrink2(Vec2::new(0.0, 1.0)), 5.0, p.hover);
-                        }
-                        let quiet = if end.hovered() { fg } else { fg2 };
-                        match after {
-                            Some(m) if mine || shown => paint_mark(painter, end_r, m, set),
-                            Some(_) => {}
-                            None if from_here => paint_mark(painter, end_r, Mark::Run, route_yellow),
-                            None if cut && shown => paint_mark(painter, end_r, Mark::Trim, quiet),
-                            None if sewn && shown => paint_mark(painter, end_r, Mark::Run, quiet),
-                            None if cut || sewn => {}
-                            // (The next thread, as a dot of its color.)
-                            None if change.is_some() && shown => {
-                                let c = change.unwrap_or_default();
-                                painter.circle_filled(end_r.center(), 4.0, crate::canvas::color32(c));
-                                painter.circle_stroke(end_r.center(), 4.0, Stroke::new(1.0, fg2));
-                            }
-                            None if last && shown => paint_mark(painter, end_r, Mark::End, quiet),
-                            None if change.is_some() || last => {}
-                            None if offered => {
-                                paint_mark(painter, end_r, Mark::After, if end.hovered() { fg } else { faint })
-                            }
-                            None => {}
-                        }
-                        if self.dock_ui.peek_command && std::mem::take(&mut peek) {
-                            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&end));
-                        }
-                        // What can be set, as a small bar under the place
-                        // (as the canvas's bar under a selection): each
-                        // named when pointed at, the one set lit, and a
-                        // click on that takes it off (nothing set: ZigZag
-                        // decides).
-                        let item = |ui: &mut egui::Ui, mark: Mark, label: &str, on: bool| {
-                            let (r, resp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
-                            resp.widget_info(|| {
-                                egui::WidgetInfo::selected(egui::Role::Button, true, on, label)
+                            let end = ui
+                                .interact(
+                                    end_r,
+                                    end_id,
+                                    if choices { Sense::click() } else { Sense::hover() },
+                                )
+                                .on_hover_text(match after {
+                                    Some(Mark::Stop) => tr("The machine stops after this object"),
+                                    Some(Mark::Jump) => tr("The thread jumps to the next object, uncut"),
+                                    Some(Mark::Run) => tr("The thread is sewn on to the next object, uncut"),
+                                    Some(_) => tr("The thread is cut after this object"),
+                                    None if cut => tr("ZigZag cuts the thread after this object"),
+                                    None if sewn => tr("ZigZag sews the thread on to the next object"),
+                                    None if change.is_some() => tr("The thread changes after this object"),
+                                    None if last => tr("The last object sewn"),
+                                    None => tr("After this object: left to ZigZag"),
+                                });
+                            end.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::Role::Button, choices, tr("After this object"))
                             });
-                            if on {
-                                ui.painter().rect_filled(r, 6.0, p.pressed);
-                            } else if resp.hovered() {
-                                ui.painter().rect_filled(r, 6.0, p.hover);
+                            let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&end));
+                            // Pointed at (or being set): where that is, on
+                            // the canvas.
+                            if end.hovered() || open {
+                                self.dock_ui.link_shown = self.link_at(i, true);
                             }
-                            let ink = if on && !by_agent {
-                                p.accent
-                            } else if on || resp.hovered() {
-                                p.text
+                            let offered = resp.hovered() || end.hovered() || open || pointed;
+                            let set = if by_agent {
+                                fg2
+                            } else if selected {
+                                Color32::WHITE
                             } else {
-                                p.secondary
+                                p.accent
                             };
-                            paint_mark(ui.painter(), r, mark, ink);
-                            resp.on_hover_text(label).clicked()
-                        };
-                        egui::Popup::menu(&end)
-                            .align(egui::RectAlign::BOTTOM)
-                            .gap(2.0)
-                            .frame(
-                                egui::Frame::popup(ui.style())
-                                    .corner_radius(9)
-                                    .inner_margin(egui::Margin::same(4)),
-                            )
-                            .show(|ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
-                                    // (A cut and a stop each their own, as
-                                    // in the Stitch panel: both set, both
-                                    // lit.)
-                                    let pr = &self.doc.shapes[i].params;
-                                    let (trim, stop) =
-                                        (pr.trim == Some(true), pr.stop == Some(true));
-                                    if item(ui, Mark::Trim, tr("Trim After"), trim || next_cut.is_some()) {
-                                        command = Some(match next_cut.filter(|_| !trim) {
-                                            // (The next object's Trim
-                                            // Before: taken off there.)
-                                            Some(j) => (j, RowCommand::Before(false)),
-                                            None => (i, RowCommand::Trim(!trim)),
-                                        });
-                                    }
-                                    // Or not cut, however far the next
-                                    // is: the needle carried there, or
-                                    // sewn there (one or neither, and
-                                    // not with a cut).
-                                    for (join, mark, label) in [
-                                        (Join::Jump, Mark::Jump, tr("Jump to Next")),
-                                        (Join::Run, Mark::Run, tr("Run to Next")),
-                                    ] {
-                                        let on = pr.join == Some(join);
-                                        // (The last of its thread: nothing
-                                        // to go on to. One that's set
-                                        // can still be taken off.)
-                                        if block_end && !on {
-                                            let (r, resp) = ui
-                                                .allocate_exact_size(Vec2::splat(26.0), Sense::hover());
-                                            resp.widget_info(|| {
-                                                egui::WidgetInfo::labeled(egui::Role::Button, false, label)
-                                            });
-                                            paint_mark(ui.painter(), r, mark, p.tertiary);
-                                            resp.on_hover_text(tr(
-                                                "The last object in this thread: there's nothing after it to connect to",
-                                            ));
-                                            continue;
-                                        }
-                                        if item(ui, mark, label, on) {
-                                            command =
-                                                Some((i, RowCommand::Join((!on).then_some(join))));
-                                        }
-                                    }
-                                    if item(ui, Mark::Stop, tr("Stop"), stop) {
-                                        command = Some((i, RowCommand::Stop(!stop)));
+                            let faint = if selected {
+                                Color32::from_white_alpha(120)
+                            } else {
+                                p.tertiary
+                            };
+                            if from_here {
+                                painter.rect_filled(
+                                    end_r.shrink2(Vec2::new(0.0, 1.0)),
+                                    5.0,
+                                    route_yellow.gamma_multiply(0.28),
+                                );
+                            }
+                            // At rest a row shows only what the person set
+                            // (blue). What ZigZag decided, or an agent set, is
+                            // there when the row's pointed at or its object is
+                            // selected: a row's worth at a time, not a column
+                            // of marks down the list.
+                            let mine = !by_agent;
+                            let shown = offered || selected || always;
+                            // Under the pointer: lit, with its mark brighter,
+                            // to say it's to be clicked.
+                            let hot = choices && end.hovered();
+                            if hot {
+                                painter.rect_filled(end_r.shrink2(Vec2::new(0.0, 1.0)), 5.0, p.hover);
+                            }
+                            let quiet = if hot { fg } else { fg2 };
+                            match after {
+                                Some(m) if mine || shown => paint_mark(painter, end_r, m, set),
+                                Some(_) => {}
+                                None if from_here => paint_mark(painter, end_r, Mark::Run, route_yellow),
+                                None if cut && shown => paint_mark(painter, end_r, Mark::Trim, quiet),
+                                None if sewn && shown => paint_mark(painter, end_r, Mark::Run, quiet),
+                                None if cut || sewn => {}
+                                // (The next thread, as a dot of its color.)
+                                None if change.is_some() && shown => {
+                                    let c = change.unwrap_or_default();
+                                    painter.circle_filled(end_r.center(), 4.0, crate::canvas::color32(c));
+                                    painter.circle_stroke(end_r.center(), 4.0, Stroke::new(1.0, fg2));
+                                }
+                                None if last && shown => paint_mark(painter, end_r, Mark::End, quiet),
+                                None if change.is_some() || last => {}
+                                None if offered => {
+                                    paint_mark(painter, end_r, Mark::After, if end.hovered() { fg } else { faint })
+                                }
+                                None => {}
+                            }
+                            if choices && self.dock_ui.peek_command && std::mem::take(&mut peek) {
+                                egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&end));
+                            }
+                            // What can be set, as a small bar under the place.
+                            egui::Popup::menu(&end)
+                                .align(egui::RectAlign::BOTTOM)
+                                .gap(2.0)
+                                .frame(
+                                    egui::Frame::popup(ui.style())
+                                        .corner_radius(9)
+                                        .inner_margin(egui::Margin::same(4)),
+                                )
+                                .show(|ui| {
+                                    if let Some(c) = self.after_bar(ui, bar) {
+                                        command = Some(c);
                                     }
                                 });
-                            });
-                        name_right -= COMMANDS_W;
+                            name_right -= COMMANDS_W;
+                        }
                     }
                     if warn {
                         // (Clear of the mark beside it.)
@@ -4679,11 +5100,12 @@ impl Studio {
                         name_right -= 20.0;
                     }
                     let name_rect = Rect::from_min_max(
-                        Pos2::new(rect.left() + indent + 62.0, rect.top()),
+                        Pos2::new(rect.left() + indent + cols.name, rect.top()),
                         Pos2::new(name_right, rect.bottom()),
                     );
                     let uid = self.doc.shapes[i].uid;
                     let editing = self.renaming.as_ref().is_some_and(|r| r.0 == uid);
+                    let mut cut = false;
                     if let Some((_, text, fresh)) = self.renaming.as_mut().filter(|_| editing) {
                         // The name as a field to type in, where it was.
                         let field = Rect::from_min_max(
@@ -4723,7 +5145,7 @@ impl Studio {
                             renamed = Some((!escaped).then(|| (uid, text.clone())));
                         }
                     } else {
-                        row_name(painter, name_rect, &label, name_color);
+                        cut = row_name(painter, name_rect, &label, name_color) && cols.compact;
                     }
                     // A double-click on the name itself renames it (as in
                     // Illustrator's Layers). One click only selects, however
@@ -4760,19 +5182,42 @@ impl Studio {
                         if resp.clicked() {
                             flag_click = Some((vec![i], flag, others));
                         }
+                    } else if let Some(flag) = badge.filter(|_| resp.clicked()) {
+                        flag_click = Some((vec![i], flag, false));
                     } else if !hidden && !locked {
                         if resp.clicked() {
                             clicked = Some(i);
-                        }
-                        if resp.secondary_clicked() && !selected {
-                            clicked = Some(i);
+                        } else if !selected
+                            && (resp.secondary_clicked() || more.as_ref().is_some_and(|m| m.clicked()))
+                        {
+                            self.set_selection(&[i]);
+                            all_sel = std::iter::once(i).collect();
                         }
                     }
-                    resp.context_menu(|ui| {
-                        self.object_menu_items(ui);
-                        if sequence {
+                    let mut menu = |ui: &mut egui::Ui, s: &mut Studio| {
+                        if cols.compact {
+                            let of = menu_of(&[i], &all_sel);
+                            if let Some(c) = s.row_menu_items(ui, &of, Some(i), after_bar) {
+                                command = Some(c);
+                            }
+                        } else {
+                            s.object_menu_items(ui);
+                        }
+                        if sequence && !cols.compact {
                             ui.separator();
-                            self.sequence_menu_items(ui);
+                            s.sequence_menu_items(ui);
+                        }
+                    };
+                    if let Some(more) = &more {
+                        egui::Popup::menu(more).show(|ui| scrolled(ui, |ui| menu(ui, self)));
+                    }
+                    // (A name cut short is said in full.)
+                    let resp = if cut && !editing { resp.on_hover_text(&label) } else { resp };
+                    resp.context_menu(|ui| {
+                        if cols.compact {
+                            scrolled(ui, |ui| menu(ui, self));
+                        } else {
+                            menu(ui, self);
                         }
                     });
                 }
@@ -4796,7 +5241,7 @@ impl Studio {
                         drop = Some(LayerDrop {
                             before: end,
                             y: rect.bottom(),
-                            x: rect.left() + if out { GUTTER } else { indent },
+                            x: rect.left() + if out { cols.gutter } else { indent },
                             group: if out { None } else { within },
                             onto: None,
                         });
@@ -4902,6 +5347,9 @@ impl Studio {
         {
             self.dock_ui.open_texts.insert(uid);
         }
+        if let Some((of, k)) = kind_cmd {
+            self.set_kind_of(&of, k);
+        }
         // What a letter says of the thread after it: kept on its text.
         if let Some((i, glyph, how)) = letter_cmd
             && i < self.doc.shapes.len()
@@ -4921,7 +5369,17 @@ impl Studio {
             && i < self.doc.shapes.len()
         {
             let pin = self.block_pin(&self.sequence_order(), &[i]);
+            // (Anything but a run there takes the place of the route the
+            // thread went on by, and so does nothing set.)
+            let route = match what {
+                RowCommand::Before(_) => Some(i),
+                RowCommand::Trim(_) | RowCommand::Join(None | Some(Join::Jump)) => self.route_to_take_off(i),
+                RowCommand::Join(Some(Join::Run)) | RowCommand::Stop(_) => None,
+            };
             let done = self.structural(|d| {
+                if let Some(j) = route {
+                    d.shapes[j].params.via = None;
+                }
                 let s = &mut d.shapes[i];
                 match what {
                     // (Off, in a group that asks for it: said, so it's off.)
@@ -5040,13 +5498,25 @@ impl Studio {
                     // (The trims: a click keeps every row's showing, or
                     // lets them go again. Right to left: last first.)
                     let on = self.dock.sequence_commands;
+                    let blocks = format!("{blocks} ·");
+                    // (Where there isn't room for both, the blocks are in
+                    // the trims' hover text; nor for that, it's cut short.)
+                    let font = egui::FontId::proportional(11.0);
+                    let long = |s: &str| {
+                        ui.painter()
+                            .layout_no_wrap(s.to_string(), font.clone(), Color32::WHITE)
+                            .size()
+                            .x
+                    };
+                    let both = long(&trims) + ui.spacing().item_spacing.x + long(&blocks)
+                        <= ui.available_width();
                     let text = egui::RichText::new(trims).size(11.0).color(if on {
                         pal_ui(ui).text
                     } else {
                         pal_ui(ui).secondary
                     });
                     let toggle = ui
-                        .add(egui::Label::new(text).sense(Sense::click()))
+                        .add(egui::Label::new(text).truncate().sense(Sense::click()))
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .on_hover_text(if on {
                             tr("Showing every row's trims and stops. Click to show them only for the row you point at.")
@@ -5057,10 +5527,15 @@ impl Studio {
                         self.dock.sequence_commands = !on;
                         self.dock.save();
                     }
-                    caption(ui, format!("{} ·", blocks))
-                        .on_hover_text(format!("{} · {}", layers, changes));
+                    let more = format!("{} · {}", layers, changes);
+                    if both {
+                        caption(ui, blocks).on_hover_text(more);
+                    } else {
+                        toggle.on_hover_text([blocks, more].join(" "));
+                    }
                 } else {
-                    caption(ui, layers);
+                    let text = egui::RichText::new(layers).size(11.0).color(pal_ui(ui).secondary);
+                    ui.add(egui::Label::new(text).truncate());
                 }
             });
         });
@@ -5195,6 +5670,205 @@ impl Studio {
         }
     }
 
+    /// What the thread can do after an object: each one's mark and name,
+    /// whether it's set, and what choosing it does, and to which object
+    /// (one that's set is taken off; nothing set, ZigZag decides). Nothing
+    /// to do where it can't be chosen.
+    fn after_choices(&self, bar: AfterBar) -> [(Mark, &'static str, bool, Option<(usize, RowCommand)>); 4] {
+        let AfterBar { i, next_cut, routed, block_end, thread_end, .. } = bar;
+        // (A cut and a stop each their own, as in the Stitch panel: both
+        // can be set.)
+        let pr = &self.doc.shapes[i].params;
+        let (trim, stop) = (pr.trim == Some(true), pr.stop == Some(true));
+        let cut = match next_cut.filter(|_| !trim) {
+            // (The next object's Trim Before: taken off there.)
+            Some(j) => (j, RowCommand::Before(false)),
+            None => (i, RowCommand::Trim(!trim)),
+        };
+        // (The last of its thread has nothing to set: the thread ends
+        // there, so a cut or a stop comes to nothing in any file, and
+        // there's nothing to go on to. What's set can still be taken off.)
+        let offer = |on: bool, set: (usize, RowCommand)| (on || !thread_end).then_some(set);
+        let trimmed = trim || next_cut.is_some();
+        // Or not cut, however far the next is: the needle carried there, or
+        // sewn there (one or neither, and not with a cut).
+        let set = if routed { Some(Join::Run) } else { pr.join };
+        let join = |join: Join| {
+            let on = set == Some(join);
+            let set = (i, RowCommand::Join((!on).then_some(join)));
+            (on, (on || !block_end).then_some(set))
+        };
+        let (jump, run) = (join(Join::Jump), join(Join::Run));
+        [
+            (Mark::Trim, tr("Trim After"), trimmed, offer(trimmed, cut)),
+            (Mark::Jump, tr("Jump to Next"), jump.0, jump.1),
+            (Mark::Run, tr("Run to Next"), run.0, run.1),
+            (Mark::Stop, tr("Stop"), stop, offer(stop, (i, RowCommand::Stop(!stop)))),
+        ]
+    }
+
+    /// [`Self::after_choices`] as a small bar of buttons under a row's mark
+    /// (as the canvas's bar under a selection): each named when pointed at,
+    /// those set lit. What was clicked.
+    fn after_bar(&self, ui: &mut egui::Ui, bar: AfterBar) -> Option<(usize, RowCommand)> {
+        let p = pal_ui(ui);
+        let mut command = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (mark, label, on, choose) in self.after_choices(bar) {
+                let Some(choose) = choose else {
+                    let (r, resp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, false, label)
+                    });
+                    paint_mark(ui.painter(), r, mark, p.tertiary);
+                    resp.on_hover_text(nothing_after());
+                    continue;
+                };
+                let (r, resp) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
+                resp.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Button, true, on, label)
+                });
+                if on {
+                    ui.painter().rect_filled(r, 6.0, p.pressed);
+                } else if resp.hovered() {
+                    ui.painter().rect_filled(r, 6.0, p.hover);
+                }
+                let ink = if on && !bar.by_agent {
+                    p.accent
+                } else if on || resp.hovered() {
+                    p.text
+                } else {
+                    p.secondary
+                };
+                paint_mark(ui.painter(), r, mark, ink);
+                if resp.on_hover_text(label).clicked() {
+                    command = Some(choose);
+                }
+            }
+        });
+        command
+    }
+
+    /// A row's stitch types, as a small bar, for the objects `of`: the
+    /// first few that any of them can have, in the order they're kept in
+    /// (the one in use always among them), and the rest under "…" (`more`
+    /// keeps whether they're showing). The one picked: as in the Stitch
+    /// panel, the one in use turns their stitching off.
+    fn kind_bar(&self, ui: &mut egui::Ui, of: &[usize], more: egui::Id) -> Option<Kind> {
+        const FEW: usize = 4;
+        let shapes = || of.iter().filter_map(|&i| self.doc.shapes.get(i));
+        let kind = |s: &zigzag::svg::Shape| s.params.kind.unwrap_or(Kind::Fill);
+        let first = shapes().next().map(kind)?;
+        let current = shapes().all(|s| kind(s) == first).then_some(first);
+        let filled = shapes().any(|s| matches!(s.geometry, Geometry::Fill { .. }));
+        let can: Vec<Vec<Kind>> = shapes().map(allowed_kinds).collect();
+        let kinds: Vec<Kind> = in_order(&ALL_KINDS, &self.dock.stitch_order)
+            .into_iter()
+            .filter(|k| *k != Kind::Skip && can.iter().any(|c| c.contains(k)))
+            .collect();
+        let all = ui.data(|d| d.get_temp::<bool>(more)).unwrap_or(false);
+        // (None put away where that would be only one, in "…"'s place.)
+        let folds = kinds.len() > FEW + 1;
+        let shown: Vec<Kind> = match kinds.iter().position(|&k| Some(k) == current) {
+            _ if all || !folds => kinds.clone(),
+            Some(at) if at >= FEW => {
+                kinds[..FEW - 1].iter().copied().chain([kinds[at]]).collect()
+            }
+            _ => kinds[..FEW].to_vec(),
+        };
+        let mut picked = None;
+        let tiles: Vec<Option<Kind>> =
+            shown.into_iter().map(Some).chain(folds.then_some(None)).collect();
+        ui.spacing_mut().item_spacing = Vec2::splat(4.0);
+        for row in tiles.chunks(FEW + 1) {
+            ui.horizontal(|ui| {
+                for &k in row {
+                    let Some(k) = k else {
+                        let (icon, label) = if all {
+                            (Icon::ChevronLeft, tr("Fewer Stitch Types"))
+                        } else {
+                            (Icon::More, tr("More Stitch Types"))
+                        };
+                        if icon_button(ui, icon, label, false, theme::PANEL_ICON).clicked() {
+                            ui.data_mut(|d| d.insert_temp(more, !all));
+                        }
+                        continue;
+                    };
+                    let on = current == Some(k);
+                    let mut r = kind_choice(ui, k, on);
+                    if on {
+                        r = r.on_hover_text(tr("Click again to turn its stitching off."));
+                    } else {
+                        r = r.on_hover_text(kind_help(k, filled));
+                    }
+                    if r.clicked() {
+                        picked = Some(if on { Kind::Skip } else { k });
+                    }
+                }
+            });
+        }
+        picked
+    }
+
+    /// A Compact row's menu (its ⋮, a right-click or a finger held on it):
+    /// first what the row itself has no room for, for the layers `of` (its
+    /// own, or the selection it's in), then the selection's. `rename`: the
+    /// one object it's of. `bar`: what the thread does after that. What's
+    /// hidden or locked can't be selected, so it's shown or unlocked here.
+    fn row_menu_items(
+        &mut self,
+        ui: &mut egui::Ui,
+        of: &[usize],
+        rename: Option<usize>,
+        bar: Option<AfterBar>,
+    ) -> Option<(usize, RowCommand)> {
+        use crate::flyout::{RowIcon, menu_heading, menu_row, menu_separator};
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for (flag, set, unset, set_icon, unset_icon) in [
+            (Flag::Hide, tr("Hide"), tr("Show"), Icon::EyeOff, Icon::Eye),
+            (Flag::Lock, tr("Lock"), tr("Unlock"), Icon::Lock, Icon::Lock),
+        ] {
+            let on = self.flagged(of, flag);
+            let (label, icon) = if on { (unset, unset_icon) } else { (set, set_icon) };
+            if menu_row(ui, RowIcon::Icon(icon), label, "", false, true).clicked() {
+                self.set_flag(of, flag, !on);
+                ui.close();
+            }
+        }
+        if let Some(i) = rename.filter(|&i| i < self.doc.shapes.len())
+            && menu_row(ui, RowIcon::Icon(Icon::Pencil), tr("Rename"), "", false, true).clicked()
+        {
+            let label = self.names.get(i).cloned().unwrap_or_default();
+            let name = label.strip_suffix(" (outline)").unwrap_or(&label);
+            self.renaming = Some((self.doc.shapes[i].uid, name.to_string(), true));
+            ui.close();
+        }
+        let mut command = None;
+        if let Some(bar) = bar {
+            menu_separator(ui);
+            menu_heading(ui, tr("After this object"));
+            for (mark, label, on, choose) in self.after_choices(bar) {
+                let row = menu_row(ui, RowIcon::Mark(mark), label, "", on, choose.is_some());
+                match choose {
+                    Some(choose) if row.clicked() => {
+                        command = Some(choose);
+                        ui.close();
+                    }
+                    Some(_) => {}
+                    None => {
+                        row.on_hover_text(nothing_after());
+                    }
+                }
+            }
+        }
+        if of.iter().any(|&i| self.free(i)) {
+            menu_separator(ui);
+            self.object_menu_items(ui);
+        }
+        command
+    }
+
     pub fn object_menu_items(&mut self, ui: &mut egui::Ui) {
         use crate::commands::Action as A;
         use crate::flyout::{RowIcon, menu_heading, menu_row, menu_separator};
@@ -5236,6 +5910,11 @@ impl Studio {
         };
         self.action_row(ui, A::BringToFront, tr("Sew Last"), RowIcon::Icon(last));
         self.action_row(ui, A::SendToBack, tr("Sew First"), RowIcon::Icon(first));
+        // Re-read the active selection in case an action above reordered or
+        // changed the document.
+        let Some(i) = self.sel_index() else {
+            return;
+        };
         // One path drawing several shapes: offer to split it up.
         let compound = match &self.doc.shapes[i].geometry {
             zigzag::svg::Geometry::Fill { rings, .. } => rings.len() > 1,
@@ -5376,6 +6055,17 @@ impl Studio {
     // ------------------------------------------------------------ right dock
 
     /// What the Stitch panel's header shows: the selection and its stitches.
+    /// Whether what's selected has several stitch types (see
+    /// `stitch_body`, which has no settings for those).
+    fn several_kinds(&self) -> bool {
+        if self.sel_indices().len() < 2 {
+            return false;
+        }
+        let kind = |i: usize| self.doc.shapes[i].params.kind.unwrap_or(Kind::Fill);
+        let of = self.subjects();
+        of.iter().any(|&i| kind(i) != kind(of[0]))
+    }
+
     fn stitch_header(&self) -> Option<(String, String)> {
         let i = self.sel_index()?;
         let mut sel = self.sel_indices();
@@ -5426,23 +6116,27 @@ impl Studio {
             return;
         };
         let count = subjects.len();
-        let name = self.names.get(i).cloned().unwrap_or_default();
-        if count > 1 {
-            caption(
-                ui,
-                tr!("Showing {name}'s settings. Stitch types apply to all.", name = name),
-            );
-        }
-        // The stitch type: the main decision for every object.
-        let allowed = allowed_kinds(&self.doc.shapes[i]);
         let current = self.doc.shapes[i].params.kind.unwrap_or(Kind::Fill);
         // (All selected sewn the same way: then clicking it again turns them
-        // off. Mixed, it makes them all this type, as any other tile does.)
+        // off. Mixed, none is the one in use, and any of them makes all
+        // those that can be sewn so this type.)
         let all_current = subjects
             .iter()
             .all(|&j| self.doc.shapes[j].params.kind.unwrap_or(Kind::Fill) == current);
+        // The stitch type: the main decision for every object. For multi-
+        // selection, count how many selected objects can take each kind.
+        let n_fills = subjects
+            .iter()
+            .filter(|&&j| matches!(self.doc.shapes[j].geometry, Geometry::Fill { .. }))
+            .count();
+        let takes = |k: Kind| match k {
+            Kind::Satin | Kind::Run | Kind::Blanket | Kind::Manual | Kind::Skip => count,
+            _ => n_fills,
+        };
         let filled = matches!(self.doc.shapes[i].geometry, Geometry::Fill { .. });
         let mut kind_clicked = None;
+        let how = self.advanced_rows("stitch");
+        let fewer_kinds = self.prefs.compact && how == (Advanced::Folded { open: false });
         // Tiles in four even columns that fill the width; three in a
         // narrow panel, so each name has room.
         let gap = theme::space::XS;
@@ -5459,37 +6153,93 @@ impl Studio {
                     .into_iter()
                     .filter(|&k| k != Kind::Skip)
                     .collect();
-            for row in kinds.chunks(cols) {
+            // (In the Compact layout, the first two rows of them until More's
+            // clicked, the one in use in the last place if it's past it.)
+            // (Mixed, the last place is for what says so.)
+            let few = if fewer_kinds { 2 * cols } else { kinds.len() };
+            let mut shown: Vec<Option<Kind>> = match kinds.iter().position(|&k| k == current) {
+                _ if !all_current && fewer_kinds => kinds[..few - 1].iter().copied().map(Some).collect(),
+                Some(at) if at >= few => {
+                    kinds[..few - 1].iter().copied().chain([current]).map(Some).collect()
+                }
+                _ => kinds[..few.min(kinds.len())].iter().copied().map(Some).collect(),
+            };
+            if !all_current {
+                shown.push(None);
+            }
+            for row in shown.chunks(cols) {
                 ui.horizontal(|ui| {
                     for &k in row {
-                        if !allowed.contains(&k) {
+                        let Some(k) = k else {
+                            crate::widgets::several_kinds_tile(ui, tile_w, 52.0).on_hover_text(tr(
+                                "The selected objects have different stitch types. Pick one to use it for all of them.",
+                            ));
+                            continue;
+                        };
+                        let n = takes(k);
+                        if n == 0 {
                             kind_tile(ui, k, false, false, tile_w, 52.0)
                                 .on_hover_text(crate::widgets::kind_unavailable(k));
                         } else {
-                            let on = k == current;
+                            let on = all_current && k == current;
                             let r = kind_tile(ui, k, on, true, tile_w, 52.0);
-                            let r = if on && all_current {
+                            let r = if on {
                                 r.on_hover_text(format!(
                                     "{}\n{}",
                                     kind_help(k, filled),
                                     tr("Click again to turn its stitching off.")
                                 ))
+                            } else if n < count {
+                                r.on_hover_text(format!(
+                                    "{}\n{}",
+                                    kind_help(k, filled),
+                                    tr!(
+                                        "{n} of the {count} selected can have this stitch type.",
+                                        n = n,
+                                        count = count
+                                    )
+                                ))
                             } else {
                                 r.on_hover_text(kind_help(k, filled))
                             };
                             if r.clicked() {
-                                kind_clicked = Some(if on && all_current { Kind::Skip } else { k });
+                                kind_clicked = Some(if on { Kind::Skip } else { k });
                             }
                         }
                     }
                 });
             }
         });
-        if current == Kind::Skip {
+        if all_current && current == Kind::Skip {
             caption(ui, tr("Off: not stitched. Pick a stitch type to stitch it."));
+        }
+        // A satin that's sewn as a fill (too wide, say) says so here, under
+        // the type it's set to, not down among the other notes: once,
+        // however many of its parts are (each letter of a text, say). What's
+        // said of each is there when it's opened.
+        if all_current && current == Kind::Satin {
+            let mut said: Vec<&str> = Vec::new();
+            for issue in self.issues.iter().filter(|x| {
+                x.shape == Some(i) && x.message.starts_with(zigzag::checks::SAID_FILLED)
+            }) {
+                if !said.contains(&issue.message.as_str()) {
+                    said.push(&issue.message);
+                }
+            }
+            if !said.is_empty() {
+                let of = (self.doc.shapes[i].uid, zigzag::checks::SAID_FILLED);
+                theme::callout_brief(ui, of, p.warning, Icon::Warning, &said.join("\n"));
+            }
         }
         if let Some(k) = kind_clicked {
             self.set_kind_selected(k);
+        }
+        // Mixed, they've no settings in common: a fill's spacing is between
+        // its rows, a blanket stitch's between its prongs. (There are more
+        // types to pick from, in the Compact layout.)
+        if !all_current {
+            self.show_more(ui, "stitch", how, self.prefs.compact);
+            return;
         }
         // The thread color is picked from the swatch in the tool strip.
         let f = self.doc.settings.fabric();
@@ -5508,92 +6258,125 @@ impl Studio {
         } else {
             0.0
         };
+        // (What the settings are of, for where their rows are.)
+        let uids: Vec<usize> = subjects.iter().map(|&j| self.doc.shapes[j].uid).collect();
+        let of = (self.active_tab(), uids, current);
         let mut to_angle_tool = false;
         let color_now = self.doc.shapes[i].color;
-        let advanced = self.prefs.advanced;
+        // (As it was, to tell what's changed for the rest of the selection.)
+        let was = (count > 1).then(|| self.doc.shapes[i].params.clone());
+        let mixed = {
+            let shapes = &self.doc.shapes;
+            let rest: Vec<_> = subjects[1..].iter().map(|&j| &shapes[j]).collect();
+            Mixed::of(&shapes[i], &rest, &f)
+        };
         let pr = &mut self.doc.shapes[i].params;
-        let left_out = form_for(ui, "stitch-form", advanced, |fm| match current {
+        let mut rows = |fm: &mut Form| match current {
             Kind::Fill => {
-                fm.row(tr("Angle"), |ui, lid| {
-                    let shown = pr.angle.unwrap_or(defaults::FILL_ANGLE);
-                    let mut v = shown;
-                    ui.spacing_mut().slider_width = theme::slider_w(ui, 100.0);
-                    let r = ui
-                        .add(
-                            egui::Slider::new(&mut v, -90.0..=90.0)
-                                .show_value(false)
-                                .step_by(1.0),
-                        )
-                        .labelled_by(lid);
-                    let d = ui.add(egui::DragValue::new(&mut v).range(-90.0..=90.0).suffix("°"));
-                    // Only a user's change counts: the slider snaps to whole
-                    // degrees, and a non-uniform scale leaves fractions.
-                    let touched = r.dragged()
-                        || r.clicked()
-                        || r.has_focus()
-                        || d.dragged()
-                        || d.has_focus()
-                        || d.lost_focus();
-                    if (r.changed() || d.changed()) && touched && v != shown {
-                        pr.angle = Some(v);
-                    }
-                    if ui
-                        .add(egui::Button::new(tr("Draw")).small())
-                        .on_hover_text(tr("Drag across the shape to set the angle (G)"))
-                        .clicked()
-                    {
-                        to_angle_tool = true;
-                    }
-                });
-                value_row(
-                    fm,
-                    tr("Spacing"),
-                    &mut pr.spacing,
-                    f.fill_spacing,
-                    0.15..=0.8,
-                    " mm",
-                    0.01,
-                    tr("Row spacing: smaller is denser"),
-                );
-                fm.row(tr("Fade"), |ui, lid| {
-                    // (Kept with its side: negative fades from the other.)
-                    let shown = pr.fade.unwrap_or(0.0);
-                    let mut v = shown.abs();
-                    ui.spacing_mut().slider_width = 100.0;
-                    let r = ui
-                        .add(
-                            egui::Slider::new(&mut v, 0.0..=100.0)
-                                .show_value(false)
-                                .step_by(1.0),
-                        )
-                        .labelled_by(lid)
-                        .on_hover_text(tr(
-                            "Opens the rows up across the shape, down to bare cloth at 100%",
-                        ));
-                    let d = ui.add(egui::DragValue::new(&mut v).range(0.0..=100.0).suffix("%"));
-                    if (r.changed() || d.changed()) && v != shown.abs() {
-                        // (None said outright, `fade=0`: in a group that
-                        // fades, it's how this one doesn't.)
-                        pr.fade = Some(if v <= 0.0 {
-                            0.0
-                        } else if shown < 0.0 {
-                            -v
+                if fm.basic() {
+                    fm.row(tr("Angle"), |ui, lid| {
+                        let shown = pr.angle.unwrap_or(defaults::FILL_ANGLE);
+                        let mut v = shown;
+                        // (As long as the others': the Angle tool's button
+                        // is past the value.)
+                        const TOOL: f32 = 22.0;
+                        ui.spacing_mut().slider_width = theme::slider_w(ui, 100.0, 0.0);
+                        let many = mixed.has(Setting::Angle);
+                        let r = theme::slider_of(ui, &mut v, many, -90.0..=90.0, 1.0).labelled_by(lid);
+                        let (d, typed) = theme::number_of(ui, &mut v, many, "°", |d| d.range(-90.0..=90.0));
+                        // Only a user's change counts: the slider snaps to whole
+                        // degrees, and a non-uniform scale leaves fractions.
+                        let touched = r.dragged()
+                            || r.clicked()
+                            || r.has_focus()
+                            || d.dragged()
+                            || d.has_focus()
+                            || d.lost_focus();
+                        let set = many && (theme::slid(&r) || typed);
+                        mixed.set(Setting::Angle, set);
+                        if set || ((r.changed() || d.changed()) && touched && v != shown) {
+                            pr.angle = Some(v);
+                        }
+                        let tip = tr("Drag across the shape to set the angle (G)");
+                        let clicked = if theme::snug(ui) {
+                            // (Beside the value, or in what's left at the
+                            // panel's edge and a little of its margin,
+                            // clear of the value at its widest, -90°; in a
+                            // narrow panel always there,
+                            // so as not to move with the value. It's given
+                            // no room in the row, whose bar would be
+                            // shorter for it.)
+                            const SIDE: f32 = TOOL - 2.0;
+                            let beside = d.rect.right() + ui.spacing().item_spacing.x + SIDE / 2.0;
+                            let edge = ui.max_rect().right() - 2.0;
+                            let x = if theme::narrow(ui) { edge } else { beside.min(edge) };
+                            let at = Pos2::new(x, d.rect.center().y);
+                            let place = Rect::from_center_size(at, Vec2::splat(SIDE));
+                            let mut over = ui.new_child(egui::UiBuilder::new().max_rect(place));
+                            icon_button(&mut over, Icon::Angle, tip, false, SIDE).clicked()
                         } else {
-                            v
-                        });
-                    }
-                    if shown != 0.0
-                        && ui
-                            .add(egui::Button::new(tr("Flip")).small())
-                            .on_hover_text(tr("Fade from the other side"))
-                            .clicked()
-                    {
-                        pr.fade = Some(-shown);
-                    }
-                });
-                if fm.advanced(pr.len.is_some()) {
-                    value_row(
+                            icon_button(ui, Icon::Angle, tip, false, TOOL).clicked()
+                        };
+                        if clicked {
+                            to_angle_tool = true;
+                        }
+                    });
+                    set_row(
                         fm,
+                        &mixed,
+                        Setting::Spacing,
+                        tr("Spacing"),
+                        &mut pr.spacing,
+                        f.fill_spacing,
+                        0.15..=0.8,
+                        " mm",
+                        0.01,
+                        tr("Row spacing: smaller is denser"),
+                    );
+                }
+                if fm.rare(pr.fill_fade() != 0.0 || mixed.has(Setting::Fade)) {
+                    fm.row(tr("Fade"), |ui, lid| {
+                        // (Kept with its side: negative fades from the other.)
+                        let shown = pr.fade.unwrap_or(0.0);
+                        let mut v = shown.abs();
+                        let many = mixed.has(Setting::Fade);
+                        let flip = if shown != 0.0 && !many { theme::small_button_w(ui, tr("Flip")) } else { 0.0 };
+                        ui.spacing_mut().slider_width = theme::slider_w(ui, 100.0, flip);
+                        let r = theme::slider_of(ui, &mut v, many, 0.0..=100.0, 1.0)
+                            .labelled_by(lid)
+                            .on_hover_text(tr(
+                                "Opens the rows up across the shape, down to bare cloth at 100%",
+                            ));
+                        let (d, typed) = theme::number_of(ui, &mut v, many, "%", |d| d.range(0.0..=100.0));
+                        let set = many && (theme::slid(&r) || typed);
+                        mixed.set(Setting::Fade, set);
+                        if set || ((r.changed() || d.changed()) && v != shown.abs()) {
+                            // (None said outright, `fade=0`: in a group that
+                            // fades, it's how this one doesn't.)
+                            pr.fade = Some(if v <= 0.0 {
+                                0.0
+                            } else if !many && shown < 0.0 {
+                                -v
+                            } else {
+                                v
+                            });
+                        }
+                        if shown != 0.0
+                            && !many
+                            && ui
+                                .add(egui::Button::new(tr("Flip")).small())
+                                .on_hover_text(tr("Fade from the other side"))
+                                .clicked()
+                        {
+                            pr.fade = Some(-shown);
+                        }
+                    });
+                }
+                if fm.advanced(pr.len.is_some() || mixed.has(Setting::Len)) {
+                    set_row(
+                        fm,
+                        &mixed,
+                        Setting::Len,
                         tr("Length"),
                         &mut pr.len,
                         f.fill_len,
@@ -5603,9 +6386,11 @@ impl Studio {
                         tr("Longest stitch in a row"),
                     );
                 }
-                if fm.advanced(pr.pull.is_some()) {
-                    value_row(
+                if fm.advanced(pr.pull.is_some() || mixed.has(Setting::Pull)) {
+                    set_row(
                         fm,
+                        &mixed,
+                        Setting::Pull,
                         tr("Pull comp."),
                         &mut pr.pull,
                         f.fill_pull,
@@ -5616,26 +6401,54 @@ impl Studio {
                     );
                 }
                 // (A fill that fades sews none: no box to say it does.)
-                if pr.fill_fade() == 0.0 && fm.advanced(pr.underlay.is_some()) {
-                    fm.row(tr("Underlay"), |ui, _| {
-                        underlay_box(
-                            ui,
-                            pr,
-                            if f.fill_edge_walk {
-                                tr("Edge walk + rows")
-                            } else {
-                                tr("Stabilizing rows")
-                            },
-                        )
-                    });
+                if (pr.fill_fade() == 0.0 || mixed.has(Setting::Fade))
+                    && fm.advanced(
+                        !pr.underlay_on()
+                            || pr.fill_underlay.is_some()
+                            || mixed.has(Setting::Underlay),
+                    )
+                {
+                    let parts = [
+                        (
+                            fill_underlay::WALK,
+                            tr("Edge walk"),
+                            tr("A run just inside the edge: keeps the edges from curling"),
+                        ),
+                        (
+                            fill_underlay::ROWS,
+                            trc("underlay", "Rows"),
+                            tr("Sparse rows across the fill's: hold the cloth flat under it"),
+                        ),
+                    ];
+                    let now = pr.fill_underlay_asked(&f);
+                    let auto = pr.fill_underlay.is_none() && pr.underlay_on();
+                    let tip = if f.fill_edge_walk {
+                        tr("What this fabric needs: an edge walk and rows")
+                    } else {
+                        tr("What this fabric needs: rows")
+                    };
+                    let many = mixed.has(Setting::Underlay);
+                    if let Some(set) =
+                        underlay_rows(fm, "fill-underlay", &parts, now, auto, tip, many)
+                    {
+                        pr.fill_underlay = set;
+                        pr.underlay = None;
+                        mixed.set(Setting::Underlay, true);
+                    }
                 }
-                motif_rows(fm, pr, true);
+                if fm.basic() {
+                    motif_rows(fm, pr, true, &mixed);
+                }
             }
             Kind::Motif => {
-                motif_rows(fm, pr, false);
-                if fm.advanced(pr.len.is_some()) {
-                    value_row(
+                if fm.basic() {
+                    motif_rows(fm, pr, false, &mixed);
+                }
+                if fm.advanced(pr.len.is_some() || mixed.has(Setting::Len)) {
+                    set_row(
                         fm,
+                        &mixed,
+                        Setting::Len,
                         tr("Length"),
                         &mut pr.len,
                         f.run_len,
@@ -5647,38 +6460,42 @@ impl Studio {
                 }
             }
             Kind::Satin => {
-                if filled {
-                    fm.row(tr("Shape"), |ui, _| {
-                        let mut border = pr.is_border();
-                        if theme::segmented(
-                            ui,
-                            "satin-shape",
-                            &mut border,
-                            &[(false, tr("Column")), (true, tr("Border"))],
-                        ) {
-                            pr.border = border.then_some(true);
-                        }
-                    });
-                }
-                // (Overlapping strokes aren't offered: they leave more letters
-                // with seams and satin piled three deep than columns do. An
-                // object that has them can be put back.)
-                if filled && !pr.is_border() && pr.satin_overlap() {
-                    fm.row(trc("satin", "Columns"), |ui, _| {
-                        let mut overlap = pr.satin_overlap();
-                        let r = ui.scope(|ui| {
-                            theme::segmented(
+                if fm.basic() {
+                    if filled {
+                        fm.row(tr("Shape"), |ui, _| {
+                            let mut border = pr.is_border();
+                            if mixed_choice(&mixed, Setting::Border, |many| theme::segmented_of(
                                 ui,
-                                "satin-columns",
-                                &mut overlap,
-                                &[(false, tr("Strokes")), (true, tr("Overlapping"))],
-                            )
+                                "satin-shape",
+                                &mut border,
+                                &[(false, tr("Column")), (true, tr("Border"))], many)) {
+                                pr.border = border.then_some(true);
+                            }
                         });
-                        r.response.on_hover_text(tr("This text is set to overlapping strokes, which are no longer offered: they leave more seams and piled satin than columns. Strokes puts it back."));
-                        if r.inner {
-                            pr.overlap = overlap.then_some(true);
-                        }
-                    });
+                    }
+                    // (Overlapping strokes aren't offered: they leave more letters
+                    // with seams and satin piled three deep than columns do. An
+                    // object that has them can be put back.)
+                    if filled
+                        && !pr.is_border()
+                        && !mixed.has(Setting::Border)
+                        && (pr.satin_overlap() || mixed.has(Setting::Overlap))
+                    {
+                        fm.row(trc("satin", "Columns"), |ui, _| {
+                            let mut overlap = pr.satin_overlap();
+                            let r = ui.scope(|ui| {
+                                mixed_choice(&mixed, Setting::Overlap, |many| theme::segmented_of(
+                                    ui,
+                                    "satin-columns",
+                                    &mut overlap,
+                                    &[(false, tr("Strokes")), (true, tr("Overlapping"))], many))
+                            });
+                            r.response.on_hover_text(tr("This text is set to overlapping strokes, which are no longer offered: they leave more seams and piled satin than columns. Strokes puts it back."));
+                            if r.inner {
+                                pr.overlap = overlap.then_some(true);
+                            }
+                        });
+                    }
                 }
                 // How a filled satin's strokes meet: cut, corners squared, one
                 // stroke run on and the other ended against it (the default);
@@ -5687,7 +6504,9 @@ impl Studio {
                 if filled
                     && !pr.is_border()
                     && !pr.satin_overlap()
-                    && fm.advanced(pr.cut.is_some() || pr.mitred.is_some())
+                    && !mixed.has(Setting::Border)
+                    && !mixed.has(Setting::Overlap)
+                    && fm.advanced(pr.cut.is_some() || pr.mitred.is_some() || mixed.has(Setting::Corners))
                 {
                     fm.row(tr("Corners"), |ui, _| {
                         // (0 Auto, 1 Mitred, 2 Cut.)
@@ -5699,7 +6518,7 @@ impl Studio {
                             0
                         };
                         let r = ui.scope(|ui| {
-                            theme::segmented(
+                            mixed_choice(&mixed, Setting::Corners, |many| theme::segmented_of(
                                 ui,
                                 "satin-corners",
                                 &mut how,
@@ -5707,8 +6526,7 @@ impl Studio {
                                     (0, tr("Auto")),
                                     (1, trc("corners", "Mitred")),
                                     (2, trc("corners", "Cut")),
-                                ],
-                            )
+                                ], many))
                         });
                         r.response.on_hover_text(tr("Mitred: each stroke of a letter is its own column, and where two meet at a corner both end on the line between them. Cut: the shape is cut into columns where its strokes part, corners squared, one stroke running on and the other ending against it. Auto: mitred, unless a corner is too sharp for a mitre to sew cleanly (the point of a V) or a join can't be read clearly, when it's cut. Cut is the default."));
                         if r.inner {
@@ -5718,26 +6536,34 @@ impl Studio {
                         }
                     });
                 }
-                fm.row(tr("Stitch"), |ui, _| {
-                    use zigzag::stitch::satin::SatinStyle;
-                    let mut st = pr.satin_style();
-                    if theme::segmented(
-                        ui,
-                        "satin-stitch",
-                        &mut st,
-                        &[
-                            (SatinStyle::Plain, tr("Satin")),
-                            (SatinStyle::SStitch, tr("S-stitch")),
-                            (SatinStyle::Zigzag, tr("Zig-zag")),
-                        ],
-                    ) {
-                        pr.style = (st != SatinStyle::Plain).then_some(st);
-                    }
-                });
-                if fm.advanced(pr.colors.is_some()) {
+                if fm.rare(pr.style.is_some() || mixed.has(Setting::Style)) {
+                    fm.row(tr("Stitch"), |ui, _| {
+                        use zigzag::stitch::satin::SatinStyle;
+                        let mut st = pr.satin_style();
+                        if mixed_choice(&mixed, Setting::Style, |many| theme::segmented_of(
+                            ui,
+                            "satin-stitch",
+                            &mut st,
+                            &[
+                                (SatinStyle::Plain, tr("Satin")),
+                                (SatinStyle::SStitch, tr("S-stitch")),
+                                (SatinStyle::Zigzag, tr("Zig-zag")),
+                            ], many)) {
+                            pr.style = (st != SatinStyle::Plain).then_some(st);
+                        }
+                    });
+                }
+                if fm.advanced(pr.colors.is_some() || mixed.has(Setting::Colors)) {
                     fm.row(tr("Threads"), |ui, _| {
-                    // Multicolor satin: the threads across the column.
-                    let mut colors = pr.colors.clone().unwrap_or_default();
+                    // Multicolor satin: the threads across the column (up
+                    // to four, smaller where there's less room).
+                    if theme::narrow(ui) {
+                        ui.spacing_mut().interact_size.x = 16.0;
+                    }
+                    // (Different ones: said so, to start them
+                    // all again, or take them all off.)
+                    let many = mixed.has(Setting::Colors);
+                    let mut colors = pr.colors.clone().filter(|_| !many).unwrap_or_default();
                     let mut changed = false;
                     for c in colors.iter_mut() {
                         changed |= ui.color_edit_button_srgb(c).changed();
@@ -5755,7 +6581,7 @@ impl Studio {
                         colors.push([255 - last[0], 255 - last[1], 255 - last[2]]);
                         changed = true;
                     }
-                    if !colors.is_empty()
+                    if (many || !colors.is_empty())
                         && ui
                             .add(egui::Button::new("−").small())
                             .on_hover_text(tr("Remove the last thread"))
@@ -5768,39 +6594,48 @@ impl Studio {
                         changed = true;
                     }
                     if colors.is_empty() {
-                        caption(ui, tr("one"));
+                        caption(ui, if many { theme::MIXED } else { tr("one") });
                     }
+                    mixed.set(Setting::Colors, changed);
                     if changed {
                         pr.colors = (colors.len() >= 2).then_some(colors);
                     }
                 });
                 }
+                if fm.basic() {
 
-                if !filled || pr.is_border() {
-                    value_row(
+                    if (!filled || pr.is_border()) && !mixed.has(Setting::Border) {
+                        set_row(
+                            fm,
+                            &mixed,
+                            Setting::Width,
+                            tr("Width"),
+                            &mut pr.width,
+                            default_width,
+                            0.6..=10.0,
+                            " mm",
+                            0.1,
+                            "",
+                        );
+                    }
+                    set_row(
                         fm,
-                        tr("Width"),
-                        &mut pr.width,
-                        default_width,
-                        0.6..=10.0,
+                        &mixed,
+                        Setting::Spacing,
+                        tr("Density"),
+                        &mut pr.spacing,
+                        f.satin_spacing,
+                        0.2..=1.0,
                         " mm",
-                        0.1,
-                        "",
+                        0.01,
+                        tr("Distance between zigzags (auto-adjusted for width unless set)"),
                     );
                 }
-                value_row(
-                    fm,
-                    tr("Density"),
-                    &mut pr.spacing,
-                    f.satin_spacing,
-                    0.2..=1.0,
-                    " mm",
-                    0.01,
-                    tr("Distance between zigzags (auto-adjusted for width unless set)"),
-                );
-                if fm.advanced(pr.pull.is_some()) {
-                    value_row(
+                if fm.advanced(pr.pull.is_some() || mixed.has(Setting::Pull)) {
+                    set_row(
                         fm,
+                        &mixed,
+                        Setting::Pull,
                         tr("Pull comp."),
                         &mut pr.pull,
                         f.satin_pull,
@@ -5810,128 +6645,118 @@ impl Studio {
                         tr("Extra width per side; satins pull in narrower than drawn"),
                     );
                 }
-                if fm.advanced(pr.satin_underlay.is_some() || pr.underlay.is_some()) {
-                    fm.row(tr("Underlay"), |ui, _| {
-                    let mut auto = pr.satin_underlay.is_none() && pr.underlay_on();
-                    if ui
-                        .checkbox(&mut auto, tr("Automatic"))
-                        .on_hover_text(tr!(
-                            "None under {width} mm on this fabric, center walk to 4 mm, contour + zigzag above",
-                            width = zigzag::params::fmt_num(f.satin_underlay_from)
-                        ))
-                        .changed()
+                if fm.advanced(
+                    pr.satin_underlay.is_some() || !pr.underlay_on() || mixed.has(Setting::Underlay),
+                ) {
+                    let parts = [
+                        (
+                            underlay::CENTER,
+                            trc("underlay", "Center"),
+                            tr("A run down the middle: anchors narrow columns"),
+                        ),
+                        (
+                            underlay::CONTOUR,
+                            tr("Contour"),
+                            tr("Runs just inside both edges: crisp edges on wide columns"),
+                        ),
+                        (
+                            underlay::ZIGZAG,
+                            tr("Zigzag"),
+                            tr("Sparse zigzag: lifts and supports wide columns"),
+                        ),
+                    ];
+                    let now = pr.satin_underlay_for(&f, satin_width);
+                    let auto = pr.satin_underlay.is_none() && pr.underlay_on();
+                    let tip = tr!(
+                        "None under {width} mm on this fabric, center walk to 4 mm, contour + zigzag above",
+                        width = zigzag::params::fmt_num(f.satin_underlay_from)
+                    );
+                    let many = mixed.has(Setting::Underlay);
+                    if let Some(set) =
+                        underlay_rows(fm, "satin-underlay", &parts, now, auto, &tip, many)
                     {
-                        pr.satin_underlay = if auto {
-                            None
-                        } else {
-                            Some(pr.satin_underlay_for(&f, satin_width))
-                        };
+                        pr.satin_underlay = set;
                         pr.underlay = None;
+                        mixed.set(Setting::Underlay, true);
                     }
-                });
-                    let current_ul = pr.satin_underlay_for(&f, satin_width);
-                    fm.wide(|ui| {
-                        for (bit, name, tip) in [
-                            (
-                                underlay::CENTER,
-                                trc("underlay", "Center"),
-                                tr("A run down the middle: anchors narrow columns"),
-                            ),
-                            (
-                                underlay::CONTOUR,
-                                tr("Contour"),
-                                tr("Runs just inside both edges: crisp edges on wide columns"),
-                            ),
-                            (
-                                underlay::ZIGZAG,
-                                tr("Zigzag"),
-                                tr("Sparse zigzag: lifts and supports wide columns"),
-                            ),
-                        ] {
-                            let mut on = current_ul & bit != 0;
-                            if ui.checkbox(&mut on, name).on_hover_text(tip).changed() {
-                                pr.satin_underlay = Some(if on {
-                                    current_ul | bit
-                                } else {
-                                    current_ul & !bit
-                                });
-                                pr.underlay = None;
-                            }
-                        }
-                    });
                 }
-                if fm.advanced(pr.short_stitches.is_some()) {
+                if fm.advanced(pr.short_stitches.is_some() || mixed.has(Setting::ShortStitches)) {
                     fm.row(tr("Curves"), |ui, _| {
                         let mut short = pr.short_stitches_on();
-                        if ui
-                            .checkbox(&mut short, tr("Short stitches"))
+                        let many = mixed.has(Setting::ShortStitches);
+                        if theme::check_of(ui, &mut short, tr("Short stitches"), many)
                             .on_hover_text(
                                 tr("Shortens every other stitch on the inside of tight curves"),
                             )
                             .changed()
                         {
+                            mixed.set(Setting::ShortStitches, true);
                             pr.short_stitches = Some(short);
                         }
                     });
                 }
 
-                if fm.advanced(pr.even.is_some()) {
-                    fm.row(tr("Zigzag"), |ui, _| {
+                if fm.advanced(pr.even.is_some() || mixed.has(Setting::Even)) {
+                    // (Not "Zigzag", as it's of the stitches on top, and
+                    // that's an underlay.)
+                    fm.row(tr("Stitches"), |ui, _| {
                     let mut even = pr.satin_even();
-                    if ui
-                        .checkbox(&mut even, tr("Even"))
+                    if theme::check_of(ui, &mut even, tr("Even"), mixed.has(Setting::Even))
                         .on_hover_text(tr("Each step along the column is shared between the stitch over and the stitch back, so both slant the same. Off: one stitch goes straight across and the next takes the whole step."))
                         .changed()
                     {
+                        mixed.set(Setting::Even, true);
                         pr.even = (even != defaults::SATIN_EVEN).then_some(even);
                     }
                 });
                 }
 
-                if fm.advanced(pr.lean.is_some()) {
+                if fm.advanced(pr.lean.is_some() || mixed.has(Setting::Lean)) {
                     fm.row(tr("Lean"), |ui, lid| {
                     let mut v = pr.satin_lean();
-                    let r = ui
-                        .add(
-                            egui::DragValue::new(&mut v)
-                                .range(-zigzag::params::MAX_LEAN..=zigzag::params::MAX_LEAN)
-                                .speed(0.5)
-                                .fixed_decimals(0)
-                                .suffix("°"),
-                        )
+                    let many = mixed.has(Setting::Lean);
+                    let (r, typed) = theme::number_of(ui, &mut v, many, "°", |d| {
+                        d.range(-zigzag::params::MAX_LEAN..=zigzag::params::MAX_LEAN)
+                            .speed(0.5)
+                            .fixed_decimals(0)
+                    });
+                    mixed.set(Setting::Lean, typed);
+                    let r = r
                         .labelled_by(lid)
                         .on_hover_text(tr("How far the stitches lean from square across the column. A few degrees stops them sinking between a knit's rows; more shows a slant, like a leaf's veins."));
-                    if r.changed() {
+                    if r.changed() || (many && typed) {
                         pr.lean = (v != 0.0).then_some(v);
                     }
                 });
                 }
 
-                if fm.advanced(pr.split.is_some()) {
+                if fm.advanced(pr.split.is_some() || mixed.has(Setting::Split)) {
                     fm.row(tr("Auto split"), |ui, lid| {
                         let mut on = pr.satin_split().is_some();
-                        if ui
-                            .checkbox(&mut on, "")
+                        let many = mixed.has(Setting::Split);
+                        if theme::check_of(ui, &mut on, "", many)
                             .labelled_by(lid)
                             .on_hover_text(
                                 tr("Split stitches longer than this so wide columns don't snag"),
                             )
                             .changed()
                         {
+                            mixed.set(Setting::Split, true);
                             pr.split = Some(if on { defaults::SATIN_SPLIT } else { 0.0 });
                         }
-                        if let Some(mut v) = pr.satin_split() {
-                            let r = ui.add(
-                                egui::DragValue::new(&mut v)
-                                    .range(3.0..=12.0)
-                                    .speed(0.1)
-                                    .fixed_decimals(1)
-                                    .suffix(" mm"),
-                            );
+                        // (Mixed, there's a length to set for them all,
+                        // whichever of them split.)
+                        let split = pr.satin_split().or(many.then_some(defaults::SATIN_SPLIT));
+                        if let Some(mut v) = split {
+                            let mm = theme::unit(ui, " mm");
+                            let (r, typed) = theme::number_of(ui, &mut v, many, mm, |d| {
+                                d.range(3.0..=12.0).speed(0.1).fixed_decimals(1)
+                            });
                             r.widget_info(|| {
                                 egui::WidgetInfo::labeled(egui::Role::Slider, true, tr("Split length"))
                             });
-                            if r.changed() {
+                            mixed.set(Setting::Split, typed);
+                            if r.changed() || (many && typed) {
                                 pr.split = Some(v);
                             }
                         }
@@ -5939,30 +6764,35 @@ impl Studio {
                 }
             }
             Kind::Contour => {
-                fm.row(tr("Style"), |ui, _| {
-                    let mut spiral = pr.spiral == Some(true);
-                    if theme::segmented(
-                        ui,
-                        "contour-style",
-                        &mut spiral,
-                        &[(false, tr("Rings")), (true, tr("Spiral"))],
-                    ) {
-                        pr.spiral = spiral.then_some(true);
-                    }
-                });
-                value_row(
-                    fm,
-                    tr("Spacing"),
-                    &mut pr.spacing,
-                    defaults::CONTOUR_SPACING,
-                    0.25..=1.5,
-                    " mm",
-                    0.05,
-                    tr("Distance between the outline-following rows"),
-                );
-                if fm.advanced(pr.len.is_some()) {
-                    value_row(
+                if fm.basic() {
+                    fm.row(tr("Style"), |ui, _| {
+                        let mut spiral = pr.spiral == Some(true);
+                        if mixed_choice(&mixed, Setting::Spiral, |many| theme::segmented_of(
+                            ui,
+                            "contour-style",
+                            &mut spiral,
+                            &[(false, tr("Rings")), (true, tr("Spiral"))], many)) {
+                            pr.spiral = spiral.then_some(true);
+                        }
+                    });
+                    set_row(
                         fm,
+                        &mixed,
+                        Setting::Spacing,
+                        tr("Spacing"),
+                        &mut pr.spacing,
+                        defaults::CONTOUR_SPACING,
+                        0.25..=1.5,
+                        " mm",
+                        0.05,
+                        tr("Distance between the outline-following rows"),
+                    );
+                }
+                if fm.advanced(pr.len.is_some() || mixed.has(Setting::Len)) {
+                    set_row(
+                        fm,
+                        &mixed,
+                        Setting::Len,
                         tr("Length"),
                         &mut pr.len,
                         f.run_len,
@@ -5974,41 +6804,53 @@ impl Studio {
                 }
             }
             Kind::Blanket => {
-                value_row(
-                    fm,
-                    tr("Spacing"),
-                    &mut pr.spacing,
-                    defaults::BLANKET_SPACING,
-                    1.0..=6.0,
-                    " mm",
-                    0.1,
-                    tr("Distance between prongs"),
-                );
-                value_row(
-                    fm,
-                    tr("Prong"),
-                    &mut pr.width,
-                    defaults::BLANKET_WIDTH,
-                    0.8..=6.0,
-                    " mm",
-                    0.1,
-                    tr("Prong length"),
-                );
+                if fm.basic() {
+                    set_row(
+                        fm,
+                        &mixed,
+                        Setting::Spacing,
+                        tr("Spacing"),
+                        &mut pr.spacing,
+                        defaults::BLANKET_SPACING,
+                        1.0..=6.0,
+                        " mm",
+                        0.1,
+                        tr("Distance between prongs"),
+                    );
+                    set_row(
+                        fm,
+                        &mixed,
+                        Setting::Width,
+                        tr("Prong"),
+                        &mut pr.width,
+                        defaults::BLANKET_WIDTH,
+                        0.8..=6.0,
+                        " mm",
+                        0.1,
+                        tr("Prong length"),
+                    );
+                }
             }
             Kind::Applique => {
-                value_row(
-                    fm,
-                    tr("Cover"),
-                    &mut pr.width,
-                    defaults::APPLIQUE_WIDTH,
-                    1.5..=6.0,
-                    " mm",
-                    0.1,
-                    tr("Satin cover width"),
-                );
-                if fm.advanced(pr.spacing.is_some()) {
-                    value_row(
+                if fm.basic() {
+                    set_row(
                         fm,
+                        &mixed,
+                        Setting::Width,
+                        tr("Cover"),
+                        &mut pr.width,
+                        defaults::APPLIQUE_WIDTH,
+                        1.5..=6.0,
+                        " mm",
+                        0.1,
+                        tr("Satin cover width"),
+                    );
+                }
+                if fm.advanced(pr.spacing.is_some() || mixed.has(Setting::Spacing)) {
+                    set_row(
+                        fm,
+                        &mixed,
+                        Setting::Spacing,
                         tr("Density"),
                         &mut pr.spacing,
                         f.satin_spacing,
@@ -6018,25 +6860,35 @@ impl Studio {
                         "",
                     );
                 }
-                if fm.advanced(pr.underlay.is_some()) {
-                    fm.row(tr("Underlay"), |ui, _| underlay_box(ui, pr, tr("Under the cover")));
+                if fm.advanced(!pr.underlay_on() || mixed.has(Setting::Underlay)) {
+                    fm.row(tr("Underlay"), |ui, _| {
+                        let many = mixed.has(Setting::Underlay);
+                        let clicked = underlay_box(ui, pr, tr("Under the cover"), many);
+                        mixed.set(Setting::Underlay, clicked);
+                    });
                 }
             }
             Kind::Manual => {}
             Kind::Meander => {
-                value_row(
-                    fm,
-                    tr("Spacing"),
-                    &mut pr.spacing,
-                    defaults::MEANDER_SPACING,
-                    1.0..=8.0,
-                    " mm",
-                    0.1,
-                    tr("How close the wandering line comes to itself"),
-                );
-                if fm.advanced(pr.len.is_some()) {
-                    value_row(
+                if fm.basic() {
+                    set_row(
                         fm,
+                        &mixed,
+                        Setting::Spacing,
+                        tr("Spacing"),
+                        &mut pr.spacing,
+                        defaults::MEANDER_SPACING,
+                        1.0..=8.0,
+                        " mm",
+                        0.1,
+                        tr("How close the wandering line comes to itself"),
+                    );
+                }
+                if fm.advanced(pr.len.is_some() || mixed.has(Setting::Len)) {
+                    set_row(
+                        fm,
+                        &mixed,
+                        Setting::Len,
                         tr("Length"),
                         &mut pr.len,
                         f.run_len,
@@ -6048,30 +6900,35 @@ impl Studio {
                 }
             }
             Kind::Ripple => {
-                fm.row(tr("Style"), |ui, _| {
-                    let mut spiral = pr.spiral == Some(true);
-                    if theme::segmented(
-                        ui,
-                        "ripple-style",
-                        &mut spiral,
-                        &[(false, tr("Rings")), (true, tr("Spiral"))],
-                    ) {
-                        pr.spiral = spiral.then_some(true);
-                    }
-                });
-                value_row(
-                    fm,
-                    tr("Spacing"),
-                    &mut pr.spacing,
-                    defaults::RIPPLE_SPACING,
-                    0.5..=6.0,
-                    " mm",
-                    0.1,
-                    tr("Distance between the rows"),
-                );
-                if fm.advanced(pr.len.is_some()) {
-                    value_row(
+                if fm.basic() {
+                    fm.row(tr("Style"), |ui, _| {
+                        let mut spiral = pr.spiral == Some(true);
+                        if mixed_choice(&mixed, Setting::Spiral, |many| theme::segmented_of(
+                            ui,
+                            "ripple-style",
+                            &mut spiral,
+                            &[(false, tr("Rings")), (true, tr("Spiral"))], many)) {
+                            pr.spiral = spiral.then_some(true);
+                        }
+                    });
+                    set_row(
                         fm,
+                        &mixed,
+                        Setting::Spacing,
+                        tr("Spacing"),
+                        &mut pr.spacing,
+                        defaults::RIPPLE_SPACING,
+                        0.5..=6.0,
+                        " mm",
+                        0.1,
+                        tr("Distance between the rows"),
+                    );
+                }
+                if fm.advanced(pr.len.is_some() || mixed.has(Setting::Len)) {
+                    set_row(
+                        fm,
+                        &mixed,
+                        Setting::Len,
                         tr("Length"),
                         &mut pr.len,
                         f.run_len,
@@ -6083,69 +6940,91 @@ impl Studio {
                 }
             }
             Kind::Cross => {
-                value_row(
-                    fm,
-                    tr("Cell"),
-                    &mut pr.cell,
-                    defaults::CROSS_CELL,
-                    1.0..=8.0,
-                    " mm",
-                    0.1,
-                    tr("Size of each X"),
-                );
+                if fm.basic() {
+                    set_row(
+                        fm,
+                        &mixed,
+                        Setting::Cell,
+                        tr("Cell"),
+                        &mut pr.cell,
+                        defaults::CROSS_CELL,
+                        1.0..=8.0,
+                        " mm",
+                        0.1,
+                        tr("Size of each X"),
+                    );
+                }
             }
             Kind::Tartan => {
-                // The sett: a colour and width per stripe (mirrored into a
-                // symmetric pattern), one row each.
-                let mut sett = pr.tartan_sett(color_now);
-                let mut changed = false;
-                let mut remove = None;
-                let n = sett.len();
-                for (k, (c, w)) in sett.iter_mut().enumerate() {
-                    fm.row(if k == 0 { tr("Stripes") } else { "" }, |ui, _| {
-                        changed |= ui.color_edit_button_srgb(c).changed();
-                        changed |= ui.add(crate::units::drag_mm(w, 0.5..=30.0, 0.1)).changed();
-                        if n > 1
+                let sett_mixed = mixed.has(Setting::Sett);
+                if sett_mixed && fm.basic() {
+                    fm.row(tr("Stripes"), |ui, _| {
+                        caption(ui, theme::MIXED)
+                            .on_hover_text(tr("The selected objects have different stripes"));
+                    });
+                }
+                if !sett_mixed && fm.basic() {
+                    // The sett: a colour and width per stripe (mirrored into a
+                    // symmetric pattern), one row each.
+                    let mut sett = pr.tartan_sett(color_now);
+                    let mut changed = false;
+                    let mut remove = None;
+                    let n = sett.len();
+                    for (k, (c, w)) in sett.iter_mut().enumerate() {
+                        fm.row(if k == 0 { tr("Stripes") } else { "" }, |ui, _| {
+                            changed |= ui.color_edit_button_srgb(c).changed();
+                            changed |= {
+                            let field = crate::units::field_mm(ui, w, 0.5..=30.0, 0.1);
+                            theme::number(ui, field)
+                        }.changed();
+                            if n > 1
+                                && ui
+                                    .add(egui::Button::new("−").small())
+                                    .on_hover_text(tr("Remove this stripe"))
+                                    .clicked()
+                            {
+                                remove = Some(k);
+                            }
+                        });
+                    }
+                    fm.row("", |ui, _| {
+                        if sett.len() < 8
                             && ui
-                                .add(egui::Button::new("−").small())
-                                .on_hover_text(tr("Remove this stripe"))
+                                .add(egui::Button::new(tr("+ Stripe")).small())
+                                .on_hover_text(tr("The stripes repeat mirrored: a b c b a b c…"))
                                 .clicked()
                         {
-                            remove = Some(k);
+                            let last = sett.last().map(|s| s.0).unwrap_or(color_now);
+                            sett.push(([255 - last[0], 255 - last[1], 255 - last[2]], 2.0));
+                            changed = true;
+                        }
+                    });
+                    if let Some(k) = remove {
+                        sett.remove(k);
+                        changed = true;
+                    }
+                    if changed {
+                        pr.sett = Some(sett);
+                    }
+                }
+                if fm.rare(pr.angle.is_some() || mixed.has(Setting::Angle)) {
+                    fm.row(tr("Angle"), |ui, lid| {
+                        let mut v = pr.angle.unwrap_or(0.0);
+                        let many = mixed.has(Setting::Angle);
+                        let (r, typed) =
+                            theme::number_of(ui, &mut v, many, "°", |d| d.range(-90.0..=90.0));
+                        let r = r.labelled_by(lid);
+                        mixed.set(Setting::Angle, typed);
+                        if r.changed() || (many && typed) {
+                            pr.angle = Some(v);
                         }
                     });
                 }
-                fm.row("", |ui, _| {
-                    if sett.len() < 8
-                        && ui
-                            .add(egui::Button::new(tr("+ Stripe")).small())
-                            .on_hover_text(tr("The stripes repeat mirrored: a b c b a b c…"))
-                            .clicked()
-                    {
-                        let last = sett.last().map(|s| s.0).unwrap_or(color_now);
-                        sett.push(([255 - last[0], 255 - last[1], 255 - last[2]], 2.0));
-                        changed = true;
-                    }
-                });
-                if let Some(k) = remove {
-                    sett.remove(k);
-                    changed = true;
-                }
-                if changed {
-                    pr.sett = Some(sett);
-                }
-                fm.row(tr("Angle"), |ui, lid| {
-                    let mut v = pr.angle.unwrap_or(0.0);
-                    let r = ui
-                        .add(egui::DragValue::new(&mut v).range(-90.0..=90.0).suffix("°"))
-                        .labelled_by(lid);
-                    if r.changed() {
-                        pr.angle = Some(v);
-                    }
-                });
-                if fm.advanced(pr.spacing.is_some()) {
-                    value_row(
+                if fm.advanced(pr.spacing.is_some() || mixed.has(Setting::Spacing)) {
+                    set_row(
                         fm,
+                        &mixed,
+                        Setting::Spacing,
                         tr("Spacing"),
                         &mut pr.spacing,
                         f.fill_spacing,
@@ -6157,75 +7036,154 @@ impl Studio {
                 }
             }
             Kind::Run => {
-                value_row(
-                    fm,
-                    tr("Length"),
-                    &mut pr.len,
-                    f.run_len,
-                    1.0..=5.0,
-                    " mm",
-                    0.1,
-                    "",
-                );
-                fm.row(tr("Passes"), |ui, _| {
-                    let mut r = pr.run_repeats();
-                    if theme::segmented(ui, "passes", &mut r, &[(1, tr("Single")), (3, tr("Triple"))]) {
-                        pr.repeats = Some(r);
-                    }
-                });
+                if fm.basic() {
+                    set_row(
+                        fm,
+                        &mixed,
+                        Setting::Len,
+                        tr("Length"),
+                        &mut pr.len,
+                        f.run_len,
+                        1.0..=5.0,
+                        " mm",
+                        0.1,
+                        "",
+                    );
+                    fm.row(tr("Passes"), |ui, _| {
+                        let mut r = pr.run_repeats();
+                        if mixed_choice(&mixed, Setting::Repeats, |many| theme::segmented_of(ui, "passes", &mut r, &[(1, tr("Single")), (3, tr("Triple"))], many)) {
+                            pr.repeats = Some(r);
+                        }
+                    });
+                }
             }
-            Kind::Skip => fm.wide(|ui| {
-                caption(ui, tr("This object won't be stitched."));
-            }),
-        });
+            Kind::Skip => {
+                if fm.basic() {
+                    fm.wide(|ui| {
+                        caption(ui, tr("This object won't be stitched."));
+                    });
+                }
+            }
+        };
+        let left_out = theme::basic_form(ui, "stitch-form", &of, how, &mut rows);
+        if how == (Advanced::Folded { open: true }) && left_out > 0 {
+            theme::advanced_form(ui, "stitch-form", &mut rows);
+        }
+        if let Some(was) = was
+            && (self.doc.shapes[i].params != was || mixed.was_set().is_some())
+        {
+            let now = self.doc.shapes[i].params.clone();
+            for j in self.sewn_alike(i) {
+                crate::app::share_changes_with(
+                    &mut self.doc.shapes[j],
+                    &was,
+                    &now,
+                    mixed.was_set(),
+                    mixed.tile_axis(),
+                );
+            }
+        }
         if to_angle_tool {
             self.tool = Tool::Angle;
         }
+        // (Where one object starts and ends, and what its thread does after
+        // it, are that object's: not shown for several.)
+        let sewing = current != Kind::Skip && count == 1;
         let left_out = left_out
-            + if current != Kind::Skip {
-                self.sewing_rows(ui, i)
+            + if sewing {
+                self.sewing_rows(ui, i, how)
             } else {
                 0
             };
-        for issue in self.issues.iter().filter(|x| x.shape == Some(i)) {
+        for issue in self.issues.iter().filter(|x| {
+            // (Said already, under the stitch types.)
+            x.shape == Some(i) && !x.message.starts_with(zigzag::checks::SAID_FILLED)
+        }) {
             let (c, icon) = if issue.level >= Level::Warning {
                 (p.warning, Icon::Warning)
             } else {
                 (p.secondary, Icon::Info)
             };
-            callout(ui, c, icon, &issue.message);
+            // (Open or not by what it's about, whatever its numbers come
+            // to as the object's changed.)
+            let about: String = zigzag::checks::brief(&issue.message)
+                .chars()
+                .filter(|c| !c.is_ascii_digit())
+                .collect();
+            let of = (self.doc.shapes[i].uid, about);
+            theme::callout_brief(ui, of, c, icon, &issue.message);
         }
-        // (In the controls' column, under the rows it resets: not out in
-        // the labels' column.)
+        // (In the controls' column, under the rows it resets, not out in
+        // the labels'. Where all it says doesn't fit there, it's only
+        // "Reset".)
+        let indent = theme::control_indent(ui);
+        let room = ui.available_width() - indent;
+        let name = tr("Reset to Defaults");
+        let label = if theme::small_button_w(ui, name) <= room { name } else { tr("Reset") };
         let reset = ui
             .horizontal(|ui| {
-                ui.add_space(theme::control_indent(ui));
-                ui.add(egui::Button::new(tr("Reset to Defaults")).small())
-                    .on_hover_text(tr("Back to the fabric's defaults for this stitch type"))
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space(indent);
+                let r = ui.add(egui::Button::new(label).small().truncate());
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+                r.on_hover_text(tr("Back to the fabric's defaults for this stitch type"))
                     .clicked()
             })
             .inner;
-        self.left_out_note(ui, left_out);
+        // (Off, there's nothing more to set, but for the types themselves
+        // in the Compact layout. One object of any other type has its
+        // Sewing, which is open with the rest.)
+        let more = self.prefs.compact
+            || left_out > 0
+            || (how == (Advanced::Folded { open: true }) && sewing);
+        self.show_more(ui, "stitch", how, more);
         if reset {
-            let kind = self.doc.shapes[i].params.kind;
-            self.doc.shapes[i].params = Params {
-                kind,
-                ..Params::default()
-            };
+            // What the panel shows goes back: how they're stitched, and for
+            // one object, its Sewing.
+            for j in self.sewn_alike(i) {
+                crate::app::reset_settings(&mut self.doc.shapes[j]);
+            }
+            let shape = &mut self.doc.shapes[i];
+            crate::app::reset_settings(shape);
+            if count == 1 {
+                let pr = &mut shape.params;
+                pr.start = None;
+                pr.end = None;
+                pr.trim = None;
+                pr.trim_before = None;
+                pr.stop = None;
+                pr.join = None;
+                if pr.letters.is_none() {
+                    pr.agent_set = None;
+                }
+                // (And the route it's gone on from by.)
+                if let Some(j) = self.route_to_take_off(i) {
+                    self.doc.shapes[j].params.via = None;
+                }
+            }
         }
     }
 
     /// Where object `i` starts and ends sewing, and what happens after it
     /// (Ink/Stitch's start, end, trim and stop commands).
     /// An advanced row: returns 1 when it's left out (Basic, nothing set).
-    fn sewing_rows(&mut self, ui: &mut egui::Ui, i: usize) -> usize {
+    fn sewing_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        i: usize,
+        how: Advanced,
+    ) -> usize {
         use crate::view_tools::Marker;
-        let advanced = self.prefs.advanced;
+        let advanced = matches!(how, Advanced::Shown | Advanced::Folded { open: true });
         // (What's said of the thread about it, as it is: to tell a change.)
         let said = |q: &Params| (q.trim, q.trim_before, q.stop, q.join);
         let was = self.doc.shapes[i].params.clone();
+        let (routed, kept) = (self.routed_next(i).is_some(), self.route_to_take_off(i));
+        // (A route's taken off with what it's changed for.)
+        let mut unroute = None;
         let pr = &mut self.doc.shapes[i].params;
         let set = pr.start.is_some()
+            || routed
             || pr.end.is_some()
             || pr.trim.is_some()
             || pr.join.is_some()
@@ -6243,6 +7201,10 @@ impl Studio {
         form_for(ui, "sewing-form", advanced, |fm| {
             fm.advanced(set);
             fm.row(tr("Sewing"), |ui, _| {
+                if theme::narrow(ui) {
+                    // (Both to fit beside the label, in longer words too.)
+                    ui.spacing_mut().button_padding.x = 4.0;
+                }
                 for (m, label, set) in [
                     (Marker::Start, trc("marker", "Start"), pr.start.is_some()),
                     (Marker::End, tr("End"), pr.end.is_some()),
@@ -6270,11 +7232,15 @@ impl Studio {
                         clear = Some(m);
                     }
                 }
+                let clear_tip = tr("Let the planner choose where to start and end");
                 if (pr.start.is_some() || pr.end.is_some())
-                    && ui
-                        .add(egui::Button::new(tr("Clear")).small())
-                        .on_hover_text(tr("Let the planner choose where to start and end"))
-                        .clicked()
+                    && if theme::snug(ui) {
+                        icon_button(ui, Icon::Close, clear_tip, false, 16.0).clicked()
+                    } else {
+                        ui.add(egui::Button::new(tr("Clear")).small())
+                            .on_hover_text(clear_tip)
+                            .clicked()
+                    }
                 {
                     pr.start = None;
                     pr.end = None;
@@ -6283,7 +7249,18 @@ impl Studio {
             });
             // The thread cut before the object or after it, and the
             // machine stopped after it.
-            fm.row(tr("Trim"), |ui, _| {
+            fm.row(tr("Trim"), |ui, lid| {
+                let now = listed(
+                    [
+                        (pr.trim_before == Some(true), tr("Before")),
+                        (pr.trim == Some(true), tr("After")),
+                        (pr.stop == Some(true), tr("Stop")),
+                    ]
+                    .into_iter()
+                    .filter_map(|(on, name)| on.then_some(name)),
+                );
+                let names = [tr("Before"), tr("After"), tr("Stop")];
+                theme::folded(ui, "trim-menu", lid, &now, &names, |ui| {
                 let mut before = pr.trim_before == Some(true);
                 if ui.checkbox(&mut before, tr("Before"))
                     .on_hover_text(tr("Cut before this object if a thread is running; turn off to let the planner decide"))
@@ -6291,6 +7268,7 @@ impl Studio {
                 {
                     trim_before = Some(before);
                     pr.agent_set = None;
+                    unroute = Some(i);
                 }
                 let mut trim = pr.trim == Some(true);
                 if ui
@@ -6300,6 +7278,7 @@ impl Studio {
                 {
                     pr.trim = trim.then_some(true);
                     pr.agent_set = None;
+                    unroute = kept;
                     if trim {
                         pr.join = None;
                     }
@@ -6313,32 +7292,40 @@ impl Studio {
                     pr.stop = stop.then_some(true);
                     pr.agent_set = None;
                 }
+                });
             });
             // Or not cut after it: on to the next object by a jump or a
             // run, however far (Wilcom's connectors).
             fm.row(tr("Connect"), |ui, lid| {
-                let was = pr.join;
+                let was = if routed { Some(Join::Run) } else { pr.join };
+                let mut now = was;
                 egui::ComboBox::from_id_salt("join-next")
-                    .selected_text(match was {
+                    .selected_text(theme::value_text(ui, match was {
                         None => tr("As Planned"),
                         Some(Join::Jump) => tr("Jump"),
                         Some(Join::Run) => tr("Run"),
-                    })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut pr.join, None, tr("As Planned")).on_hover_text(tr(
+                    }))
+                    .width(ui.available_width().min(ui.spacing().combo_width))
+                    .truncate()
+                    .show_value(ui, |ui| {
+                        ui.selectable_value(&mut now, None, tr("As Planned")).on_hover_text(tr(
                             "ZigZag decides: sewn across a short gap or one that's hidden, cut otherwise",
                         ));
-                        ui.selectable_value(&mut pr.join, Some(Join::Jump), tr("Jump")).on_hover_text(tr(
+                        ui.selectable_value(&mut now, Some(Join::Jump), tr("Jump")).on_hover_text(tr(
                             "Never cut after this object: the needle is carried to the next one, leaving a loose thread (tied at both ends) to snip by hand",
                         ));
-                        ui.selectable_value(&mut pr.join, Some(Join::Run), tr("Run")).on_hover_text(tr(
+                        ui.selectable_value(&mut now, Some(Join::Run), tr("Run")).on_hover_text(tr(
                             "Never cut after this object: the thread is sewn straight to the next one. It shows unless something sewn later covers it",
                         ));
                     })
                     .response
                     .labelled_by(lid);
-                if pr.join != was {
+                if now != was {
+                    pr.join = now;
                     pr.agent_set = None;
+                    if now != Some(Join::Run) {
+                        unroute = kept;
+                    }
                     if pr.join.is_some() {
                         pr.trim = None;
                     }
@@ -6358,11 +7345,15 @@ impl Studio {
         // A cut, a stop or a join changed here: made as a row's bar makes
         // it, the object's block kept in the order listed (see
         // `Self::block_pin`), in one undo step.
-        if said(&self.doc.shapes[i].params) != said(&was) {
+        let unroute = unroute.filter(|&j| self.doc.shapes[j].params.via.is_some());
+        if said(&self.doc.shapes[i].params) != said(&was) || unroute.is_some() {
             let new = std::mem::replace(&mut self.doc.shapes[i].params, was);
             let pin = self.block_pin(&self.sequence_order(), &[i]);
             let done = self.structural(|d| {
                 d.shapes[i].params = new;
+                if let Some(j) = unroute {
+                    d.shapes[j].params.via = None;
+                }
                 pin.apply(d);
                 Ok(())
             });
@@ -6390,140 +7381,191 @@ impl Studio {
     fn document_body(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.y = theme::space::S;
         let fabric = self.doc.settings.fabric();
-        let advanced = self.prefs.advanced;
+        let how = self.advanced_rows("document");
         let usual = zigzag::document::Settings::default();
-        let left_out = form_for(ui, "doc-form", advanced, |fm: &mut Form| {
-            self.machine_rows(fm);
-            // (`FABRICS`' names and notes are the library's: translated here.)
-            fm.row(tr("Fabric"), |ui, lid| {
-                egui::ComboBox::from_id_salt("fabric")
-                    .selected_text(tr(fabric.name))
-                    .width(ui.available_width().min(170.0))
-                    .truncate()
-                    .show_ui(ui, |ui| {
-                        for f in FABRICS {
-                            ui.selectable_value(
-                                &mut self.doc.settings.fabric,
-                                f.id.to_string(),
-                                tr(f.name),
-                            )
-                            .on_hover_text(tr(f.about));
-                        }
-                    })
-                    .response
-                    .labelled_by(lid)
-                    .on_hover_text(tr(fabric.about));
-            });
-            // The hoops to choose from: the machine's, then the standard
-            // ones. Any other size is a custom hoop.
-            let hoops = self.hoop_menu();
-            let here = self.doc.settings.hoop;
-            let listed = hoops
-                .iter()
-                .position(|x| zigzag::machine::profile::same_hoop(x.0, here));
-            let custom = self.hoop_custom || listed.is_none();
-            fm.row(tr("Hoop"), |ui, lid| {
-                egui::ComboBox::from_id_salt("hoop")
-                    .selected_text(match listed {
-                        Some(k) if !self.hoop_custom => hoops[k].1.as_str(),
-                        _ => trc("hoop", "Custom"),
-                    })
-                    .width(ui.available_width().min(170.0))
-                    .truncate()
-                    .height(400.0)
-                    .show_ui(ui, |ui| {
-                        for (k, (size, name, rule)) in hoops.iter().enumerate() {
-                            if *rule {
-                                ui.separator();
+        let of = self.active_tab();
+        let mut rows = |fm: &mut Form| {
+            if fm.basic() {
+                self.machine_rows(fm);
+                // (`FABRICS`' names and notes are the library's: translated here.)
+                fm.row(tr("Fabric"), |ui, lid| {
+                    egui::ComboBox::from_id_salt("fabric")
+                        .selected_text(theme::value_text(ui, if theme::snug(ui) {
+                            before_note(tr(fabric.name))
+                        } else {
+                            tr(fabric.name)
+                        }))
+                        .width(ui.available_width().min(170.0))
+                        .truncate()
+                        .show_value(ui, |ui| {
+                            for f in FABRICS {
+                                ui.selectable_value(
+                                    &mut self.doc.settings.fabric,
+                                    f.id.to_string(),
+                                    tr(f.name),
+                                )
+                                .on_hover_text(tr(f.about));
                             }
-                            let on = !custom && listed == Some(k);
-                            if ui.selectable_label(on, name).clicked() {
-                                self.doc.settings.hoop = *size;
-                                self.hoop_custom = false;
-                            }
-                        }
-                        ui.separator();
-                        if ui
-                            .selectable_label(custom, trc("hoop", "Custom"))
-                            .on_hover_text(tr(
-                                "Any other frame: type its sewing field's width and height",
-                            ))
-                            .clicked()
-                        {
-                            self.hoop_custom = true;
-                        }
-                    })
-                    .response
-                    .labelled_by(lid);
-            });
-            if custom {
-                // The sewing field of any other frame, width by height.
-                fm.row(tr("Size"), |ui, lid| {
-                    let (w, h) = &mut self.doc.settings.hoop;
-                    let side = zigzag::document::HOOP_SIDE_MM;
-                    ui.add(crate::units::drag_mm(w, side.clone(), 1.0))
+                        })
+                        .response
                         .labelled_by(lid)
-                        .on_hover_text(tr("Width of the hoop's sewing field"));
-                    ui.label("×");
-                    ui.add(crate::units::drag_mm(h, side, 1.0))
-                        .on_hover_text(tr("Height of the hoop's sewing field"))
-                        .widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::SpinButton, true, tr("Hoop height"))
-                        });
+                        .on_hover_text(tr(fabric.about));
                 });
-            }
-            if fm.advanced(self.doc.settings.remove_overlaps != usual.remove_overlaps) {
-                fm.row(tr("Layers"), |ui, _| {
-                    ui.checkbox(&mut self.doc.settings.remove_overlaps, tr("Remove overlaps"))
-                        .on_hover_text(tr(
-                            "Don't fill areas that objects on top will cover (keeps 0.5 mm of overlap)",
-                        ));
+                // The hoops to choose from: the machine's, then the standard
+                // ones. Any other size is a custom hoop.
+                let hoops = self.hoop_menu();
+                let here = self.doc.settings.hoop;
+                let listed = hoops
+                    .iter()
+                    .position(|x| zigzag::machine::profile::same_hoop(x.0, here));
+                let custom = self.hoop_custom || listed.is_none();
+                fm.row(tr("Hoop"), |ui, lid| {
+                    egui::ComboBox::from_id_salt("hoop")
+                        .selected_text(theme::value_text(ui, match listed {
+                            Some(k) if !self.hoop_custom && theme::snug(ui) => before_note(&hoops[k].1),
+                            Some(k) if !self.hoop_custom => hoops[k].1.as_str(),
+                            _ => trc("hoop", "Custom"),
+                        }))
+                        .width(ui.available_width().min(170.0))
+                        .truncate()
+                        .height(400.0)
+                        .show_value(ui, |ui| {
+                            for (k, (size, name, rule)) in hoops.iter().enumerate() {
+                                if *rule {
+                                    ui.separator();
+                                }
+                                let on = !custom && listed == Some(k);
+                                if ui.selectable_label(on, name).clicked() {
+                                    self.doc.settings.hoop = *size;
+                                    self.hoop_custom = false;
+                                }
+                            }
+                            ui.separator();
+                            if ui
+                                .selectable_label(custom, trc("hoop", "Custom"))
+                                .on_hover_text(tr(
+                                    "Any other frame: type its sewing field's width and height",
+                                ))
+                                .clicked()
+                            {
+                                self.hoop_custom = true;
+                            }
+                        })
+                        .response
+                        .labelled_by(lid);
                 });
+                if custom {
+                    // The sewing field of any other frame, width by height.
+                    fm.row(tr("Size"), |ui, lid| {
+                        let (w, h) = &mut self.doc.settings.hoop;
+                        let side = zigzag::document::HOOP_SIDE_MM;
+                        {
+                            let field = crate::units::field_mm(ui, w, side.clone(), 1.0);
+                            theme::number(ui, field)
+                        }
+                            .labelled_by(lid)
+                            .on_hover_text(tr("Width of the hoop's sewing field"));
+                        ui.label("×");
+                        {
+                            let field = crate::units::field_mm(ui, h, side, 1.0);
+                            theme::number(ui, field)
+                        }
+                            .on_hover_text(tr("Height of the hoop's sewing field"))
+                            .widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::Role::SpinButton, true, tr("Hoop height"))
+                            });
+                    });
+                }
             }
-            fm.row(tr("Order"), |ui, _| {
-                ui.checkbox(&mut self.doc.settings.hat_order, tr("Cap order"))
-                    .on_hover_text(tr("Sew from the center out and the bottom up, grouping colors, so puckering is pushed away"));
+            fm.group(tr("Sewing"), |fm| {
+                if fm.advanced(self.doc.settings.remove_overlaps != usual.remove_overlaps) {
+                    fm.item(tr("Layers"), |ui| {
+                        ui.checkbox(&mut self.doc.settings.remove_overlaps, tr("Remove overlaps"))
+                            .on_hover_text(tr(
+                                "Don't fill areas that objects on top will cover (keeps 0.5 mm of overlap)",
+                            ));
+                    });
+                }
+                if fm.rare(self.doc.settings.hat_order) {
+                    fm.item(tr("Order"), |ui| {
+                        ui.checkbox(&mut self.doc.settings.hat_order, tr("Cap order"))
+                            .on_hover_text(tr("Sew from the center out and the bottom up, grouping colors, so puckering is pushed away"));
+                    });
+                }
+                if fm.advanced(self.doc.settings.over_sewn != usual.over_sewn) {
+                    fm.item(tr("Travel"), |ui| {
+                        ui.checkbox(&mut self.doc.settings.over_sewn, tr("Sew over fill"))
+                            .on_hover_text(tr(
+                                "Where the thread can't get from one part of an object to the next out of sight (under stitches still to come, or under what's sewn on top): off, it's cut; on, it's sewn over the fill already there. On saves cuts, and the running stitch shows on top of the fill.",
+                            ));
+                    });
+                }
             });
-            if fm.advanced(self.doc.settings.over_sewn != usual.over_sewn) {
-                fm.row(tr("Travel"), |ui, _| {
-                    ui.checkbox(&mut self.doc.settings.over_sewn, tr("Sew over fill"))
-                        .on_hover_text(tr(
-                            "Where the thread can't get from one part of an object to the next out of sight (under stitches still to come, or under what's sewn on top): off, it's cut; on, it's sewn over the fill already there. On saves cuts, and the running stitch shows on top of the fill.",
-                        ));
+            if fm.basic() {
+                // (Connect and Blend, which trade cuts for thread that shows,
+                // are in Object › Simplify Design…, with what they save.)
+                fm.row(tr("Preview on"), |ui, lid| {
+                    ui.color_edit_button_srgb(&mut self.doc.settings.cloth)
+                        .labelled_by(lid)
+                        .on_hover_text(tr("Your hat's color, for the preview (saved with the design; doesn't change the stitches)"));
+                    if crate::cloth_view::picker(ui, &mut self.doc.settings, &mut self.prefs.fabric_list) {
+                        self.prefs.save();
+                    }
                 });
             }
-            // (Connect and Blend, which trade cuts for thread that shows,
-            // are in Object › Simplify Design…, with what they save.)
-            fm.row(tr("Preview on"), |ui, lid| {
-                ui.color_edit_button_srgb(&mut self.doc.settings.cloth)
-                    .labelled_by(lid)
-                    .on_hover_text(tr("Your hat's color, for the preview (saved with the design; doesn't change the stitches)"));
-            });
             if fm.advanced(self.doc.settings.narrow_satin_mm != usual.narrow_satin_mm) {
                 self.narrow_satin_row(fm);
             }
-        });
-        self.left_out_note(ui, left_out);
+        };
+        let left_out = theme::basic_form(ui, "doc-form", of, how, &mut rows);
+        if how == (Advanced::Folded { open: true }) && left_out > 0 {
+            theme::advanced_form(ui, "doc-form", &mut rows);
+        }
+        self.show_more(ui, "document", how, left_out > 0);
     }
 
-    /// Under a panel's settings in Basic: how many more there are, and
-    /// where they're turned on (Settings › General: one choice for every
-    /// panel).
-    fn left_out_note(&self, ui: &mut egui::Ui, left_out: usize) {
-        if self.prefs.advanced || left_out == 0 {
+    /// What becomes of `panel`'s advanced rows: below the others, where
+    /// the panel's More opens them (each panel's as it was left), or
+    /// with Settings › General's Show advanced settings, among them. (In
+    /// the Compact layout, always the first: it's for less on screen.)
+    pub(crate) fn advanced_rows(&self, panel: &str) -> Advanced {
+        if self.prefs.advanced && !self.prefs.compact {
+            return Advanced::Shown;
+        }
+        let open = self.prefs.fold_open(&format!("more-{panel}"), false);
+        Advanced::Folded { open }
+    }
+
+    /// Which of the Stitch panel's heights it has: 0 with its advanced
+    /// rows put away, 1 with them showing.
+    fn stitch_rows_shown(&self) -> usize {
+        usize::from(self.advanced_rows("stitch") != Advanced::Folded { open: false })
+    }
+
+    /// At the bottom of `panel`, when it has `more` rows than it shows (or
+    /// would, shut): the button that opens them or puts them away. Where
+    /// the panel scrolls, it's under that instead (see `panel_with`).
+    pub(crate) fn show_more(
+        &mut self,
+        ui: &mut egui::Ui,
+        panel: &'static str,
+        how: Advanced,
+        more: bool,
+    ) {
+        let Advanced::Folded { open } = how else { return };
+        if !more {
             return;
         }
-        theme::row(ui, |ui| {
-            ui.add_space(theme::control_indent(ui));
-            caption(
-                ui,
-                trn!(
-                    "{n} more setting: Show advanced settings, in Settings › General.",
-                    "{n} more settings: Show advanced settings, in Settings › General.",
-                    n = left_out
-                ),
-            );
-        });
+        if self.dock_ui.body_max.is_some() {
+            self.dock_ui.foot_more = Some((panel, open));
+            return;
+        }
+        // (As far under the last row, however close together they are.)
+        ui.add_space((theme::space::M - ui.spacing().item_spacing.y).max(0.0));
+        let clicked = ui.scope(|ui| theme::more_button(ui, open)).inner;
+        if clicked {
+            self.prefs.set_fold(&format!("more-{panel}"), !open);
+        }
     }
 
     // ------------------------------------------------------------ transform
@@ -6534,7 +7576,9 @@ impl Studio {
             caption(ui, tr("Nothing selected."));
             return;
         }
-        self.layout_panel(ui);
+        let how = self.advanced_rows("transform");
+        let more = self.layout_panel(ui, how);
+        self.show_more(ui, "transform", how, more);
     }
 }
 
@@ -6613,7 +7657,7 @@ fn mark_button(ui: &mut egui::Ui, p: &theme::Pal, mark: Mark, label: &str, on: b
 
 /// A mark in a Sequence row's two command places.
 #[derive(Clone, Copy, PartialEq)]
-enum Mark {
+pub(crate) enum Mark {
     /// A cut: scissors.
     Trim,
     /// The machine stops: a square.
@@ -6631,7 +7675,7 @@ enum Mark {
 }
 
 /// Paint `mark` in the middle of `r`.
-fn paint_mark(painter: &egui::Painter, r: Rect, mark: Mark, c: Color32) {
+pub(crate) fn paint_mark(painter: &egui::Painter, r: Rect, mark: Mark, c: Color32) {
     let b = Rect::from_center_size(r.center(), Vec2::splat(12.0));
     let at = |x: f32, y: f32| Pos2::new(b.left() + x * b.width(), b.top() + y * b.height());
     let s = Stroke::new(1.2, c);
@@ -6691,9 +7735,200 @@ fn paint_mark(painter: &egui::Painter, r: Rect, mark: Mark, c: Color32) {
 const FLAG_COL: f32 = 18.0;
 const GUTTER: f32 = 2.0 * FLAG_COL + 2.0;
 
-/// The part of a row to the right of its eye and lock.
-fn row_body(row: Rect) -> Rect {
-    Rect::from_min_max(Pos2::new(row.left() + GUTTER, row.top()), row.max)
+/// Where things are along a Layers or Sequence row: the first part's
+/// width, and the rest measured from where the row's own start (its
+/// indent).
+#[derive(Clone, Copy)]
+struct RowCols {
+    /// In the Compact layout, or a narrow panel in either: no eye and lock
+    /// (they're in the row's menu), no stitch type's icon and no stitch
+    /// count.
+    compact: bool,
+    /// The eye's and the lock's columns.
+    gutter: f32,
+    /// How far what's in a group is set in from it.
+    nest: f32,
+    /// The middles of the arrow, the picture and the stitch type's icon.
+    arrow: f32,
+    picture: f32,
+    kind: Option<f32>,
+    /// Where the name starts: a group's, an object's and a letter's.
+    group_name: f32,
+    name: f32,
+    letter: f32,
+}
+
+impl RowCols {
+    fn of(compact: bool) -> RowCols {
+        if compact {
+            RowCols {
+                compact,
+                gutter: 0.0,
+                nest: 12.0,
+                arrow: 8.0,
+                picture: 25.0,
+                kind: None,
+                group_name: 39.0,
+                name: 39.0,
+                letter: 18.0,
+            }
+        } else {
+            RowCols {
+                compact,
+                gutter: GUTTER,
+                nest: NEST,
+                arrow: 10.0,
+                picture: 29.0,
+                kind: Some(50.0),
+                group_name: 44.0,
+                name: 62.0,
+                letter: 30.0,
+            }
+        }
+    }
+
+    /// The part of a row to the right of its eye and lock.
+    fn body(&self, row: Rect) -> Rect {
+        Rect::from_min_max(Pos2::new(row.left() + self.gutter, row.top()), row.max)
+    }
+
+    /// Whether the pointer at `at` is on a row's eye or lock.
+    fn flag(&self, row: Rect, at: Option<Pos2>) -> Option<Flag> {
+        if self.compact { None } else { gutter_flag(row, at) }
+    }
+
+    /// What a click at `at` takes off in a Compact row: the mark over its
+    /// `picture` (see [`paint_flags`]), if it's on that.
+    fn badge(&self, picture: Rect, at: Option<Pos2>, hidden: bool, locked: bool) -> Option<Flag> {
+        if !self.compact || !at.is_some_and(|q| picture.contains(q)) {
+            None
+        } else if hidden {
+            Some(Flag::Hide)
+        } else {
+            locked.then_some(Flag::Lock)
+        }
+    }
+}
+
+/// The arrow of the group whose row (a top one, not in a narrow panel)
+/// is at `row`.
+#[cfg(test)]
+pub(crate) fn group_arrow(ctx: &egui::Context, row: Rect) -> Pos2 {
+    let cols = RowCols::of(theme::compact(ctx));
+    Pos2::new(row.left() + cols.gutter + cols.arrow, row.center().y)
+}
+
+/// A row at one end of the connection lit on the canvas: a yellow bar
+/// down its left edge.
+fn paint_route_end(painter: &egui::Painter, body: Rect, yellow: Color32) {
+    let bar = Rect::from_min_size(body.min, Vec2::new(3.0, body.height()));
+    painter.rect_filled(bar.shrink2(Vec2::new(0.0, 3.0)), 1.5, yellow);
+}
+
+/// The room a Compact row's ⋮ takes.
+const ROW_MENU_W: f32 = 18.0;
+
+/// A Compact row's ⋮, at its right end while a mouse is over the row (or
+/// its menu is open). Not for a finger: holding one on the row opens the
+/// same menu, as a right-click does.
+fn row_menu_button(ui: &egui::Ui, row: Rect, id: egui::Id, ink: Color32) -> Option<egui::Response> {
+    let open = egui::Popup::is_id_open(ui.ctx(), id.with("popup"));
+    let over = ui.rect_contains_pointer(row) && !ui.input(|i| i.any_touches() || i.pointer.is_decidedly_dragging());
+    if !open && !over {
+        return None;
+    }
+    let r = Rect::from_center_size(
+        Pos2::new(row.right() - 4.0 - ROW_MENU_W / 2.0, row.center().y),
+        Vec2::new(ROW_MENU_W, 22.0),
+    );
+    let resp = ui.interact(r, id, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Layer Options")));
+    if resp.hovered() || open {
+        ui.painter().rect_filled(r, 5.0, ink.gamma_multiply(0.16));
+    }
+    for k in [-1.0, 0.0, 1.0] {
+        ui.painter().circle_filled(r.center() + Vec2::new(0.0, 4.5 * k), 1.4, ink);
+    }
+    Some(resp)
+}
+
+/// The layers a row's menu is for: the row's, or the whole selection when
+/// they're in it.
+fn menu_of(row: &[usize], selected: &std::collections::HashSet<usize>) -> Vec<usize> {
+    if !row.is_empty() && row.iter().all(|i| selected.contains(i)) {
+        selected.iter().copied().collect()
+    } else {
+        row.to_vec()
+    }
+}
+
+/// A menu that scrolls where it's taller than the window (a tablet's).
+fn scrolled(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let most = ui.ctx().content_rect().height() - 4.0 * theme::space::M;
+    // (As tall as it needs, up to that: left to itself it opens a few rows
+    // high the first time, before it knows what's in it, with a scroll bar.)
+    egui::ScrollArea::vertical()
+        .max_height(most)
+        .min_scrolled_height(most)
+        .show(ui, add);
+}
+
+/// The room kept clear of the name at a Compact row's right end, with a
+/// gap before it: for its word ("off", `text` wide) or its ⋮, whichever's
+/// there. Neither: the name has it all.
+fn compact_end(text: f32, menu: bool) -> f32 {
+    let w = text.max(if menu { ROW_MENU_W - 4.0 } else { 0.0 });
+    if w > 0.0 { w + 6.0 } else { 0.0 }
+}
+
+/// Over a Compact row's picture (or its thread), dimmed under it to show
+/// on any color: a crossed-out eye where it's hidden, or else a padlock
+/// where it's locked. (There's room for one: both, it's the eye, which
+/// says why it isn't on the canvas. Its menu has both.) A click on it takes it
+/// off (see [`RowCols::badge`]), so it's darker under the pointer (at
+/// `hover`), and the eye's open, as it would be.
+fn paint_flags(
+    painter: &egui::Painter,
+    picture: Rect,
+    hidden: bool,
+    locked: bool,
+    hover: Option<Pos2>,
+) {
+    let hot = hover.is_some_and(|q| picture.contains(q));
+    let (icon, size) = match (hidden, locked) {
+        (true, _) if hot => (Icon::Eye, 14.0),
+        (true, _) => (Icon::EyeOff, 14.0),
+        (_, true) => (Icon::Lock, 12.0),
+        _ => return,
+    };
+    if hot {
+        painter.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    painter.rect_filled(picture, 3.0, Color32::from_black_alpha(if hot { 210 } else { 150 }));
+    let at = Rect::from_center_size(picture.center(), Vec2::splat(size));
+    icons::paint(painter, at, icon, Color32::WHITE);
+}
+
+/// Why an object can't be joined to the next.
+fn nothing_after() -> &'static str {
+    tr("The last object in this thread: the thread ends here anyway")
+}
+
+/// What an object's choices of what the thread does after it are made
+/// from.
+#[derive(Clone, Copy)]
+struct AfterBar {
+    i: usize,
+    /// The object sewn next, when the cut is its Trim Before.
+    next_cut: Option<usize>,
+    /// The thread goes on by a route that's been drawn for it.
+    routed: bool,
+    /// It's the last of its thread: nothing to go on to.
+    block_end: bool,
+    /// It's the last sewn in its thread (not only before its own stop).
+    thread_end: bool,
+    /// An agent set what's set.
+    by_agent: bool,
 }
 
 /// Which column of a row the pointer at `at` is in, if either.
@@ -8684,6 +9919,220 @@ mod tests {
         );
     }
 
+    /// A fill's Angle bar is as long as the others under it, its tool's
+    /// button past the value, in the panel and to be clicked: as narrow as
+    /// it goes, at its widest value, and with the panel no wider for it.
+    #[test]
+    fn the_angle_bar_is_as_long_as_the_others() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        for narrower in [0.0, 25.0, 35.0, 60.0, 90.0, 150.0] {
+            let mut h = compact_harness(PanelId::Stitch, three_squares());
+            h.state_mut().prefs.compact = false;
+            h.state_mut().doc.shapes[0].params.angle = Some(-90.0);
+            h.state_mut().set_selection(&[0]);
+            h.run_steps(10);
+            if narrower > 0.0 {
+                let edge = Pos2::new(h.state().canvas_rect.max.x + 1.0, 400.0);
+                drag(&mut h, edge, edge + Vec2::new(narrower, 0.0));
+                h.run_steps(10);
+            }
+            let dock = h.state().canvas_rect.max.x;
+            let bar = |h: &Harness<'_, Studio>, name: &str| {
+                h.query_all_by_label(name)
+                    .filter(|n| n.accesskit_node().role() == Role::Slider)
+                    .map(|n| n.rect())
+                    .find(|r| r.left() > dock)
+                    .unwrap_or_else(|| panic!("no {name}"))
+            };
+            let (angle, spacing) = (bar(&h, "Angle"), bar(&h, "Spacing"));
+            assert!((angle.width() - spacing.width()).abs() < 1.0, "{angle:?} {spacing:?}");
+            assert!((angle.left() - spacing.left()).abs() < 1.0);
+            let value = h
+                .query_all_by_role(Role::SpinButton)
+                .map(|n| n.rect())
+                .find(|r| (r.center().y - angle.center().y).abs() < 3.0 && r.left() > angle.right())
+                .expect("its value");
+            let button = h
+                .get_by_role_and_label(Role::Button, "Drag across the shape to set the angle (G)")
+                .rect();
+            // (Its icon is its middle; round it, it's only to click.)
+            let icon = button.shrink(button.width() * 0.22);
+            assert!(icon.left() > value.right() + 4.0, "{narrower}: {value:?} {icon:?}");
+            assert!(icon.left() - value.right() < 16.0, "by it: {narrower}: {value:?} {icon:?}");
+            // (No more than a little into the panel's margin, 12 wide.)
+            assert!(icon.right() <= 952.0, "{narrower}: {icon:?}");
+            assert_eq!(h.state().canvas_rect.max.x, dock);
+            let c = icon.center();
+            h.hover_at(c);
+            h.run_steps(2);
+            h.drag_at(c);
+            h.run_steps(1);
+            h.drop_at(c);
+            h.run_steps(4);
+            assert_eq!(h.state().tool, Tool::Angle, "{narrower}");
+        }
+    }
+
+    /// What a check says, where it's long, is what it's about till it's
+    /// clicked for the rest; what's short is all there.
+    #[test]
+    fn a_long_issue_is_brief_till_its_clicked() {
+        let long = "Needle holes bunched in 1 spot: 8 or more fall within 0.2 mm of each other (up to 8, at -0.7, -16.3 mm). That many in one place can cut the cloth or break the thread. Short stitches (on a satin's tight curves) and a wider tip spread them.";
+        let name = "Needle holes bunched in 1 spot";
+        for w in [170.0, 300.0] {
+            let mut h = Harness::builder()
+                .with_size(Vec2::new(w, 400.0))
+                .build_ui_state(
+                    |ui, message: &mut String| {
+                        let c = pal_ui(ui).secondary;
+                        theme::callout_brief(ui, "issue", c, Icon::Info, message);
+                    },
+                    long.to_string(),
+                );
+            h.run_steps(3);
+            let brief = h.get_by_label(name).rect();
+            assert!(brief.height() < 50.0, "{w}: {brief:?}");
+            h.get_by_label(name).click();
+            h.run_steps(3);
+            let all = h.get_by_label(long).rect();
+            assert!(all.height() > brief.height() + 30.0, "{w}: {brief:?} {all:?}");
+            assert!(all.max.x <= w && all.max.y <= 400.0, "{w}: {all:?}");
+            assert!(h.query_by_label(name).is_none());
+            h.get_by_label(long).click();
+            h.run_steps(3);
+            assert_eq!(h.get_by_label(name).rect(), brief);
+            // Short: nothing to click.
+            *h.state_mut() = "Too small to fill.".into();
+            h.run_steps(3);
+            assert!(h.query_by_role(egui::accesskit::Role::Button).is_none());
+        }
+    }
+
+    /// Opening More moves nothing: a changed setting that's above it stays
+    /// there, the others are below, and one that's changed there stays
+    /// there till it's shut. Another object's are placed afresh.
+    #[test]
+    fn more_leaves_changed_rows_where_they_are() {
+        use egui_kittest::kittest::NodeT;
+        struct Form {
+            open: bool,
+            of: usize,
+            early: bool,
+            values: [bool; 3],
+        }
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(400.0, 400.0))
+            .build_ui_state(
+                |ui, s: &mut Form| {
+                    let how = Advanced::Folded { open: s.open };
+                    let (early, values) = (s.early, s.values);
+                    let mut rows = |fm: &mut theme::Form| {
+                        if fm.basic() {
+                            fm.row("Always", |_, _| {});
+                        }
+                        // (One that comes and goes before the others.)
+                        if early && fm.advanced(false) {
+                            fm.row("Early", |_, _| {});
+                        }
+                        if fm.advanced(values[0]) {
+                            fm.row("One", |_, _| {});
+                        }
+                        if fm.advanced(values[1]) {
+                            fm.row("Two", |_, _| {});
+                        }
+                        if fm.advanced(values[2]) {
+                            fm.row("Three", |_, _| {});
+                        }
+                    };
+                    let left_out = theme::basic_form(ui, "t", s.of, how, &mut rows);
+                    ui.label("between");
+                    if s.open && left_out > 0 {
+                        theme::advanced_form(ui, "t", &mut rows);
+                    }
+                },
+                Form { open: false, of: 1, early: false, values: [false, true, false] },
+            );
+        // Those above the line between them, and those below.
+        let placed = |h: &mut Harness<'_, Form>| {
+            h.run_steps(3);
+            let y = |name: &str| {
+                let all: Vec<f32> = h
+                    .query_all_by_role(egui::accesskit::Role::Label)
+                    .filter(|n| n.accesskit_node().value().as_deref() == Some(name))
+                    .map(|n| n.rect().center().y)
+                    .collect();
+                assert!(all.len() <= 1, "{name} is there twice");
+                all.first().copied()
+            };
+            let line = y("between").unwrap();
+            let side = |above: bool| {
+                ["One", "Two", "Three"]
+                    .into_iter()
+                    .filter(|n| y(n).is_some_and(|at| (at < line) == above))
+                    .collect::<Vec<_>>()
+            };
+            (side(true), side(false))
+        };
+        assert_eq!(placed(&mut h), (vec!["Two"], vec![]));
+        h.state_mut().open = true;
+        let opened = (vec!["Two"], vec!["One", "Three"]);
+        assert_eq!(placed(&mut h), opened, "it stays above");
+        // Changed, put back, and with another row come before them all.
+        h.state_mut().values = [true, false, false];
+        assert_eq!(placed(&mut h), opened);
+        h.state_mut().early = true;
+        assert_eq!(placed(&mut h), opened);
+        h.state_mut().open = false;
+        assert_eq!(placed(&mut h), (vec!["One"], vec![]), "shut, what's changed");
+        h.state_mut().open = true;
+        assert_eq!(placed(&mut h), (vec!["One"], vec!["Two", "Three"]));
+        // Another object, with More open still: its own.
+        h.state_mut().of = 2;
+        h.state_mut().values = [false, true, true];
+        assert_eq!(placed(&mut h), (vec!["Two", "Three"], vec!["One"]));
+        h.state_mut().values = [true, true, true];
+        assert_eq!(placed(&mut h), (vec!["Two", "Three"], vec!["One"]));
+    }
+
+    /// As above, in the Lettering panel: the tracking that's been changed
+    /// stays where it is as More's clicked.
+    #[test]
+    fn changed_tracking_stays_put_as_more_opens() {
+        use egui_kittest::kittest::NodeT;
+        let mut h = compact_harness(PanelId::Lettering, zigzag::document::Document::empty());
+        let spec = zigzag::document::TextSpec {
+            text: "HI".into(),
+            spacing_mm: 0.6,
+            ..Default::default()
+        };
+        let i = h.state_mut().add_lettering(&spec, (0.0, 0.0)).unwrap();
+        h.state_mut().set_selection(&[i]);
+        h.run_steps(10);
+        let y = |h: &Harness<'_, Studio>, name: &str| {
+            h.query_all_by_role(egui::accesskit::Role::Label)
+                .filter(|n| n.accesskit_node().value().as_deref() == Some(name))
+                .map(|n| n.rect().center().y)
+                .collect::<Vec<_>>()
+        };
+        let was = y(&h, "Tracking");
+        assert_eq!((was.len(), y(&h, "Kern").len()), (1, 0));
+        h.get_by_label("More").click();
+        h.run_steps(8);
+        assert_eq!(y(&h, "Tracking"), was);
+        assert!(y(&h, "Kern")[0] > was[0] && y(&h, "Align")[0] > was[0]);
+        let kern = y(&h, "Kern");
+        // Kern stays put too, as its pair's there to set and not.
+        h.state_mut().edit_text_at(i, zigzag::geom::P::default());
+        h.run_steps(6);
+        assert_eq!((y(&h, "Tracking"), y(&h, "Kern")), (was.clone(), kern));
+        h.state_mut().finish_typing();
+        h.run_steps(6);
+        h.get_by_label("Less").click();
+        h.run_steps(8);
+        assert_eq!((y(&h, "Tracking"), y(&h, "Kern").len()), (was, 0));
+    }
+
     #[test]
     fn a_changed_row_stays_while_its_dragged_back_to_what_it_was() {
         // Basic, a setting that's been changed: its row shows. Dragged to
@@ -8760,21 +10209,20 @@ mod tests {
         h.run_steps(3);
         assert!(h.query_by_label("Lean").is_some());
         assert!(h.query_by_label("Pull comp.").is_none());
-        // Advanced: everything.
-        // (Each panel says how many more it has, and where they're
-        // turned on: Settings › General.)
-        assert_eq!(
-            h.query_all_by_label_contains("Show advanced settings")
-                .count(),
-            2
-        );
+        // Each panel's More has its own: the Stitch and the Document
+        // panels', here.
+        assert_eq!(h.query_all_by_label("More").count(), 2);
+        h.state_mut().prefs.set_fold("more-stitch", true);
+        h.run_steps(3);
+        assert!(h.query_by_label("Pull comp.").is_some() && h.query_by_label("Before").is_some());
+        assert_eq!(h.query_all_by_label("Lean").count(), 1, "once, with the rest");
+        assert!(h.query_by_label("Remove overlaps").is_none(), "the Document panel's own");
+        assert!(h.query_by_label("Less").is_some() && h.query_by_label("More").is_some());
+        h.state_mut().prefs.set_fold("more-stitch", false);
+        // Advanced: everything, with nothing more to show.
         h.state_mut().prefs.advanced = true;
         h.run_steps(3);
-        assert_eq!(
-            h.query_all_by_label_contains("Show advanced settings")
-                .count(),
-            0
-        );
+        assert!(h.query_by_label("More").is_none());
         for name in advanced {
             assert!(h.query_by_label(name).is_some(), "{name} shows in Advanced");
         }
@@ -8824,6 +10272,1196 @@ mod tests {
         assert!(!h.state().dock.visible(PanelId::Threads));
     }
 
+    /// A small window in the Compact layout, with only `panel` showing.
+    fn compact_harness(panel: PanelId, doc: zigzag::document::Document) -> Harness<'static, Studio> {
+        let mut s = Studio::with_file(None, None);
+        s.prefs.compact = true;
+        s.prefs.advanced = true;
+        for p in ALL {
+            s.dock.hidden[p.index()] = p != panel;
+            s.dock.tab_of[p.index()] = None;
+        }
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(968.0, 900.0))
+            .with_step_dt(1.0 / 60.0)
+            .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
+        h.state_mut().set_document(doc);
+        h.run_steps(20);
+        h
+    }
+
+    fn three_squares() -> zigzag::document::Document {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="40mm" viewBox="0 0 100 40">
+            <rect id="one" x="5" y="5" width="15" height="15" fill="#c00000"/>
+            <rect id="two" x="25" y="5" width="15" height="15" fill="#00a000"/>
+            <rect id="three" x="45" y="5" width="15" height="15" fill="#0000c0"/>
+        </svg>"##;
+        zigzag::document::Document::from_svg(svg, "t", None).unwrap()
+    }
+
+    /// [`three_squares`], all in one thread.
+    fn three_red_squares() -> zigzag::document::Document {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="40mm" viewBox="0 0 100 40">
+            <rect id="one" x="5" y="5" width="15" height="15" fill="#c00000"/>
+            <rect id="two" x="25" y="5" width="15" height="15" fill="#c00000"/>
+            <rect id="three" x="45" y="5" width="15" height="15" fill="#c00000"/>
+        </svg>"##;
+        zigzag::document::Document::from_svg(svg, "t", None).unwrap()
+    }
+
+    /// Where a thread ends, at a change of thread or the design's end, a
+    /// cut or a stop comes to nothing, so none is offered; one that's set
+    /// can be taken off. An object's own stop doesn't end its thread.
+    #[test]
+    fn nothing_is_offered_after_the_last_object_in_a_thread() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut h = compact_harness(PanelId::Objects, three_squares());
+        let menu = |h: &mut Harness<'_, Studio>, name: &str| {
+            let r = layer_row(h, name);
+            h.hover_at(r.center());
+            h.run_steps(3);
+            h.get_by_label("Layer Options").click();
+            h.run_steps(6);
+            let on = h.query_by_label("Trim After").map(|n| !n.accesskit_node().is_disabled());
+            h.key_press(egui::Key::Escape);
+            h.run_steps(4);
+            on
+        };
+        // Its place only says what's there: a click opens nothing.
+        let two = layer_row(&h, "two");
+        h.hover_at(two.center());
+        h.run_steps(3);
+        let place = h.get_by_label("After this object").rect().center();
+        h.hover_at(place);
+        h.run_steps(2);
+        h.drag_at(place);
+        h.run_steps(1);
+        h.drop_at(place);
+        h.run_steps(6);
+        assert!(h.query_by_label("Stop").is_none(), "no bar");
+        for name in ["one", "two", "three"] {
+            assert_eq!(menu(&mut h, name), None, "{name}");
+        }
+        // Set before (or since moved there): it can be taken off.
+        h.state_mut().doc.shapes[1].params.trim = Some(true);
+        h.state_mut().plan_now();
+        h.run_steps(6);
+        assert_eq!(menu(&mut h, "two"), Some(true));
+        // Stopped partway through a thread, there's still a cut to set.
+        let mut h = compact_harness(PanelId::Objects, three_red_squares());
+        h.state_mut().plan_now();
+        let first = h.state().design.block_shapes[0][0];
+        let name = h.state().names[first].clone();
+        h.state_mut().doc.shapes[first].params.stop = Some(true);
+        h.state_mut().dirty = true;
+        h.run_steps(2);
+        h.state_mut().plan_now();
+        h.run_steps(6);
+        assert_eq!(h.state().design.blocks.len(), 2);
+        assert_eq!(menu(&mut h, &name), Some(true));
+    }
+
+    /// A row's stitch type, clicked, is a bar of a few to pick from, the
+    /// one in use among them, and "…" for the rest: for its object, or all
+    /// those selected with it.
+    #[test]
+    fn a_rows_stitch_type_is_picked_from_a_bar() {
+        use egui_kittest::kittest::Queryable;
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="60mm" viewBox="0 0 100 60">
+            <rect id="one" x="5" y="5" width="15" height="15" fill="#c00000"/>
+            <rect id="two" x="25" y="5" width="15" height="15" fill="#c00000"/>
+            <rect id="three" x="45" y="5" width="15" height="15" fill="#c00000"/>
+            <path id="line" d="M5 40 L60 40" fill="none" stroke="#c00000" stroke-width="0.5"/>
+        </svg>"##;
+        let doc = zigzag::document::Document::from_svg(svg, "t", None).unwrap();
+        let mut h = compact_harness(PanelId::Objects, doc);
+        h.state_mut().prefs.compact = false;
+        h.run_steps(10);
+        let at = |h: &Harness<'_, Studio>, name: &str| {
+            h.state().names.iter().position(|n| n == name).unwrap()
+        };
+        let kinds = |h: &Harness<'_, Studio>| {
+            ["one", "two", "three", "line"].map(|n| h.state().doc.shapes[at(h, n)].params.kind)
+        };
+        let press = |h: &mut Harness<'_, Studio>, c: Pos2| {
+            h.hover_at(c);
+            h.run_steps(2);
+            h.drag_at(c);
+            h.run_steps(1);
+            h.drop_at(c);
+            h.run_steps(8);
+        };
+        let open = |h: &mut Harness<'_, Studio>, name: &str| {
+            let row = layer_row(h, name);
+            let icon = h
+                .query_all_by_label("Stitch Type")
+                .map(|n| n.rect())
+                .find(|r| (r.center().y - row.center().y).abs() < 2.0)
+                .unwrap_or_else(|| panic!("no icon on {name}"));
+            press(h, icon.center());
+        };
+        let has = |h: &Harness<'_, Studio>, k: &str| h.query_by_label(k).is_some();
+        let pick = |h: &mut Harness<'_, Studio>, k: &str| {
+            let c = h.get_by_label(k).rect().center();
+            press(h, c);
+        };
+        let was = kinds(&h);
+        open(&mut h, "one");
+        assert_eq!(kinds(&h), was);
+        assert!(h.state().sel_indices().is_empty(), "it isn't selected for that");
+        for k in ["Fill", "Satin", "Run", "Contour"] {
+            assert!(has(&h, k), "{k}");
+        }
+        assert!(!has(&h, "Blanket") && !has(&h, "Tartan"));
+        // The rest, in the same bar; then one of them, in one step.
+        pick(&mut h, "More Stitch Types");
+        assert!(has(&h, "Tartan") && has(&h, "Fewer Stitch Types"));
+        let undo = h.state().undo.len();
+        pick(&mut h, "Ripple");
+        assert_eq!(kinds(&h)[0], Some(Kind::Ripple));
+        assert_eq!(kinds(&h)[1..], was[1..], "only its own");
+        assert_eq!(h.state().undo.len(), undo + 1);
+        assert!(!has(&h, "Tartan"), "and it's closed");
+        // Its own is among the few, the next time; not the rest.
+        open(&mut h, "one");
+        assert!(has(&h, "Ripple") && has(&h, "Fill") && !has(&h, "Contour"));
+        // Clicked again, it's off.
+        pick(&mut h, "Ripple");
+        assert_eq!(kinds(&h)[0], Some(Kind::Skip));
+        // One of those selected: all of them, and no others.
+        let sel = [at(&h, "one"), at(&h, "two")];
+        h.state_mut().set_selection(&sel);
+        h.run_steps(4);
+        open(&mut h, "two");
+        pick(&mut h, "Contour");
+        let now = kinds(&h);
+        assert_eq!((now[0], now[1]), (Some(Kind::Contour), Some(Kind::Contour)));
+        assert_eq!(now[2..], was[2..]);
+        // (A row that isn't selected: just that.)
+        open(&mut h, "three");
+        pick(&mut h, "Satin");
+        assert_eq!(kinds(&h)[2], Some(Kind::Satin));
+        assert_eq!(kinds(&h)[0], Some(Kind::Contour));
+        // A line's few are all it can have.
+        open(&mut h, "line");
+        assert!(has(&h, "Manual") && has(&h, "Blanket") && !has(&h, "Fill"));
+        assert!(!has(&h, "More Stitch Types"));
+        h.key_press(egui::Key::Escape);
+        h.run_steps(4);
+        // What's locked can't be selected, nor this changed.
+        let icons = h.query_all_by_label("Stitch Type").count();
+        let i = at(&h, "three");
+        h.state_mut().doc.shapes[i].params.lock = Some(true);
+        h.run_steps(4);
+        assert_eq!(h.query_all_by_label("Stitch Type").count(), icons - 1);
+    }
+
+    fn layer_row(h: &Harness<'_, Studio>, name: &str) -> Rect {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        h.query_all_by_label(name)
+            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::ListItem)
+            .unwrap()
+            .rect()
+    }
+
+    /// A Compact row has no eye or lock to hit by mistake: they're in the
+    /// menu its ⋮ opens, which is there under the pointer. What's hidden
+    /// or locked can't be selected, and its own menu still brings it back,
+    /// leaving what is selected alone.
+    #[test]
+    fn a_compact_rows_menu_hides_and_locks() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut h = compact_harness(PanelId::Objects, three_squares());
+        h.state_mut().set_selection(&[0]);
+        h.run_steps(3);
+        let two = layer_row(&h, "two");
+        assert!(h.query_by_label("Layer Options").is_none(), "only when pointed at");
+        // Where the eye is in the Standard layout: a click selects.
+        let at = two.left_center() + Vec2::new(9.0, 0.0);
+        h.hover_at(at);
+        h.run_steps(2);
+        h.drag_at(at);
+        h.run_steps(1);
+        h.drop_at(at);
+        h.run_steps(3);
+        assert!(!h.state().doc.shapes[1].params.hidden());
+        assert_eq!(h.state().sel_indices(), [1]);
+        for (set, unset, flag) in [("Hide", "Show", Flag::Hide), ("Lock", "Unlock", Flag::Lock)] {
+            for (label, on) in [(set, true), (unset, false)] {
+                h.state_mut().set_selection(&[0]);
+                h.hover_at(two.center());
+                h.run_steps(3);
+                let more = h.get_by_label("Layer Options").rect();
+                assert!(two.contains_rect(more) && two.right() - more.right() < 6.0, "{more:?}");
+                h.get_by_label("Layer Options").click();
+                h.run_steps(6);
+                // (The row's own, whatever else is selected.)
+                assert_eq!(h.state().sel_indices(), if on { [1] } else { [0] }, "{label}");
+                let more = h
+                    .query_all_by_label("Duplicate")
+                    .any(|n| n.accesskit_node().role() == egui::accesskit::Role::MenuItem);
+                assert_eq!(more, on, "{label}");
+                h.get_by_label(label).click();
+                h.run_steps(6);
+                assert_eq!(h.state().flagged(&[1], flag), on, "{label}");
+                assert!(!h.state().flagged(&[0], flag) && !h.state().flagged(&[2], flag));
+                assert!(h.query_by_label(label).is_none(), "the menu's closed");
+            }
+        }
+    }
+
+    /// Press, let go, at `at`.
+    fn press_at(h: &mut Harness<'_, Studio>, at: Pos2) {
+        h.hover_at(at);
+        h.run_steps(2);
+        h.drag_at(at);
+        h.run_steps(1);
+        h.drop_at(at);
+        // (Not so soon that the next is a double-click.)
+        h.run_steps(40);
+    }
+
+    /// A click on the eye or padlock over a Compact row's picture shows or
+    /// unlocks what's in the row.
+    #[test]
+    fn a_compact_rows_marks_come_off_with_a_click() {
+        use egui_kittest::kittest::Queryable;
+        let cols = RowCols::of(true);
+        let picture = |row: Rect| Pos2::new(row.left() + cols.picture, row.center().y);
+        let mut h = compact_harness(PanelId::Objects, three_squares());
+        let at = picture(layer_row(&h, "two"));
+        // With no mark there, it's the row: a click selects.
+        press_at(&mut h, at);
+        assert_eq!(h.state().sel_indices(), [1]);
+        h.state_mut().set_flag(&[1], Flag::Lock, true);
+        h.state_mut().set_flag(&[1], Flag::Hide, true);
+        h.run_steps(3);
+        let flags = |h: &Harness<'_, Studio>| {
+            let p = &h.state().doc.shapes[1].params;
+            (p.hidden(), p.locked())
+        };
+        // Beside it, a click does nothing, as before; a right-click on it
+        // still opens the menu.
+        let row = layer_row(&h, "two");
+        press_at(&mut h, Pos2::new(row.left() + cols.name + 60.0, row.center().y));
+        assert_eq!(flags(&h), (true, true));
+        h.hover_at(at);
+        h.run_steps(2);
+        h.get_all_by_label("two")
+            .find(|n| n.rect() == row)
+            .unwrap()
+            .click_secondary();
+        h.run_steps(6);
+        h.get_by_label("Unlock");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(6);
+        // Hidden and locked: the eye's shown first, then the padlock.
+        press_at(&mut h, at);
+        assert_eq!(flags(&h), (false, true));
+        press_at(&mut h, at);
+        assert_eq!(flags(&h), (false, false));
+        assert!(!h.state().doc.shapes[0].params.locked());
+
+        // A group's, for all of it.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="40mm" viewBox="0 0 60 40">
+            <rect id="solo" x="40" y="5" width="10" height="10" fill="#00a000"/>
+            <g id="pair"><rect id="a" x="0" y="5" width="10" height="10" fill="#c00000"/>
+            <rect id="b" x="15" y="5" width="10" height="10" fill="#c00000"/></g></svg>"##;
+        let doc = || zigzag::document::Document::from_svg(svg, "t", None).unwrap();
+        for flag in [Flag::Hide, Flag::Lock] {
+            let mut h = compact_harness(PanelId::Objects, doc());
+            let pair = h.state().group_members("pair");
+            assert_eq!(pair.len(), 2);
+            h.state_mut().set_flag(&pair, flag, true);
+            h.run_steps(3);
+            let at = picture(layer_row(&h, "pair"));
+            press_at(&mut h, at);
+            assert!(pair.iter().all(|&i| !h.state().flagged(&[i], flag)));
+        }
+
+        // A color block's is over its thread, which a click otherwise
+        // changes.
+        let mut h = compact_harness(PanelId::Sequence, doc());
+        h.state_mut().set_flag(&[0], Flag::Lock, true);
+        h.run_steps(3);
+        let locked = |h: &Harness<'_, Studio>| h.state().flagged(&[0], Flag::Lock);
+        assert!(locked(&h));
+        let solo = layer_row(&h, "solo");
+        // (Its bar is the row above it.)
+        let bar = picture(solo.translate(Vec2::new(0.0, -solo.height())));
+        press_at(&mut h, bar);
+        assert!(!locked(&h));
+        assert!(h.state().picker.is_none(), "not the thread picker");
+        press_at(&mut h, bar);
+        assert!(h.state().picker.is_some(), "unmarked, it is");
+    }
+
+    /// A design with a reference image, locked as one that's added is.
+    fn with_a_reference() -> (zigzag::document::Document, String) {
+        let mut doc = three_squares();
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        let source = std::sync::Arc::from(format!("data:image/png;base64,{png}"));
+        let id = doc.add_reference(source, 400.0, 400.0).unwrap();
+        doc.image_flag(&[id.clone()], true, true).unwrap();
+        (doc, id)
+    }
+
+    /// Drag the opacity slider that's showing to its right end: what the
+    /// image is drawn at part way, and the undo steps it took.
+    fn drag_opacity(h: &mut Harness<'_, Studio>) -> (u32, usize) {
+        use egui_kittest::kittest::Queryable;
+        let steps = h.state().undo.len();
+        let bar = h
+            .get_by_role_and_label(egui::accesskit::Role::Slider, "Opacity")
+            .rect();
+        let at = |t: f32| Pos2::new(bar.left() + bar.width() * t, bar.center().y);
+        h.hover_at(at(0.4));
+        h.run_steps(2);
+        h.drag_at(at(0.4));
+        h.run_steps(2);
+        h.hover_at(at(0.7));
+        h.run_steps(2);
+        let image = h.state().image_placements()[0].clone();
+        assert_eq!(image.shown, None, "the document's as it was");
+        assert_eq!(h.state().undo.len(), steps);
+        let part_way = h.state().image_percent(&image);
+        h.hover_at(Pos2::new(bar.right() + 30.0, bar.center().y));
+        h.run_steps(2);
+        h.drop_at(Pos2::new(bar.right() + 30.0, bar.center().y));
+        h.run_steps(10);
+        (part_way, h.state().undo.len() - steps)
+    }
+
+    /// A reference image's row has a layer's menu in a Compact row, and its
+    /// opacity there though it's locked; the marks over it come off too.
+    #[test]
+    fn a_compact_reference_rows_menu_is_as_a_layers() {
+        use egui_kittest::kittest::Queryable;
+        let (doc, id) = with_a_reference();
+        let mut h = compact_harness(PanelId::Objects, doc);
+        let image = |h: &Harness<'_, Studio>| h.state().image_placements()[0].clone();
+        let row = layer_row(&h, "Image");
+        assert!(h.query_by_label("Layer Options").is_none(), "only when pointed at");
+        let open = |h: &mut Harness<'_, Studio>| {
+            h.hover_at(row.center());
+            h.run_steps(3);
+            let more = h.get_by_label("Layer Options").rect();
+            assert!(row.contains_rect(more), "{more:?}");
+            h.get_by_label("Layer Options").click();
+            h.run_steps(6);
+        };
+        open(&mut h);
+        h.get_by_label("Hide");
+        assert!(h.query_by_label("Flip Horizontal").is_none(), "locked");
+        let (part_way, steps) = drag_opacity(&mut h);
+        assert!((50..100).contains(&part_way), "{part_way}");
+        assert_eq!(steps, 1);
+        assert_eq!(image(&h).strength(), 1.0);
+        assert!(image(&h).locked);
+        // A click on the slider sets it too, and the menu's still open.
+        let bar = h
+            .get_by_role_and_label(egui::accesskit::Role::Slider, "Opacity")
+            .rect();
+        press_at(&mut h, bar.center());
+        assert!((0.4..0.6).contains(&image(&h).strength()), "{}", image(&h).strength());
+        h.get_by_label("Unlock").click();
+        h.run_steps(6);
+        assert!(!image(&h).locked);
+        assert!(h.query_by_label("Hide").is_none(), "the menu's closed");
+        // Unlocked, it's selected with its menu, and can be deleted there.
+        open(&mut h);
+        assert_eq!(h.state().selected_images(), [id]);
+        h.get_by_label("Flip Horizontal");
+        h.get_by_label("Hide").click();
+        h.run_steps(6);
+        assert!(image(&h).hidden);
+        assert!(h.state().selected_images().is_empty());
+        // Its marks, as a layer's.
+        let cols = RowCols::of(true);
+        let mark = Pos2::new(row.left() + cols.picture, row.center().y);
+        press_at(&mut h, mark);
+        assert!(!image(&h).hidden);
+        let ids = [image(&h).id];
+        h.state_mut().flag_images(&ids, true, true);
+        h.run_steps(3);
+        press_at(&mut h, mark);
+        assert!(!image(&h).locked);
+        h.run_steps(3);
+        h.state_mut().apply_history(crate::app::History::Undo);
+        h.run_steps(3);
+        assert!(image(&h).locked, "a step like any other");
+    }
+
+    /// Where a layer's stitches are counted, a reference image's row has
+    /// its opacity, to click, though the image is locked; a right-click has
+    /// its menu.
+    #[test]
+    fn a_reference_rows_opacity_is_set_from_the_row() {
+        use egui_kittest::kittest::Queryable;
+        let (doc, _) = with_a_reference();
+        let mut h = compact_harness(PanelId::Objects, doc);
+        h.state_mut().prefs.compact = false;
+        h.run_steps(20);
+        let row = layer_row(&h, "Image");
+        let chip = h.get_by_label("Image opacity").rect();
+        assert!(row.contains_rect(chip) && row.right() - chip.right() < 6.0, "{chip:?}");
+        h.get_by_label("Image opacity").click();
+        h.run_steps(6);
+        let (_, steps) = drag_opacity(&mut h);
+        assert_eq!(steps, 1);
+        let image = h.state().image_placements()[0].clone();
+        assert!(image.strength() == 1.0 && image.locked);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(6);
+        h.state_mut().apply_history(crate::app::History::Undo);
+        h.run_steps(3);
+        assert_eq!(h.state().image_percent(&h.state().image_placements()[0]), 35);
+        h.get_all_by_label("Image")
+            .find(|n| n.rect() == row)
+            .unwrap()
+            .click_secondary();
+        h.run_steps(6);
+        h.get_by_label("Unlock").click();
+        h.run_steps(6);
+        assert!(!h.state().image_placements()[0].locked);
+        // Hidden: it says so there, as before.
+        let ids = [h.state().image_placements()[0].id.clone()];
+        h.state_mut().flag_images(&ids, false, true);
+        h.run_steps(3);
+        assert!(h.query_by_label("Image opacity").is_none());
+    }
+
+    /// A row's menu opens as tall as what's in it, the first time too: it
+    /// opened three rows high, the rest to be scrolled to.
+    #[test]
+    fn a_rows_menu_opens_at_its_full_height() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut h = compact_harness(PanelId::Objects, three_squares());
+        let two = layer_row(&h, "two");
+        h.hover_at(two.center());
+        h.run_steps(3);
+        h.get_by_label("Layer Options").click();
+        // Each frame from the one it's first there in.
+        let mut seen = 0;
+        for _ in 0..6 {
+            h.run_steps(1);
+            let items: Vec<egui::Rect> = h
+                .query_all(egui_kittest::kittest::By::new())
+                .filter(|n| n.accesskit_node().role() == egui::accesskit::Role::MenuItem)
+                .map(|n| n.rect())
+                .collect();
+            let (Some(first), Some(last)) = (
+                items.iter().copied().min_by(|a, b| a.top().total_cmp(&b.top())),
+                items.iter().copied().max_by(|a, b| a.top().total_cmp(&b.top())),
+            ) else {
+                continue;
+            };
+            assert!(items.len() > 5, "{}", items.len());
+            let layer = |at: egui::Pos2| h.ctx.layer_id_at(at);
+            assert_eq!(
+                layer(last.center()),
+                layer(first.center()),
+                "the last item is in the menu, on screen: {last:?}"
+            );
+            seen += 1;
+        }
+        assert!(seen >= 3, "{seen}");
+    }
+
+    /// With several selected, the menu of one of them is for them all.
+    #[test]
+    fn a_compact_rows_menu_is_for_the_selection_its_in() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = compact_harness(PanelId::Objects, three_squares());
+        h.state_mut().set_selection(&[0, 1]);
+        let two = layer_row(&h, "two");
+        h.hover_at(two.center());
+        h.run_steps(3);
+        h.get_by_label("Layer Options").click();
+        h.run_steps(6);
+        h.get_by_label("Hide").click();
+        h.run_steps(6);
+        let hid: Vec<bool> = h.state().doc.shapes.iter().map(|s| s.params.hidden()).collect();
+        assert_eq!(hid, [true, true, false]);
+    }
+
+    /// Under the pointer a Compact row shows what the thread does after
+    /// its object, beside the ⋮, to click and set. Set, it's there at rest
+    /// too, in the same place.
+    #[test]
+    fn a_compact_row_shows_its_trim_under_the_pointer() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = compact_harness(PanelId::Objects, three_red_squares());
+        let two = layer_row(&h, "two");
+        assert!(h.query_by_label("After this object").is_none());
+        h.hover_at(two.center());
+        h.run_steps(3);
+        let mark = h.get_by_label("After this object").rect();
+        let more = h.get_by_label("Layer Options").rect();
+        assert!(two.contains_rect(mark) && mark.right() <= more.left() + 1.0, "{mark:?} {more:?}");
+        // It's there on the way to it, and while it's being set.
+        h.hover_at(mark.center());
+        h.run_steps(3);
+        assert_eq!(h.get_by_label("After this object").rect(), mark);
+        h.get_by_label("After this object").click();
+        h.run_steps(5);
+        let trim = h.get_by_label("Trim After").rect();
+        h.hover_at(trim.center());
+        h.run_steps(5);
+        assert_eq!(h.get_by_label("After this object").rect(), mark, "off the row");
+        h.get_by_label("Trim After").click();
+        h.run_steps(5);
+        assert_eq!(h.state().doc.shapes[1].params.trim, Some(true));
+        h.hover_at(Pos2::new(300.0, 500.0));
+        h.run_steps(5);
+        assert!(h.query_by_label("Layer Options").is_none());
+        assert_eq!(h.get_by_label("After this object").rect(), mark, "at rest");
+    }
+
+    /// What the thread does after an object is in a Compact row's menu
+    /// too, where a finger finds it: there's no place for it at rest until
+    /// it's set.
+    #[test]
+    fn a_compact_rows_menu_sets_the_trim() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = compact_harness(PanelId::Objects, three_red_squares());
+        assert!(h.query_by_label("After this object").is_none());
+        let two = layer_row(&h, "two");
+        h.hover_at(two.center());
+        h.run_steps(3);
+        h.get_by_label("Layer Options").click();
+        h.run_steps(6);
+        // Each is a row of the menu, by name.
+        use egui_kittest::kittest::NodeT;
+        let rows = ["Trim After", "Jump to Next", "Run to Next", "Stop"].map(|name| {
+            let n = h
+                .query_all_by_label(name)
+                .find(|n| n.accesskit_node().role() == egui::accesskit::Role::MenuItem)
+                .unwrap_or_else(|| panic!("no {name}"));
+            (n.rect(), n.accesskit_node().is_disabled())
+        });
+        assert!(rows.windows(2).all(|w| w[0].0.bottom() <= w[1].0.top() + 0.5), "{rows:?}");
+        assert_eq!(rows.map(|r| r.1), [false; 4], "there's more of its thread to come");
+        h.get_by_label("Trim After").click();
+        h.run_steps(6);
+        let trims: Vec<_> = h.state().doc.shapes.iter().map(|s| s.params.trim).collect();
+        assert_eq!(trims, [None, Some(true), None]);
+        // Chosen again, it's taken off.
+        h.hover_at(two.center());
+        h.run_steps(3);
+        h.get_by_label("Layer Options").click();
+        h.run_steps(6);
+        h.get_by_label("Trim After").click();
+        h.run_steps(6);
+        assert_eq!(h.state().doc.shapes[1].params.trim, None);
+    }
+
+    /// Reset to Defaults starts where the settings above it do, however
+    /// wide the panel is, and all of it's in the panel.
+    #[test]
+    fn reset_is_in_line_with_the_settings() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        for (compact, narrower) in
+            [(true, 0.0), (false, 0.0), (false, 35.0), (false, 90.0), (false, 150.0)]
+        {
+            let mut h = compact_harness(PanelId::Stitch, three_squares());
+            h.state_mut().prefs.compact = compact;
+            h.state_mut().set_selection(&[0]);
+            h.run_steps(10);
+            if narrower > 0.0 {
+                let edge = Pos2::new(h.state().canvas_rect.max.x + 1.0, 400.0);
+                drag(&mut h, edge, edge + Vec2::new(narrower, 0.0));
+                h.run_steps(10);
+            }
+            let dock = h.state().canvas_rect.max.x;
+            let spacing = h
+                .query_all_by_label("Spacing")
+                .filter(|n| n.accesskit_node().role() == egui::accesskit::Role::Slider)
+                .map(|n| n.rect())
+                .find(|r| r.left() > dock)
+                .unwrap();
+            let reset = h.get_by_label("Reset to Defaults").rect();
+            let what = format!("compact {compact}, {} wide", 968.0 - dock);
+            assert!((reset.left() - spacing.left()).abs() < 1.5, "{what}: {reset:?} {spacing:?}");
+            assert!(reset.right() <= 956.0 && reset.top() > spacing.bottom(), "{what}: {reset:?}");
+            assert!(reset.width() > 35.0, "{what}: {reset:?}");
+        }
+    }
+
+    /// The dot by a changed setting says what it means when it's pointed
+    /// at, as its label does: in a row of a narrow panel or a wide one,
+    /// and in a group.
+    /// A connection taken off is as it was before it: cut, where ZigZag
+    /// cuts. Its way, changed on the canvas, is kept with the object it
+    /// goes to, and stayed there, so the thread was still sewn across,
+    /// with nothing set to take off.
+    #[test]
+    fn a_connection_taken_off_takes_its_route_with_it() {
+        use crate::app::History;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="30mm" viewBox="0 0 80 30">
+            <rect id="left" x="0" y="0" width="10" height="10" fill="#aa0000"/>
+            <rect id="right" x="60" y="0" width="10" height="10" fill="#aa0000"/>
+        </svg>"##;
+        let new = || {
+            let mut h = Harness::builder()
+                .with_size(Vec2::new(1400.0, 1300.0))
+                .build_ui_state(|ui, s: &mut Studio| s.frame(ui), Studio::with_file(None, None));
+            h.state_mut()
+                .set_document(zigzag::document::Document::from_svg(SVG, "t", None).unwrap());
+            h.state_mut().dock.reveal(PanelId::Sequence);
+            h.run_steps(4);
+            let order = h.state().sequence_order();
+            (h, order[0], order[1])
+        };
+        let settle = |h: &mut Harness<'static, Studio>| {
+            h.run_steps(4);
+            h.state_mut().plan_now();
+            h.run_steps(3);
+        };
+        // The route as a drag on the canvas leaves it.
+        let route = |h: &mut Harness<'static, Studio>, to: usize| {
+            let uid = h.state().doc.shapes[to].uid;
+            h.state_mut().set_route(uid, vec![(0.0, 8.0)]);
+            settle(h);
+            assert_eq!((h.state().design.routes.len(), h.state().design.trim_count()), (1, 0));
+        };
+        let open = |h: &mut Harness<'static, Studio>| {
+            h.query_all_by_label("After this object").next().unwrap().click();
+            h.run_steps(4);
+        };
+        let lit = |h: &Harness<'static, Studio>, what: &str| {
+            use egui::accesskit::{Role, Toggled};
+            h.query_all_by_label(what)
+                .find(|n| n.accesskit_node().role() == Role::Button)
+                .map(|n| n.accesskit_node().toggled() == Some(Toggled::True))
+                .unwrap()
+        };
+        let choose = |h: &mut Harness<'static, Studio>, what: &str| {
+            h.query_all_by_label(what)
+                .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
+                .unwrap()
+                .click();
+            settle(h);
+        };
+        let said = |h: &Harness<'static, Studio>, i: usize, j: usize| {
+            let s = &h.state().doc.shapes;
+            (s[i].params.trim, s[i].params.join, s[j].params.via.is_some())
+        };
+        for joined in [true, false] {
+            for what in ["Run to Next", "Trim After", "Jump to Next"] {
+                let (mut h, a, b) = new();
+                assert_eq!(h.state().design.trim_count(), 1, "ZigZag cuts it");
+                if joined {
+                    open(&mut h);
+                    choose(&mut h, "Run to Next");
+                    assert_eq!(h.state().design.trim_count(), 0);
+                }
+                route(&mut h, b);
+                let (before, steps) = (said(&h, a, b), h.state().undo.len());
+                // It's set, and says so: Run, and nothing else.
+                open(&mut h);
+                assert!(lit(&h, "Run to Next") && !lit(&h, "Trim After") && !lit(&h, "Jump to Next"));
+                choose(&mut h, what);
+                let now = match what {
+                    "Run to Next" => (None, None, false),
+                    "Trim After" => (Some(true), None, false),
+                    _ => (None, Some(Join::Jump), false),
+                };
+                assert_eq!(said(&h, a, b), now, "{what}, joined {joined}");
+                assert!(h.state().design.routes.is_empty(), "{what}");
+                let trims = if what == "Jump to Next" { 0 } else { 1 };
+                assert_eq!(h.state().design.trim_count(), trims, "{what}, joined {joined}");
+                // One step to undo, the route with it.
+                assert_eq!(h.state().undo.len(), steps + 1);
+                h.state_mut().apply_history(History::Undo);
+                settle(&mut h);
+                assert_eq!(said(&h, a, b), before, "{what}, undone");
+                assert_eq!(h.state().design.routes.len(), 1);
+            }
+        }
+        // A cut taken off again: ZigZag's to decide, with no route.
+        let (mut h, a, b) = new();
+        route(&mut h, b);
+        for _ in 0..2 {
+            open(&mut h);
+            choose(&mut h, "Trim After");
+        }
+        assert_eq!((said(&h, a, b), h.state().design.trim_count()), ((None, None, false), 1));
+        // The Stitch panel has it as Run too, and As Planned takes it off;
+        // so does Reset to Defaults.
+        for reset in [false, true] {
+            let (mut h, a, b) = new();
+            route(&mut h, b);
+            h.state_mut().set_selection(&[a]);
+            h.run_steps(4);
+            let steps = h.state().undo.len();
+            let combo = h
+                .query_all_by_role(egui::accesskit::Role::ComboBox)
+                .find(|n| n.accesskit_node().value().as_deref() == Some("Run"));
+            let combo = combo.expect("Connect says Run");
+            if reset {
+                h.get_by_label("Reset to Defaults").scroll_to_me();
+                h.run_steps(20);
+                h.get_by_label("Reset to Defaults").click();
+            } else {
+                combo.scroll_to_me();
+                h.run_steps(20);
+                h.query_all_by_role(egui::accesskit::Role::ComboBox)
+                    .find(|n| n.accesskit_node().value().as_deref() == Some("Run"))
+                    .unwrap()
+                    .click();
+                h.run_steps(4);
+                h.get_by_label("As Planned").click();
+            }
+            settle(&mut h);
+            assert_eq!(said(&h, a, b), (None, None, false), "reset {reset}");
+            assert_eq!(h.state().design.trim_count(), 1, "reset {reset}");
+            assert_eq!(h.state().undo.len(), steps + 1, "reset {reset}");
+            h.state_mut().apply_history(History::Undo);
+            settle(&mut h);
+            assert_eq!(h.state().design.routes.len(), 1, "reset {reset}: undone");
+        }
+    }
+
+    #[test]
+    fn a_changed_settings_dot_says_what_it_is() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        const TIP: &str = "An advanced setting, shown because it's been changed. Reset to Defaults puts it back.";
+        for (w, group) in [(170.0, false), (170.0, true), (320.0, false), (320.0, true)] {
+            let mut h = Harness::builder()
+                .with_size(Vec2::new(w, 300.0))
+                .build_ui(move |ui| {
+                    theme::form_for(ui, "t", false, |fm| {
+                        // (With two, a narrow panel's group has its heading.)
+                        for label in ["One", "Two"] {
+                            fm.advanced(true);
+                            if group {
+                                fm.group("Both", |fm| {
+                                    for _ in 0..2 {
+                                        fm.item(label, |ui| ui.label("value"));
+                                    }
+                                });
+                            } else {
+                                fm.row(label, |ui, _| ui.label("value"));
+                            }
+                        }
+                    });
+                });
+            h.run_steps(4);
+            // (The dots, as drawn.)
+            let dots: Vec<Pos2> = h
+                .output()
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Circle(c) if (c.radius - 2.5).abs() < 0.01 => Some(c.center),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(dots.len(), 2, "{w} {group}");
+            for dot in dots {
+                for at in [dot, dot + Vec2::new(0.0, 8.0)] {
+                    h.hover_at(Pos2::new(w - 2.0, 290.0));
+                    h.run_steps(4);
+                    let tips = |h: &Harness<'_>| {
+                        h.query_all_by_role(egui::accesskit::Role::Label)
+                            .filter(|n| n.accesskit_node().value().as_deref() == Some(TIP))
+                            .count()
+                    };
+                    assert_eq!(tips(&h), 0);
+                    h.hover_at(at);
+                    h.run_steps(8);
+                    assert_eq!(tips(&h), 1, "{w} {group}: at {at:?}");
+                }
+            }
+        }
+    }
+
+    /// Underlay that's Automatic isn't a changed setting, though a file
+    /// or an agent says it's on; off, or its parts picked, it is.
+    #[test]
+    fn automatic_underlay_isnt_a_changed_setting() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        for kind in [Kind::Fill, Kind::Satin, Kind::Applique] {
+            let mut h = compact_harness(PanelId::Stitch, three_squares());
+            h.state_mut().doc.shapes[0].params.kind = Some(kind);
+            h.state_mut().set_selection(&[0]);
+            for (underlay, changed) in
+                [(None, false), (Some(true), false), (Some(false), true)]
+            {
+                h.state_mut().doc.shapes[0].params.underlay = underlay;
+                h.run_steps(8);
+                let there = h
+                    .query_all_by_role(egui::accesskit::Role::Label)
+                    .any(|n| n.accesskit_node().value().as_deref() == Some("Underlay"));
+                assert_eq!(there, changed, "{kind:?} {underlay:?}");
+            }
+            h.state_mut().doc.shapes[0].params.underlay = None;
+            h.state_mut().doc.shapes[0].params.fill_underlay = Some(fill_underlay::WALK);
+            h.run_steps(8);
+            let there = h
+                .query_all_by_role(egui::accesskit::Role::Label)
+                .any(|n| n.accesskit_node().value().as_deref() == Some("Underlay"));
+            assert_eq!(there, kind == Kind::Fill, "{kind:?}");
+        }
+    }
+
+    /// A compact Sequence row's menu is its object's: putting the colors in
+    /// order is in the panel's.
+    #[test]
+    fn a_compact_sequence_rows_menu_leaves_the_order_to_the_panels() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = compact_harness(PanelId::Sequence, three_red_squares());
+        let order = ["Back 1 Color", "Forward 1 Color", "Sequence by Selection"];
+        h.hover_at(layer_row(&h, "two").center());
+        h.run_steps(3);
+        h.get_by_label("Layer Options").click();
+        h.run_steps(6);
+        assert!(h.query_by_label("Trim After").is_some(), "its menu's open");
+        assert!(order.iter().all(|n| h.query_by_label(n).is_none()));
+        h.key_press(egui::Key::Escape);
+        h.run_steps(4);
+        h.get_by_label("Sequence menu").click();
+        h.run_steps(6);
+        assert!(order.iter().all(|n| h.query_by_label(n).is_some()));
+    }
+
+    /// On a touch screen there's no ⋮: a finger held on a row opens its menu.
+    #[test]
+    fn a_finger_held_on_a_compact_row_opens_its_menu() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = compact_harness(PanelId::Objects, three_squares());
+        let at = layer_row(&h, "two").center();
+        h.event(egui::Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: egui::TouchId(0),
+            phase: egui::TouchPhase::Start,
+            pos: at,
+            force: None,
+        });
+        h.event(egui::Event::PointerMoved(at));
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        });
+        h.run_steps(5);
+        assert!(h.query_by_label("Layer Options").is_none());
+        assert!(h.query_by_label("Hide").is_none(), "not yet");
+        h.run_steps(90);
+        assert!(h.query_by_label("Hide").is_some(), "held");
+        assert_eq!(h.state().sel_indices(), [1]);
+        h.event(egui::Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: egui::TouchId(0),
+            phase: egui::TouchPhase::End,
+            pos: at,
+            force: None,
+        });
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        });
+        h.event(egui::Event::PointerGone);
+        h.run_steps(10);
+        assert!(h.query_by_label("Hide").is_some(), "it stays open when the finger's lifted");
+        h.get_by_label("Hide").click();
+        h.run_steps(6);
+        assert!(h.state().doc.shapes[1].params.hidden());
+    }
+
+    /// In a narrow panel a setting is one line, its name beside it, its
+    /// menu's text short; and a number is text until it's clicked.
+    #[test]
+    fn a_narrow_panels_settings_are_one_line_each() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut h = compact_harness(PanelId::Document, three_squares());
+        h.state_mut().prefs.set_fold("more-document", true);
+        h.run_steps(5);
+        for (name, value) in [("Fabric", "Standard"), ("Hoop", "4×4 in")] {
+            let label = h
+                .query_all_by_role(egui::accesskit::Role::Label)
+                .find(|n| n.accesskit_node().value().as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("no {name}"))
+                .rect();
+            let menu = h
+                .query_all_by_role(egui::accesskit::Role::ComboBox)
+                .find(|n| n.accesskit_node().value().as_deref() == Some(value))
+                .unwrap_or_else(|| panic!("no {value}"))
+                .rect();
+            assert!((label.center().y - menu.center().y).abs() < 3.0, "{name}: {label:?} {menu:?}");
+            assert!(label.right() <= menu.left(), "{name}: {label:?} {menu:?}");
+        }
+        // The checkboxes are together under a heading, set in from it.
+        let heading = h
+            .query_all_by_role(egui::accesskit::Role::Label)
+            .find(|n| n.accesskit_node().value().as_deref() == Some("Sewing"))
+            .unwrap()
+            .rect();
+        let boxes = ["Remove overlaps", "Cap order", "Sew over fill"].map(|n| h.get_by_label(n).rect());
+        for b in boxes {
+            assert!(b.top() >= heading.bottom() - 1.0, "{heading:?} {b:?}");
+            assert_eq!(b.left(), boxes[0].left());
+            assert!(b.left() > heading.left() + 4.0, "{heading:?} {b:?}");
+        }
+        // One on its own, there without More for being changed, is a row
+        // like the others, by its own name.
+        h.state_mut().prefs.set_fold("more-document", false);
+        h.state_mut().doc.settings.over_sewn = true;
+        h.run_steps(5);
+        let said = |h: &Harness<'_, Studio>, name: &str| {
+            h.query_all_by_role(egui::accesskit::Role::Label)
+                .find(|n| n.accesskit_node().value().as_deref() == Some(name))
+                .map(|n| n.rect())
+        };
+        let b = h.get_by_label("Sew over fill").rect();
+        assert!(said(&h, "Sewing").is_none());
+        let travel = said(&h, "Travel").unwrap();
+        assert!((travel.center().y - b.center().y).abs() < 3.0, "{travel:?} {b:?}");
+        assert!(travel.right() <= b.left(), "{travel:?} {b:?}");
+        // With another, they're under the heading again.
+        h.state_mut().doc.settings.hat_order = true;
+        h.run_steps(5);
+        assert!(said(&h, "Sewing").is_some() && said(&h, "Travel").is_none());
+
+        assert_eq!(before_note("Standard (twill, denim, patches)"), "Standard");
+        assert_eq!(before_note("70 × 70 mm · Skitch small frame"), "70 × 70 mm");
+        assert_eq!(before_note("100 × 120 mm"), "100 × 120 mm");
+
+        let mut h = compact_harness(PanelId::Transform, three_squares());
+        h.state_mut().set_selection(&[0]);
+        h.run_steps(5);
+        let rect = |h: &Harness<'_, Studio>, name: &str| {
+            h.query_all_by_label(name)
+                .find(|n| n.accesskit_node().role() == egui::accesskit::Role::SpinButton)
+                .map(|n| n.rect())
+        };
+        let (w, high) = (rect(&h, "W").unwrap(), rect(&h, "H").unwrap());
+        assert!((w.center().y - high.center().y).abs() < 1.0, "{w:?} {high:?}");
+        // Over one another, they start together.
+        let (x, y) = (rect(&h, "X").unwrap(), rect(&h, "Y").unwrap());
+        assert!((x.left() - w.left()).abs() < 1.0, "{x:?} {w:?}");
+        assert!((y.left() - high.left()).abs() < 1.0, "{y:?} {high:?}");
+        let at = w.center();
+        h.hover_at(at);
+        h.run_steps(2);
+        h.drag_at(at);
+        h.run_steps(1);
+        h.drop_at(at);
+        h.run_steps(3);
+        // (Clicked, the whole of it's selected: typing replaces it.)
+        h.event(egui::Event::Text("20".into()));
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(5);
+        let b = crate::app::shape_bounds(&h.state().doc.shapes[0]);
+        assert!((b.width() - 200.0).abs() < 1.0, "typed: {}", b.width());
+    }
+
+    /// A stitch setting's "mm" is left off in a narrow panel only while
+    /// the status bar says mm too: they aren't in its inches.
+    #[test]
+    fn a_narrow_panel_leaves_off_the_status_bars_unit_and_no_other() {
+        use crate::units::{Unit, current, set_current};
+        let was = current();
+        // (By the panel's width, in either layout.)
+        for compact in [false, true] {
+            for (w, bar, mm) in [
+                (180.0, Unit::Mm, ""),
+                (180.0, Unit::In, " mm"),
+                (246.0, Unit::Mm, ""),
+                (280.0, Unit::Mm, " mm"),
+            ] {
+                let mut h = Harness::builder().with_size(Vec2::new(400.0, 100.0)).build_ui(move |ui| {
+                    set_current(bar);
+                    theme::set_compact(ui.ctx(), compact);
+                    theme::fitted(ui, w, |ui| {
+                        assert_eq!(theme::unit(ui, " mm"), mm, "{compact} {w} {bar:?}");
+                        assert_eq!(theme::unit(ui, "°"), "°");
+                    });
+                    // (Nothing's cut down outside a panel.)
+                    assert!(!theme::snug(ui) && !theme::narrow(ui));
+                });
+                h.run_steps(1);
+            }
+        }
+        set_current(was);
+    }
+
+    /// As the Standard layout's dock is made narrower, its settings stay
+    /// on their lines, and its rows become the compact ones.
+    #[test]
+    fn the_standard_layouts_panels_fit_themselves_to_the_dock() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut h = compact_harness(PanelId::Stitch, three_squares());
+        h.state_mut().prefs.compact = false;
+        h.state_mut().set_selection(&[0]);
+        h.run_steps(5);
+        let mut widths = Vec::new();
+        for narrower in [0.0, 25.0, 35.0, 40.0, 60.0] {
+            let edge = Pos2::new(h.state().canvas_rect.max.x + 1.0, 400.0);
+            if narrower > 0.0 {
+                let to = edge + Vec2::new(narrower, 0.0);
+                h.hover_at(edge);
+                h.run_steps(1);
+                h.drag_at(edge);
+                h.run_steps(1);
+                h.hover_at(to);
+                h.run_steps(1);
+                h.drop_at(to);
+                h.run_steps(5);
+            }
+            let w = 968.0 - h.state().canvas_rect.max.x;
+            widths.push(w);
+            for name in ["Angle", "Spacing", "Length"] {
+                let label = h
+                    .query_all_by_role(egui::accesskit::Role::Label)
+                    .find(|n| n.accesskit_node().value().as_deref() == Some(name))
+                    .unwrap_or_else(|| panic!("no {name} at {w}"))
+                    .rect();
+                let on_line = h
+                    .query_all_by_role(egui::accesskit::Role::SpinButton)
+                    .filter(|n| (n.rect().center().y - label.center().y).abs() < 4.0)
+                    .count();
+                assert_eq!(on_line, 1, "{name}'s number beside it at {w}");
+            }
+        }
+        assert!(widths[0] - widths[4] > 100.0, "it was made narrower: {widths:?}");
+        for p in ALL {
+            h.state_mut().dock.hidden[p.index()] = p != PanelId::Objects;
+        }
+        h.run_steps(5);
+        h.hover_at(layer_row(&h, "two").center());
+        h.run_steps(3);
+        assert!(h.query_by_label("Layer Options").is_some());
+    }
+
+    /// In the Compact layout a panel starts with what most designs need,
+    /// whatever Settings says. The rest is under More, but for what's
+    /// been changed, and it's kept open or shut. More isn't scrolled
+    /// away, and the Stitch panel has room for what it opens.
+    #[test]
+    fn compact_panels_keep_what_few_designs_need_under_show_more() {
+        use egui_kittest::kittest::Queryable;
+        // Text: its Lettering panel.
+        let mut h = compact_harness(PanelId::Lettering, zigzag::document::Document::empty());
+        let r = h
+            .state_mut()
+            .run_mcp_call("add_text", &serde_json::json!({ "text": "CAMP", "size_mm": 15.0 }));
+        assert!(!r.is_error);
+        h.state_mut().set_selection(&[0]);
+        h.run_steps(10);
+        let label = |h: &Harness<'_, Studio>, name: &str| {
+            use egui_kittest::kittest::NodeT;
+            h.query_all_by_role(egui::accesskit::Role::Label)
+                .filter(|n| n.accesskit_node().value().as_deref() == Some(name))
+                .count()
+        };
+        let rare = ["Tracking", "Kern", "Align"];
+        for name in ["Font", "Height"] {
+            assert_eq!(label(&h, name), 1, "{name}");
+        }
+        // (Its stitch type is the Stitch panel's, as any object's is.)
+        assert_eq!(label(&h, "Stitch") + label(&h, "Baseline") + label(&h, "Scale"), 0);
+        assert!(rare.iter().all(|n| label(&h, n) == 0));
+        h.get_by_label("More").click();
+        h.run_steps(5);
+        assert!(h.state().prefs.fold_open("more-lettering", false), "kept");
+        for name in rare {
+            assert_eq!(label(&h, name), 1, "{name}");
+        }
+        h.get_by_label("Less").click();
+        h.run_steps(5);
+        assert!(rare.iter().all(|n| label(&h, n) == 0));
+        // One that's been changed shows all the same.
+        let mut spec = h.state().doc.lettering(0).expect("text");
+        spec.spacing_mm = 1.5;
+        h.state_mut().update_lettering(0, &spec).unwrap();
+        h.run_steps(5);
+        assert_eq!((label(&h, "Tracking"), label(&h, "Kern")), (1, 0));
+        spec.arc_mm = 25.0;
+        h.state_mut().update_lettering(0, &spec).unwrap();
+        h.run_steps(5);
+        assert_eq!((label(&h, "Baseline"), label(&h, "Radius")), (1, 1));
+
+        // A satin, with more settings than the panel's height holds.
+        let badge = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/badge.svg");
+        let svg = std::fs::read_to_string(badge).unwrap();
+        let doc = zigzag::document::Document::from_svg(&svg, "t", None).unwrap();
+        let mut h = compact_harness(PanelId::Stitch, doc);
+        let satin = (0..h.state().doc.shapes.len())
+            .find(|&i| h.state().doc.shapes[i].params.kind == Some(Kind::Satin))
+            .expect("a satin");
+        let fill = (0..h.state().doc.shapes.len())
+            .find(|&i| h.state().doc.shapes[i].params.kind.unwrap_or(Kind::Fill) == Kind::Fill)
+            .expect("a fill");
+        h.state_mut().set_selection(&[fill]);
+        h.run_steps(10);
+        // Half of its stitch types, the one in use among them.
+        let tile = |h: &Harness<'_, Studio>, name: &str| {
+            use egui_kittest::kittest::NodeT;
+            h.query_all_by_label(name)
+                .any(|n| n.accesskit_node().role() == egui::accesskit::Role::Button && n.rect().height() > 50.0)
+        };
+        assert!(tile(&h, "Fill") && tile(&h, "Appliqué") && !tile(&h, "Ripple"));
+        h.state_mut().set_kind_selected(Kind::Ripple);
+        h.run_steps(5);
+        assert!(tile(&h, "Fill") && tile(&h, "Ripple") && !tile(&h, "Appliqué"));
+        h.state_mut().set_kind_selected(Kind::Fill);
+        h.run_steps(10);
+        let foot = |h: &Harness<'_, Studio>| h.get_by_label("Stitch panel height").rect().bottom();
+        let shut = foot(&h);
+        h.state_mut().set_selection(&[satin]);
+        h.run_steps(10);
+        assert!((foot(&h) - shut).abs() < 0.5, "one height: {} was {shut}", foot(&h));
+        assert!(h.get_by_label("More").rect().bottom() <= shut);
+        h.get_by_label("More").click();
+        h.run_steps(10);
+        let open = foot(&h);
+        assert!(open > shut + 40.0, "room for more: {open}, {shut} before");
+        let less = h.get_by_label("Less").rect();
+        assert!(less.bottom() <= open && less.top() > open - 45.0, "{less:?} in {open}");
+        h.get_by_label("Less").click();
+        h.run_steps(10);
+        assert!((foot(&h) - shut).abs() < 0.5, "as it was: {} not {shut}", foot(&h));
+
+        // Two objects: what's done to their shapes, and flipping them.
+        let mut h = compact_harness(PanelId::Transform, three_squares());
+        h.state_mut().set_selection(&[0, 1]);
+        h.run_steps(5);
+        let more = ["Flip Horizontal", "Unite"];
+        // (In the panel: the bar on the canvas has some of them too.)
+        let there = |h: &Harness<'_, Studio>, name: &str| {
+            let dock = h.state().canvas_rect.max.x;
+            h.query_all_by_label(name).filter(|n| n.rect().left() > dock).count()
+        };
+        assert_eq!(there(&h, "Center in Hoop"), 1);
+        assert!(more.iter().all(|n| there(&h, n) == 0));
+        h.get_by_label("More").click();
+        h.run_steps(5);
+        assert!(more.iter().all(|n| there(&h, n) == 1));
+        assert_eq!(there(&h, "Center in Hoop"), 1);
+    }
+
+    /// Any panel's menu has the Compact layout, for them all.
+    #[test]
+    fn a_panels_menu_turns_the_compact_layout_on_and_off() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = compact_harness(PanelId::Document, three_squares());
+        for on in [false, true] {
+            h.get_by_label("Document menu").click();
+            h.run_steps(5);
+            h.get_by_label("Compact Layout").click();
+            h.run_steps(5);
+            assert_eq!(h.state().prefs.compact, on);
+            assert!(h.query_by_label("Compact Layout").is_none(), "the menu's closed");
+        }
+    }
+
     /// In the Compact layout (a small window: an 11-inch iPad at 125%,
     /// 968 × 667) the right dock keeps to its narrowest, two rows of stitch
     /// types wide, whatever is selected: its panels stack and wrap to fit.
@@ -8837,6 +11475,9 @@ mod tests {
         s.set_selection(&[]);
         // Every setting showing: the most there can be to fit.
         s.prefs.advanced = true;
+        for panel in ["stitch", "document", "lettering", "transform"] {
+            s.prefs.set_fold(&format!("more-{panel}"), true);
+        }
         let mut h = Harness::builder()
             .with_size(Vec2::new(968.0, 667.0))
             .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
@@ -8910,6 +11551,382 @@ mod tests {
         }
         h.drop_at(to);
         h.run_steps(3);
+    }
+
+    /// Objects of several stitch types: a tile after the others says so,
+    /// in place of settings they don't share. Any type one of them can
+    /// take can be picked, for all that can.
+    #[test]
+    fn several_stitch_types_say_so_until_one_is_picked() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="60mm" viewBox="0 0 100 60">
+            <path id="line_run" d="M5 50 L60 50" fill="none" stroke="#00c000" stroke-width="0.5"/>
+            <rect id="one_fill" x="5" y="5" width="15" height="15" fill="#c00000"/>
+            <rect id="two_contour" x="25" y="5" width="15" height="15" fill="#00a000"/>
+        </svg>"##;
+        for compact in [true, false] {
+            let doc = zigzag::document::Document::from_svg(svg, "t", None).unwrap();
+            let mut h = compact_harness(PanelId::Stitch, doc);
+            h.state_mut().prefs.compact = compact;
+            h.run_steps(60);
+            let at = |h: &Harness<'_, Studio>, name: &str| {
+                h.state().names.iter().position(|n| n.starts_with(name)).unwrap()
+            };
+            let (line, one, two) = (at(&h, "line"), at(&h, "one"), at(&h, "two"));
+            let kind = |h: &Harness<'_, Studio>, i: usize| h.state().doc.shapes[i].params.kind;
+            // The panel's tiles: (name, whether it's lit, whether it can be
+            // picked).
+            let tile = |h: &Harness<'_, Studio>, name: &str| {
+                let dock = h.state().canvas_rect.max.x;
+                h.query_all_by_label(name)
+                    .filter(|n| n.rect().left() > dock && n.rect().height() > 50.0)
+                    .map(|n| {
+                        let lit = n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True);
+                        (n.rect(), lit)
+                    })
+                    .next()
+            };
+            let click = |h: &mut Harness<'_, Studio>, name: &str| {
+                let c = tile(h, name).unwrap_or_else(|| panic!("no {name}")).0.center();
+                h.hover_at(c);
+                h.run_steps(2);
+                h.drag_at(c);
+                h.run_steps(1);
+                h.drop_at(c);
+                h.run_steps(8);
+            };
+            let text = |h: &Harness<'_, Studio>, what: &str| {
+                h.query_all_by_role(egui::accesskit::Role::Label)
+                    .any(|n| n.accesskit_node().value().is_some_and(|v| v.contains(what)))
+            };
+            h.state_mut().set_selection(&[one, two]);
+            h.run_steps(8);
+            let (last, lit) = tile(&h, "Multiple").expect("it says so");
+            assert!(lit && !tile(&h, "Fill").unwrap().1 && !tile(&h, "Contour").unwrap().1);
+            for k in ["Fill", "Satin", "Run", "Contour", "Blanket"] {
+                let r = tile(&h, k).unwrap().0;
+                assert!(r.top() < last.top() - 1.0 || r.right() <= last.left(), "{k} is before it");
+                assert_eq!(r.size(), last.size());
+            }
+            assert!(!text(&h, "Spacing") && !text(&h, "Showing"));
+            assert!(h.query_by_label("Reset to Defaults").is_none());
+            assert_eq!(h.query_by_label("More").is_some(), compact);
+            // It isn't a type to pick.
+            let undo = h.state().undo.len();
+            click(&mut h, "Multiple");
+            assert_eq!(h.state().undo.len(), undo);
+            // One is, for both, in one step: then their settings show.
+            click(&mut h, "Fill");
+            assert_eq!((kind(&h, one), kind(&h, two)), (Some(Kind::Fill), Some(Kind::Fill)));
+            assert_eq!(h.state().undo.len(), undo + 1);
+            assert!(tile(&h, "Multiple").is_none() && tile(&h, "Fill").unwrap().1);
+            assert!(text(&h, "Spacing") && !text(&h, "Showing"));
+            assert!(h.query_by_label("Reset to Defaults").is_some());
+            // With a line, which can't be a fill, first or not: a fill can
+            // still be picked, for the shape.
+            h.state_mut().doc.shapes[one].params.kind = Some(Kind::Contour);
+            for sel in [[line, one], [one, line]] {
+                h.state_mut().doc.shapes[one].params.kind = Some(Kind::Contour);
+                h.state_mut().set_selection(&sel);
+                h.run_steps(8);
+                assert!(tile(&h, "Multiple").is_some());
+                click(&mut h, "Fill");
+                assert_eq!((kind(&h, one), kind(&h, line)), (Some(Kind::Fill), Some(Kind::Run)));
+                assert!(tile(&h, "Multiple").is_some(), "they're two types still");
+            }
+            click(&mut h, "Run");
+            assert_eq!((kind(&h, one), kind(&h, line)), (Some(Kind::Run), Some(Kind::Run)));
+            assert!(tile(&h, "Multiple").is_none());
+        }
+    }
+
+    /// Objects of one stitch type: a setting they share shows its value,
+    /// and one they don't, a question mark, whatever's under More. Setting
+    /// that sets all of them, to what the first one has too. What's one
+    /// object's (Sewing, Trim, Connect) shows for one alone.
+    #[test]
+    fn settings_that_differ_are_question_marks_until_theyre_set() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="60mm" viewBox="0 0 100 60">
+            <rect id="a_fill_angle=10" x="5" y="5" width="15" height="15" fill="#c00000"/>
+            <rect id="b_fill_angle=20_pull=0.5" x="25" y="5" width="15" height="15" fill="#c00000"/>
+            <rect id="c_contour" x="45" y="5" width="15" height="15" fill="#0000c0"/>
+            <rect id="d_contour" x="65" y="5" width="15" height="15" fill="#0000c0"/>
+            <rect id="e_satin" x="5" y="30" width="30" height="3" fill="#00a000"/>
+            <rect id="f_satin" x="5" y="40" width="30" height="3" fill="#00a000"/>
+        </svg>"##;
+        for (compact, narrower) in [(true, false), (false, false), (false, true)] {
+            let doc = zigzag::document::Document::from_svg(svg, "t", None).unwrap();
+            let mut h = compact_harness(PanelId::Stitch, doc);
+            h.state_mut().prefs.compact = compact;
+            h.run_steps(60);
+            if narrower {
+                let edge = Pos2::new(h.state().canvas_rect.max.x, 400.0);
+                h.hover_at(edge);
+                h.run_steps(2);
+                h.drag_at(edge);
+                h.run_steps(2);
+                h.hover_at(edge + Vec2::new(150.0, 0.0));
+                h.run_steps(4);
+                h.drop_at(edge + Vec2::new(150.0, 0.0));
+                h.run_steps(20);
+            }
+            let wide = 968.0 - h.state().canvas_rect.max.x;
+            let what = format!("compact {compact}, {wide} wide");
+            let at = |h: &Harness<'_, Studio>, name: &str| {
+                h.state().names.iter().position(|n| n == name).unwrap_or_else(|| {
+                    panic!("no {name} in {:?}", h.state().names)
+                })
+            };
+            let param = |h: &Harness<'_, Studio>, i: usize| h.state().doc.shapes[i].params.clone();
+            // How many question marks the panel has (as text).
+            let marks = |h: &Harness<'_, Studio>| {
+                let dock = h.state().canvas_rect.max.x;
+                h.query_all(egui_kittest::kittest::By::new())
+                    .filter(|n| n.accesskit_node().value().is_some_and(|v| v == theme::MIXED))
+                    .filter(|n| n.rect().left() > dock)
+                    .count()
+            };
+            let shown = |h: &Harness<'_, Studio>, label: &str| {
+                let dock = h.state().canvas_rect.max.x;
+                h.query_all_by_role(Role::Label)
+                    .filter(|n| n.rect().left() > dock)
+                    .any(|n| n.accesskit_node().value().is_some_and(|v| v == label))
+            };
+            let press = |h: &mut Harness<'_, Studio>, c: Pos2| {
+                h.hover_at(c);
+                h.run_steps(2);
+                h.drag_at(c);
+                h.run_steps(1);
+                h.drop_at(c);
+                h.run_steps(6);
+            };
+            let (a, b) = (at(&h, "a"), at(&h, "b"));
+            h.state_mut().set_selection(&[a, b]);
+            h.run_steps(10);
+            let undo = h.state().undo.len();
+            // The angle, and the pull that's under More.
+            assert!(marks(&h) >= 2, "{what}: {} marks", marks(&h));
+            assert!(shown(&h, "Pull comp."), "{what}");
+            assert!(!shown(&h, "Sewing") && !shown(&h, "Connect"), "{what}");
+            assert_eq!(h.state().undo.len(), undo, "showing them changes nothing");
+
+            // Contours: the option that's the first one's already.
+            let (c, d) = (at(&h, "c"), at(&h, "d"));
+            h.state_mut().doc.shapes[d].params.spiral = Some(true);
+            let doc = h.state().doc.clone();
+            h.state_mut().stable = doc;
+            h.state_mut().set_selection(&[c, d]);
+            h.run_steps(10);
+            let undo = h.state().undo.len();
+            let dock = h.state().canvas_rect.max.x;
+            let rings = h
+                .query_all_by_label("Rings")
+                .map(|n| n.rect())
+                .find(|r| r.left() > dock)
+                .unwrap_or_else(|| panic!("{what}: no Rings"));
+            press(&mut h, rings.center());
+            assert_eq!(param(&h, d).spiral, None, "{what}: rings, as the first is");
+            assert_eq!(h.state().undo.len(), undo + 1, "{what}");
+
+            // Satins: a checkbox, checked for all whichever had it.
+            let (e, f) = (at(&h, "e"), at(&h, "f"));
+            for first_on in [true, false] {
+                h.state_mut().doc.shapes[e].params.short_stitches = Some(first_on);
+                h.state_mut().doc.shapes[f].params.short_stitches = Some(!first_on);
+                let doc = h.state().doc.clone();
+            h.state_mut().stable = doc;
+                h.state_mut().set_selection(&[e, f]);
+                h.run_steps(10);
+                let undo = h.state().undo.len();
+                let node = h.get_by_role_and_label(Role::CheckBox, "Short stitches");
+                node.scroll_to_me();
+                h.run_steps(10);
+                let r = h.get_by_role_and_label(Role::CheckBox, "Short stitches").rect();
+                press(&mut h, r.center());
+                for i in [e, f] {
+                    assert!(param(&h, i).short_stitches_on(), "{what}: {first_on}");
+                }
+                assert_eq!(h.state().undo.len(), undo + 1, "{what}");
+            }
+
+            // One object: its Sewing rows are there.
+            h.state_mut().doc.shapes[a].params.trim = Some(true);
+            h.state_mut().set_selection(&[a]);
+            h.run_steps(10);
+            assert!(shown(&h, "Sewing") && shown(&h, "Connect"), "{what}");
+            assert_eq!(marks(&h), 0, "{what}: one is never mixed");
+            h.state_mut().set_selection(&[a, b]);
+            h.run_steps(10);
+            assert!(!shown(&h, "Sewing"), "{what}: even with one set");
+        }
+    }
+
+    /// A fill's underlay is the fabric's, or the parts picked, in its rows
+    /// or (a narrow panel) under one menu; for several, all of theirs.
+    #[test]
+    fn a_fills_underlay_is_automatic_or_picked() {
+        use egui::accesskit::{Role, Toggled};
+        use egui_kittest::kittest::{NodeT, Queryable};
+        use fill_underlay::{ROWS, WALK};
+        for compact in [false, true] {
+            let mut h = compact_harness(PanelId::Stitch, three_red_squares());
+            h.state_mut().prefs.compact = compact;
+            h.state_mut().prefs.set_fold("more-stitch", true);
+            h.state_mut().set_selection(&[0]);
+            h.run_steps(20);
+            let asked = |h: &Harness<'_, Studio>, i: usize| {
+                let p = &h.state().doc.shapes[i].params;
+                (p.underlay, p.fill_underlay)
+            };
+            let menu = |h: &mut Harness<'_, Studio>, says: &str| {
+                if h.query_by_role_and_label(Role::CheckBox, "Automatic").is_some() {
+                    return;
+                }
+                let find = |h: &Harness<'_, Studio>| {
+                    h.query_all_by_role(Role::ComboBox)
+                        .find(|n| n.accesskit_node().value().as_deref() == Some(says))
+                        .map(|n| n.rect())
+                };
+                h.query_all_by_role(Role::ComboBox)
+                    .find(|n| n.accesskit_node().value().as_deref() == Some(says))
+                    .unwrap_or_else(|| panic!("no menu says {says}"))
+                    .scroll_to_me();
+                h.run_steps(10);
+                let c = find(h).unwrap().center();
+                h.hover_at(c);
+                h.run_steps(2);
+                h.drag_at(c);
+                h.run_steps(1);
+                h.drop_at(c);
+                h.run_steps(8);
+            };
+            let click = |h: &mut Harness<'_, Studio>, name: &str| {
+                h.get_by_role_and_label(Role::CheckBox, name).scroll_to_me();
+                h.run_steps(10);
+                h.get_by_role_and_label(Role::CheckBox, name).click();
+                h.run_steps(6);
+            };
+            let on = |h: &Harness<'_, Studio>, name: &str| {
+                let n = h.get_by_role_and_label(Role::CheckBox, name);
+                n.accesskit_node().toggled() == Some(Toggled::True)
+            };
+            menu(&mut h, "Automatic");
+            assert!(on(&h, "Automatic") && on(&h, "Rows") && !on(&h, "Edge walk"));
+            let undo = h.state().undo.len();
+            click(&mut h, "Edge walk");
+            assert_eq!(asked(&h, 0), (None, Some(WALK | ROWS)), "compact {compact}");
+            assert_eq!(h.state().undo.len(), undo + 1);
+            assert!(!on(&h, "Automatic"));
+            click(&mut h, "Rows");
+            click(&mut h, "Edge walk");
+            assert_eq!(asked(&h, 0), (None, Some(0)), "none");
+            click(&mut h, "Automatic");
+            assert_eq!(asked(&h, 0), (None, None));
+            // Off, as a file can say it: no part's on, and one turns it on.
+            h.state_mut().doc.shapes[0].params.underlay = Some(false);
+            h.run_steps(6);
+            assert!(!on(&h, "Automatic") && !on(&h, "Rows"));
+            click(&mut h, "Rows");
+            assert_eq!(asked(&h, 0), (None, Some(ROWS)));
+            h.key_press(egui::Key::Escape);
+            h.run_steps(6);
+            // Two, with different ones: Automatic is for both.
+            h.state_mut().doc.shapes[1].params.fill_underlay = Some(WALK);
+            let doc = h.state().doc.clone();
+            h.state_mut().stable = doc;
+            h.state_mut().set_selection(&[0, 1]);
+            h.run_steps(10);
+            menu(&mut h, theme::MIXED);
+            click(&mut h, "Automatic");
+            assert_eq!((asked(&h, 0).1, asked(&h, 1).1), (None, None), "compact {compact}");
+        }
+    }
+
+    /// A number typed for a mixed setting is for all of them, the first
+    /// one's own number too; left as it was, it's for none.
+    #[test]
+    fn a_mixed_number_is_typed_for_all() {
+        for width in [320.0, 200.0] {
+            let set = std::rc::Rc::new(std::cell::Cell::new(false));
+            let seen = set.clone();
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(Vec2::new(width, 100.0))
+                .build_ui_state(
+                    move |ui, v: &mut f64| {
+                        let label = ui.label("Number").id;
+                        let (r, it) = theme::number_of(ui, v, true, " mm", |d| d.range(0.0..=9.0));
+                        r.labelled_by(label);
+                        seen.set(seen.get() || it);
+                    },
+                    4.0,
+                );
+            use egui_kittest::kittest::Queryable;
+            for (typed, want) in [(None, None), (Some("4"), Some(4.0)), (Some("2.5"), Some(2.5))] {
+                set.set(false);
+                let c = h.get_by_role(egui::accesskit::Role::SpinButton).rect().center();
+                h.hover_at(c);
+                h.run_steps(2);
+                h.drag_at(c);
+                h.run_steps(1);
+                h.drop_at(c);
+                h.run_steps(3);
+                if let Some(t) = typed {
+                    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+                    h.event(egui::Event::Text(t.into()));
+                    h.run_steps(2);
+                }
+                h.key_press(egui::Key::Enter);
+                h.run_steps(4);
+                assert_eq!(set.get().then_some(*h.state()), want, "{typed:?}");
+            }
+        }
+    }
+
+    /// Layers and Sequence, tabs of one group, have one icon between them
+    /// in a strip: it opens the one that was in front, stays lit for
+    /// either, and takes them both when it's dragged. Apart, they've one
+    /// each.
+    #[test]
+    fn layers_and_sequence_have_one_icon_while_theyre_tabs() {
+        let mut h = harness();
+        h.state_mut().dock.iconic = [false, true];
+        h.state_mut().dock.active[PanelId::Objects.index()] = Some(PanelId::Sequence);
+        h.run_steps(4);
+        let both = "Layers · Sequence";
+        assert_eq!(h.query_all_by_label(both).count(), 1);
+        assert!(h.query_by_label("Layers").is_none() && h.query_by_label("Sequence").is_none());
+        h.get_by_label(both).click();
+        h.run_steps(8);
+        assert_eq!(h.state().dock_ui.flyout, Some(PanelId::Sequence), "the one that was in front");
+        // Over to the other: it's still the same icon's, which shuts it.
+        h.get_by_label("Layers tab").click();
+        h.run_steps(8);
+        let group = h.state().dock.lead_of(PanelId::Objects);
+        assert_eq!(h.state().dock.active[group.index()], Some(PanelId::Objects));
+        h.get_by_label(both).click();
+        h.run_steps(8);
+        assert_eq!(h.state().dock_ui.flyout, None);
+        h.get_by_label(both).click();
+        h.run_steps(8);
+        assert_eq!(h.state().dock_ui.flyout, Some(PanelId::Objects), "and opens it again");
+        h.get_by_label(both).click();
+        h.run_steps(8);
+        // Dragged out over the canvas: both, still together.
+        let from = h.get_by_label(both).rect().center();
+        drag(&mut h, from, Pos2::new(700.0, 500.0));
+        let dock = &h.state().dock;
+        assert_eq!(dock.place_of(PanelId::Objects), Place::Float);
+        assert_eq!(dock.place_of(PanelId::Sequence), Place::Float);
+        assert_eq!(dock.lead_of(PanelId::Objects), dock.lead_of(PanelId::Sequence));
+        // Apart in the strip: one each.
+        let mut h = harness();
+        h.state_mut().dock.iconic = [false, true];
+        h.state_mut().dock.separate(PanelId::Sequence);
+        h.run_steps(4);
+        assert!(h.query_by_label(both).is_none());
+        assert!(h.query_by_label("Layers").is_some() && h.query_by_label("Sequence").is_some());
     }
 
     #[test]
@@ -9213,7 +12230,7 @@ mod tests {
         let path =
             std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/badge.svg"));
         let mut h = Harness::builder()
-            .with_size(Vec2::new(1400.0, 1000.0))
+            .with_size(Vec2::new(1400.0, 1040.0))
             .with_step_dt(1.0 / 60.0)
             .build_ui_state(
                 |ui, s: &mut Studio| s.frame(ui),
@@ -9340,7 +12357,7 @@ mod tests {
         s.dock.move_panel(PanelId::Objects, Place::Right, None);
         s.dock.heights[PanelId::Objects.index()] = Some(243.0);
         let mut h = Harness::builder()
-            .with_size(Vec2::new(1400.0, 900.0))
+            .with_size(Vec2::new(1400.0, 940.0))
             .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
         // (Layers in front, as this is about its list.)
         h.state_mut().dock.active[crate::dock::PanelId::Objects.index()] = Some(crate::dock::PanelId::Objects);
@@ -9418,7 +12435,7 @@ mod tests {
         // All of a fill's settings are in it: nothing to scroll.
         let k = PanelId::Stitch.index();
         let all = h.state().dock_ui.natural[k];
-        let held = h.state().dock_ui.stitch_fill_h.expect("measured");
+        let held = h.state().dock_ui.stitch_fill_h[h.state().stitch_rows_shown()].expect("measured");
         assert!(all + PANEL_EDGE <= held && held < all + PANEL_EDGE + 2.5, "{all} in {held}");
         let (stitch, under) = (foot(&h, "Stitch"), foot(&h, "Transform"));
         for i in 0..h.state().doc.shapes.len() {
@@ -9440,8 +12457,56 @@ mod tests {
         h.state_mut().dock.heights[PanelId::Stitch.index()] = None;
         h.run_steps(4);
         assert!((foot(&h, "Stitch") - stitch).abs() < 0.5);
+        // Several stitch types: only as tall as the types, nothing cut
+        // off or left empty, and back to its height for one of them. (And
+        // whatever height it's been given, unless that's shorter.)
+        let other = (0..h.state().doc.shapes.len())
+            .find(|&i| h.state().doc.shapes[i].params.kind.unwrap_or(Kind::Fill) != Kind::Fill)
+            .expect("another type");
+        let edge = |h: &Harness<'_, Studio>| {
+            let r = h.get_by_label("Stitch panel height").rect();
+            Pos2::new(r.center().x, r.bottom() - 2.0)
+        };
+        let mut fitted = None;
+        for given in [None, Some(held + 150.0), Some(held), Some(150.0)] {
+            h.state_mut().dock.heights[k] = given;
+            h.state_mut().set_selection(&[fill, other]);
+            h.run_steps(8);
+            let now = foot(&h, "Stitch");
+            let want = *fitted.get_or_insert(now);
+            if given == Some(150.0) {
+                assert!(now < want - 50.0, "as short as it was made: {now}, {want}");
+                continue;
+            }
+            assert!((now - want).abs() < 1.5, "{given:?}: {now}, {want}");
+            assert!(now < stitch - 80.0, "{given:?}: {now}, {stitch}");
+            let last = h
+                .query_all_by_label("Multiple")
+                .map(|n| n.rect())
+                .max_by(|a, b| a.bottom().total_cmp(&b.bottom()))
+                .expect("what says so");
+            assert!(now > last.bottom() && now < last.bottom() + 30.0, "{now}: {last:?}");
+            // Its edge dragged longer keeps what it's been given.
+            let at = edge(&h);
+            drag(&mut h, at, at + Vec2::new(0.0, 60.0));
+            assert_eq!(h.state().dock.heights[k], given);
+            h.state_mut().set_selection(&[fill]);
+            h.run_steps(8);
+            let want = stitch + given.map_or(0.0, |g| g - held);
+            assert!((foot(&h, "Stitch") - want).abs() < 1.5, "{given:?}: {}", foot(&h, "Stitch"));
+            let now = h.state().dock_ui.stitch_fill_h[h.state().stitch_rows_shown()];
+            assert_eq!(now, Some(held), "a fill's is still a fill's");
+        }
+        // Made too short for them, and dragged long again: fitted.
+        let at = edge(&h);
+        drag(&mut h, at, at + Vec2::new(0.0, 400.0));
+        assert_eq!(h.state().dock.heights[k], None);
+        // The same type, it's the one height again. (Any can be a run.)
+        h.state_mut().set_kind_selected(Kind::Run);
+        h.run_steps(8);
+        assert!((foot(&h, "Stitch") - stitch).abs() < 1.5, "{}", foot(&h, "Stitch"));
         // With nothing selected it's only as tall as its one line.
-        h.state_mut().select_index(None);
+        h.state_mut().set_selection(&[]);
         h.run_steps(6);
         assert!(foot(&h, "Stitch") < stitch - 200.0);
     }
@@ -9614,9 +12679,19 @@ mod tests {
         // cut off at its edge.)
         let badge = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/badge.svg");
         let size = Vec2::new(1180.0, 820.0);
-        for sel in [None, Some(0), Some(3)] {
+        // (And text, whose settings are the Lettering panel's.)
+        let mut texts = Studio::with_file(None, None);
+        let r = texts.run_mcp_call("add_text", &serde_json::json!({ "text": "CAMP", "size_mm": 15.0 }));
+        assert!(!r.is_error);
+        let texts = texts.doc.clone();
+        for (text, sel) in [(false, None), (false, Some(0)), (false, Some(2)), (false, Some(3)), (true, Some(0))] {
             for only in ALL {
-                let mut s = Studio::with_file(Some(badge.clone()), sel);
+                let mut s = Studio::with_file((!text).then(|| badge.clone()), sel);
+                s.prefs.advanced = true;
+                if text {
+                    s.set_document(texts.clone());
+                    s.set_selection(&[0]);
+                }
                 for p in ALL {
                     s.dock.hidden[p.index()] = p != only;
                 }
@@ -9636,7 +12711,12 @@ mod tests {
                 h.drop_at(to);
                 h.run_steps(3);
                 let dock = h.state().canvas_rect.max.x;
-                assert!(size.x - dock < 300.0, "at its narrowest: {}", size.x - dock);
+                // (Nothing to show: no dock.)
+                if size.x - dock < 100.0 {
+                    continue;
+                }
+                let most = crate::app::RIGHT_DOCK_NARROWEST + 20.0;
+                assert!(size.x - dock < most, "at its narrowest: {}", size.x - dock);
                 for n in h.root().query_all(egui_kittest::kittest::by()) {
                     let node = n.accesskit_node();
                     let Some(b) = node.bounding_box() else {
@@ -9817,10 +12897,10 @@ mod tests {
     }
 
     #[test]
-    fn a_form_s_wrapped_rows_keep_to_their_own_lines_in_a_flyout() {
+    fn a_forms_rows_are_one_line_each_in_a_flyout() {
         use egui_kittest::kittest::NodeT;
         // The Stitch panel in a flyout (narrower than the dock), a satin
-        // selected: Underlay's checkboxes wrap to two lines under Automatic.
+        // selected: Underlay's checkboxes, too many for a line, are a menu.
         let badge = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/badge.svg");
         let mut s = Studio::with_file(Some(badge), Some(2));
         s.prefs.advanced = true;
@@ -9831,27 +12911,17 @@ mod tests {
         h.run_steps(3);
         h.get_by_label("Stitch").click();
         h.run_steps(3);
-        let check = |h: &Harness<'_, Studio>, label: &str| {
-            h.query_all_by_label(label)
-                .find(|n| n.accesskit_node().role() == egui::accesskit::Role::CheckBox)
-                .and_then(|n| n.accesskit_node().bounding_box())
-                .unwrap_or_else(|| panic!("{label}"))
+        let menu = |value: &str| {
+            h.query_all_by_role(egui::accesskit::Role::ComboBox)
+                .find(|n| n.accesskit_node().value().as_deref() == Some(value))
+                .map(|n| n.rect())
         };
-        let auto = check(&h, "Automatic");
-        let center = check(&h, "Center");
-        let zigzag = check(&h, "Zigzag");
-        let curves = check(&h, "Short stitches");
-        let gap = |a: egui::accesskit::Rect, b: egui::accesskit::Rect| b.y0 - a.y1;
-        assert!(
-            (0.0..16.0).contains(&gap(auto, center)),
-            "Center just under Automatic: {auto:?} {center:?}"
-        );
-        assert!(zigzag.y0 > center.y1, "Zigzag on a line of its own");
-        assert!(
-            (0.0..16.0).contains(&gap(zigzag, curves)),
-            "the Curves row just under it, not over it: {zigzag:?} {curves:?}"
-        );
-        // A label beside controls that wrap is level with their first line.
+        assert!(h.query_by_label("Center").is_none(), "in the menu");
+        let underlay = menu("Automatic").expect("Underlay's menu");
+        let curves = h.get_by_label("Short stitches").rect();
+        let gap = curves.top() - underlay.bottom();
+        assert!((0.0..16.0).contains(&gap), "Curves just under it: {underlay:?} {curves:?}");
+        // A label is level with its controls.
         let role = |label: &str, role: egui::accesskit::Role| {
             h.query_all_by_label(label)
                 .find(|n| n.accesskit_node().role() == role)
@@ -9907,6 +12977,281 @@ mod tests {
             (last.y1 as f32) <= flyout.bottom() && last.y0 > header.y1,
             "the end shows under the header: {last:?} {flyout:?}"
         );
+    }
+
+    /// Text selected, Lettering's above the other panels but for Layers at
+    /// the top, which doesn't move: as panels, and as icons.
+    #[test]
+    fn lettering_opens_under_layers() {
+        use PanelId::{Lettering, Objects, Sequence, Stitch};
+        let mut h = harness();
+        let spec = zigzag::document::TextSpec { text: "HI".into(), ..Default::default() };
+        let text = h.state_mut().add_lettering(&spec, (0.0, 0.0)).unwrap();
+        h.state_mut().set_selection(&[]);
+        h.run_steps(4);
+        let top = |h: &Harness<'_, Studio>, n: usize| -> Vec<PanelId> {
+            h.state().panels_in(Place::Right).into_iter().take(n).collect()
+        };
+        assert_eq!(top(&h, 2), [Objects, Stitch]);
+        // (By the group's height handle: Layers and its tab have one.)
+        let foot = |h: &Harness<'_, Studio>, title: &str| {
+            h.get_by_label(&format!("{title} panel height")).rect().bottom()
+        };
+        // (Sequence is the tab in front, at first.)
+        let tab = |h: &Harness<'_, Studio>| h.get_by_label("Sequence panel").rect().top();
+        let layers = tab(&h);
+        h.state_mut().set_selection(&[text]);
+        h.run_steps(8);
+        assert_eq!(top(&h, 3), [Objects, Lettering, Stitch]);
+        assert_eq!(tab(&h), layers, "it didn't move");
+        let feet = ["Sequence", "Lettering", "Stitch"].map(|p| foot(&h, p));
+        assert!(feet[0] < feet[1] && feet[1] < feet[2], "{feet:?}");
+        assert_eq!(
+            h.state().panels_flat_in(Place::Right)[..3],
+            [Objects, Sequence, Lettering],
+            "the icons too"
+        );
+        // Layers as Sequence's tab is there as well.
+        let dock = &mut h.state_mut().dock;
+        dock.tab_of[Sequence.index()] = None;
+        dock.tab_of[Objects.index()] = Some(Sequence);
+        dock.order = vec![Sequence];
+        dock.order.extend(ALL.into_iter().filter(|&p| p != Sequence));
+        assert_eq!(top(&h, 3), [Sequence, Lettering, Stitch]);
+        // With Layers not at the top, or not there, Lettering's first.
+        let dock = &mut h.state_mut().dock;
+        dock.tab_of = [None; N];
+        dock.tab_of[Sequence.index()] = Some(Objects);
+        dock.order = vec![Stitch];
+        dock.order.extend(ALL.into_iter().filter(|&p| p != Stitch));
+        assert_eq!(top(&h, 3), [Lettering, Stitch, Objects]);
+        let dock = &mut h.state_mut().dock;
+        dock.order = ALL.to_vec();
+        dock.hidden[Objects.index()] = true;
+        dock.hidden[Sequence.index()] = true;
+        assert_eq!(top(&h, 2), [Lettering, Stitch]);
+        // Put above Layers, it stays there.
+        let dock = &mut h.state_mut().dock;
+        dock.hidden[Objects.index()] = false;
+        dock.order = vec![Lettering];
+        dock.order.extend(ALL.into_iter().filter(|&p| p != Lettering));
+        assert_eq!(top(&h, 2), [Lettering, Objects]);
+    }
+
+    /// Reset Panels brings the others back, and leaves the Agent panel
+    /// open or closed, as it was.
+    #[test]
+    fn reset_panels_leaves_the_agent_open_or_closed() {
+        for hidden in [true, false] {
+            let mut d = DockState::default();
+            d.hidden[PanelId::Agent.index()] = hidden;
+            d.hidden[PanelId::Stitch.index()] = true;
+            d.place[PanelId::Agent.index()] = Place::Right;
+            d.reset_layout();
+            assert_eq!(d.hidden[PanelId::Agent.index()], hidden);
+            assert_eq!(d.place_of(PanelId::Agent), default_place(PanelId::Agent));
+            assert!(!d.hidden[PanelId::Stitch.index()]);
+        }
+    }
+
+    /// In the Compact layout, a panel floating or opened from its icon is
+    /// as narrow as the dock's, its settings one line each and fitted.
+    #[test]
+    fn a_panel_out_of_the_docks_is_compact_too() {
+        use egui_kittest::kittest::NodeT;
+        let badge = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/badge.svg");
+        for (id, title) in [
+            (PanelId::Stitch, "Stitch"),
+            (PanelId::Objects, "Layers"),
+            (PanelId::Transform, "Transform"),
+            (PanelId::Document, "Document"),
+            (PanelId::Threads, "Threads"),
+        ] {
+            for flyout in [false, true] {
+                let mut widths = Vec::new();
+                for compact in [false, true] {
+                    let mut s = Studio::with_file(Some(badge.clone()), Some(1));
+                    s.prefs.compact = compact;
+                    s.dock.tab_of = [None; N];
+                    if flyout {
+                        s.dock.iconic = [false, true];
+                        s.dock.place[id.index()] = Place::Right;
+                    } else {
+                        s.dock.place[id.index()] = Place::Float;
+                    }
+                    let mut h = Harness::builder()
+                        .with_size(Vec2::new(1180.0, 900.0))
+                        .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
+                    h.run_steps(3);
+                    if flyout {
+                        h.state_mut().dock_ui.flyout = Some(id);
+                    }
+                    h.run_steps(6);
+                    let b = h
+                        .query_all_by_label(&format!("{title} panel"))
+                        .next()
+                        .unwrap_or_else(|| panic!("no {title}"))
+                        .accesskit_node()
+                        .bounding_box()
+                        .unwrap();
+                    widths.push((b.x1 - b.x0) as f32);
+                }
+                let most = crate::app::RIGHT_DOCK_NARROWEST + 2.0;
+                assert!(widths[0] > 250.0 && widths[1] <= most, "{title}, {flyout}: {widths:?}");
+            }
+        }
+        // A float's settings are the narrow dock's: numbers as text, no mm.
+        let mut s = Studio::with_file(Some(badge), Some(1));
+        s.prefs.compact = true;
+        s.dock.place[PanelId::Stitch.index()] = Place::Float;
+        assert_eq!(s.window_w(PanelId::Agent), float_w(PanelId::Agent));
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1180.0, 900.0))
+            .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
+        h.run_steps(8);
+        let with_unit = h
+            .query_all_by_role(egui::accesskit::Role::SpinButton)
+            .filter(|n| n.rect().left() < h.state().canvas_rect.max.x)
+            .filter_map(|n| n.accesskit_node().value())
+            .filter(|v| v.ends_with(" mm"))
+            .count();
+        assert_eq!(with_unit, 0);
+    }
+
+    /// Transform's reference point is always on X and Y's line, and the
+    /// lock on W and H's, whatever the dock's width, the unit and the
+    /// numbers: none over another or past the panel's edge, and lined up
+    /// above each other. As one's typed in, too.
+    #[test]
+    fn transform_s_icons_are_never_on_a_line_of_their_own() {
+        use crate::units::Unit;
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let doc = |x: i32, y: i32, w: i32, h: i32| {
+            let svg = format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+                <rect id="one" x="{x}" y="{y}" width="{w}" height="{h}" fill="#c00000"/></svg>"##
+            );
+            zigzag::document::Document::from_svg(&svg, "t", None).unwrap()
+        };
+        // (The first as reported; the others as long as they come.)
+        let was = crate::units::current();
+        for (unit, at) in [
+            (Unit::Mm, (8, 8, 84, 84)),
+            (Unit::Mm, (-425, -425, 123, 234)),
+            (Unit::In, (-425, -425, 123, 234)),
+        ] {
+            for compact in [false, true] {
+                let mut h = compact_harness(PanelId::Transform, doc(at.0, at.1, at.2, at.3));
+                h.state_mut().prefs.compact = compact;
+                h.state_mut().dock.units = unit;
+                crate::units::set_current(unit);
+                h.state_mut().set_selection(&[0]);
+                h.run_steps(10);
+                let check = |h: &Harness<'_, Studio>, typing: bool| {
+                    let dock = h.state().canvas_rect.max.x;
+                    let what = format!("{unit:?} {at:?}, {} wide, typing {typing}", 968.0 - dock);
+                    let place = |name: &str, role: Option<Role>| {
+                        h.query_all_by_label(name)
+                            .filter(|n| role.is_none_or(|r| n.accesskit_node().role() == r))
+                            .map(|n| n.rect())
+                            .find(|r| r.left() > dock)
+                            .unwrap_or_else(|| panic!("{what}: no {name}"))
+                    };
+                    let spin = Some(Role::SpinButton);
+                    let lines =
+                        [("X", "Y", "Reference point"), ("W", "H", "Keep proportions")];
+                    let mut columns = Vec::new();
+                    for (first, second, icon) in lines {
+                        let (b, icon) = (place(second, spin), place(icon, None));
+                        assert!((b.center().y - icon.center().y).abs() < 2.5, "{what}: {b:?} {icon:?}");
+                        assert!(b.right() <= icon.left() + 0.5, "{what}: {b:?} {icon:?}");
+                        assert!(icon.right() <= 956.5, "{what}: {icon:?}");
+                        let a = place(first, spin);
+                        assert!((a.center().y - b.center().y).abs() < 2.5, "{what}");
+                        assert!(a.right() <= b.left() + 0.5, "{what}: {a:?} {b:?}");
+                        columns.push((b.left(), icon.left()));
+                        // (The row's label, where it has one.)
+                        let label = if first == "X" { "Position" } else { "Size" };
+                        let label = h
+                            .query_all_by_role(Role::Label)
+                            .filter(|n| n.accesskit_node().value().as_deref() == Some(label))
+                            .map(|n| n.rect())
+                            .find(|r| r.left() > dock);
+                        if let Some(l) = label {
+                            assert!((l.center().y - b.center().y).abs() < 1.5, "{what}: {l:?} {b:?}");
+                        }
+                    }
+                    // (Rotate's angle is level with its arrows as well.)
+                    let angle = place("Rotation angle", spin).center().y;
+                    let arrow = place("Rotate Left 90°", None).center().y;
+                    assert!((angle - arrow).abs() < 1.5, "{what}: {angle} {arrow}");
+                    assert!((columns[0].0 - columns[1].0).abs() < 1.0, "{what}: {columns:?}");
+                    assert!((columns[0].1 - columns[1].1).abs() < 1.0, "{what}: {columns:?}");
+                };
+                // (As the dock starts, there's room for the unit.)
+                if !compact && unit == Unit::Mm && at.0 == 8 {
+                    let w = h
+                        .query_all_by_label("W")
+                        .filter_map(|n| n.accesskit_node().value())
+                        .next()
+                        .unwrap();
+                    assert_eq!(w, "W 84.0 mm");
+                }
+                // From as wide as the dock goes to as narrow.
+                let edge = |h: &Harness<'_, Studio>| Pos2::new(h.state().canvas_rect.max.x + 1.0, 400.0);
+                let at_edge = edge(&h);
+                drag(&mut h, at_edge, at_edge - Vec2::new(400.0, 0.0));
+                h.run_steps(4);
+                let widest = 968.0 - h.state().canvas_rect.max.x;
+                assert!(widest > 400.0, "{widest}");
+                // (One drag, 3 points at a time, each as it's drawn.)
+                let mut widths = std::collections::BTreeSet::new();
+                let mut to = edge(&h);
+                h.hover_at(to);
+                h.run_steps(2);
+                h.drag_at(to);
+                h.run_steps(2);
+                for _ in 0..110 {
+                    to.x += 3.0;
+                    h.hover_at(to);
+                    h.run_steps(3);
+                    check(&h, false);
+                    widths.insert((968.0 - h.state().canvas_rect.max.x) as i32);
+                }
+                h.drop_at(to);
+                h.run_steps(4);
+                check(&h, false);
+                let narrowest = *widths.first().unwrap();
+                assert!(narrowest < 205 && widths.len() > 60, "{widths:?}");
+                // X being typed in, with more than fits, at a few widths.
+                for out in [0.0, 60.0, 50.0, 60.0] {
+                    if out > 0.0 {
+                        let at_edge = edge(&h);
+                        drag(&mut h, at_edge, at_edge - Vec2::new(out, 0.0));
+                    }
+                    h.run_steps(3);
+                    let dock = h.state().canvas_rect.max.x;
+                    let x = h
+                        .query_all_by_label("X")
+                        .filter(|n| n.accesskit_node().role() == Role::SpinButton)
+                        .map(|n| n.rect().center())
+                        .find(|c| c.x > dock)
+                        .unwrap();
+                    drag(&mut h, x, x);
+                    h.event(egui::Event::Text("-123.456789".into()));
+                    h.run_steps(3);
+                    check(&h, true);
+                    // (Which lets go of the object too.)
+                    h.key_press(egui::Key::Escape);
+                    h.run_steps(4);
+                    h.state_mut().set_selection(&[0]);
+                    h.run_steps(6);
+                    check(&h, false);
+                }
+            }
+        }
+        crate::units::set_current(was);
     }
 
     #[test]
@@ -10022,31 +13367,171 @@ mod tests {
     }
 }
 
+/// What a menu of checkboxes says is on: their names, or none.
+fn listed<'a>(on: impl Iterator<Item = &'a str>) -> String {
+    let on: Vec<&str> = on.collect();
+    if on.is_empty() { tr("None").to_string() } else { on.join(", ") }
+}
+
+/// A name without what's said after it: "Standard" of "Standard (twill,
+/// denim, patches)", "4×4 in" of "4×4 in (100 × 100 mm) · Skitch / PE".
+fn before_note(name: &str) -> &str {
+    name.split(['(', '（', '·']).next().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(name)
+}
+
+/// What's sewn under an object: Automatic (`auto`, if it's that now, `tip`
+/// what that is), or any of its `parts` (a bit, its name and what it does;
+/// `now` has those sewn), under one menu where there's little room. `many`:
+/// the selected objects have different ones (see [`Mixed`]). What was
+/// picked: the parts, or none of them picked (Automatic).
+fn underlay_rows(
+    fm: &mut Form,
+    id: &str,
+    parts: &[(u8, &str, &str)],
+    now: u8,
+    auto: bool,
+    tip: &str,
+    many: bool,
+) -> Option<Option<u8>> {
+    let automatic = |ui: &mut egui::Ui| {
+        let mut on = auto;
+        theme::check_of(ui, &mut on, tr("Automatic"), many)
+            .on_hover_text(tip)
+            .changed()
+            .then(|| (!on).then_some(now))
+    };
+    let each = |ui: &mut egui::Ui| {
+        let mut picked = None;
+        for &(bit, name, tip) in parts {
+            let mut on = now & bit != 0;
+            if theme::check_of(ui, &mut on, name, many).on_hover_text(tip).changed() {
+                // (Mixed, it's the one part that's clicked: the first
+                // object's others aren't shown.)
+                let others = if many { 0 } else { now };
+                picked = Some(Some(if on { others | bit } else { others & !bit }));
+            }
+        }
+        picked
+    };
+    if !theme::snug(fm.ui) {
+        let a = fm.row(tr("Underlay"), |ui, _| automatic(ui));
+        let mut b = None;
+        fm.wide(|ui| b = each(ui));
+        return a.or(b);
+    }
+    fm.row(tr("Underlay"), |ui, lid| {
+        let said = if many {
+            theme::MIXED.to_string()
+        } else if auto {
+            tr("Automatic").to_string()
+        } else {
+            listed(parts.iter().filter(|x| now & x.0 != 0).map(|x| x.1))
+        };
+        let names: Vec<&str> =
+            [tr("Automatic")].into_iter().chain(parts.iter().map(|x| x.1)).collect();
+        theme::folded(ui, id, lid, &said, &names, |ui| {
+            let a = automatic(ui);
+            a.or(each(ui))
+        })
+        .flatten()
+    })
+}
+
+/// One side of a tile that the selected objects have different ones of.
+/// Whether it was set.
+fn tile_side_mixed(ui: &mut egui::Ui, v: &mut f64) -> (egui::Response, bool) {
+    let mm = crate::units::current().mm();
+    let mut shown = *v / mm;
+    let (r, set) = theme::number_of(ui, &mut shown, true, "", |d| {
+        d.range(1.0 / mm..=50.0 / mm).speed(0.1 / mm)
+    });
+    if set {
+        *v = shown * mm;
+    }
+    (r, set)
+}
+
+/// A [`value_row`] for setting `s` of everything selected (see [`Mixed`]).
+#[allow(clippy::too_many_arguments)]
+fn set_row(
+    fm: &mut Form,
+    mixed: &Mixed,
+    s: Setting,
+    label: &str,
+    value: &mut Option<f64>,
+    default: f64,
+    range: std::ops::RangeInclusive<f64>,
+    suffix: &str,
+    step: f64,
+    tip: &str,
+) {
+    let many = mixed.has(s);
+    let (_, set) =
+        theme::value_row_of(fm, label, value, default, range, suffix, step, tip, many);
+    mixed.set(s, set);
+}
+
+/// Whether one was chosen for setting `s` of everything selected, by
+/// `choose`, given whether they've different ones (see [`Mixed`]).
+fn mixed_choice(mixed: &Mixed, s: Setting, choose: impl FnOnce(bool) -> bool) -> bool {
+    let chosen = choose(mixed.has(s));
+    mixed.set(s, chosen);
+    chosen
+}
+
 /// The motif's rows in the Stitch panel (see `zigzag::stitch::motif`): a
 /// picture of it tiled, its size, the distance between copies, the layout,
 /// and what won't sew as drawn. `pattern`: on a fill (a patterned fill),
 /// else a motif fill.
-fn motif_rows(fm: &mut Form, pr: &mut Params, pattern: bool) {
+fn motif_rows(fm: &mut Form, pr: &mut Params, pattern: bool, mixed: &Mixed) {
     let label = if pattern { tr("Pattern") } else { tr("Motif") };
+    let remove_tip = if pattern {
+        tr("Back to a plain fill")
+    } else {
+        tr("Take the motif off (it stops sewing)")
+    };
+    // (Different ones, or some without: they can all be taken off.)
+    if mixed.has(Setting::Motif) {
+        fm.row(label, |ui, _| {
+            caption(ui, theme::MIXED);
+            let remove = egui::Button::new(tr("Remove")).small();
+            if ui.add(remove).on_hover_text(remove_tip).clicked() {
+                mixed.set(Setting::Motif, true);
+                pr.motif = None;
+                pr.tile = None;
+                pr.layout = None;
+            }
+        });
+        return;
+    }
     let Some(m) = design::shape_motif(pr) else {
         // A plain fill says nothing of patterns, Advanced or not: there's
         // nothing here to change, and one's made from the Object menu. (A
         // motif fill without its motif sews nothing, so that one says how
         // it gets one.)
         if !pattern {
-            fm.row(label, |ui, _| {
-                caption(
-                    ui,
-                    tr("None. Draw a small line, select it with this shape, and choose Object › Use as Motif."),
-                );
-            });
+            let how = tr("None. Draw a small line, select it with this shape, and choose Object › Use as Motif.");
+            if theme::snug(fm.ui) {
+                // (Said in full, on as many lines as it takes.)
+                fm.wide(|ui| {
+                    caption(ui, how);
+                });
+            } else {
+                fm.row(label, |ui, _| caption(ui, how));
+            }
         }
         return;
     };
     let mut remove = false;
     fm.row(label, |ui, _| {
         // The motif tiled in a little window: what it'll look like.
-        let (r, _) = ui.allocate_exact_size(Vec2::new(120.0, 48.0), Sense::hover());
+        // (Beside the button, where that's one line: as wide as there's room for.)
+        let w = if theme::snug(ui) {
+            (ui.available_width() - theme::small_button_w(ui, tr("Remove"))).clamp(40.0, 120.0)
+        } else {
+            120.0
+        };
+        let (r, _) = ui.allocate_exact_size(Vec2::new(w, 48.0), Sense::hover());
         let p = ui.painter_at(r);
         let pal = pal_ui(ui);
         p.rect_stroke(r, 3.0, Stroke::new(1.0, pal.separator), egui::StrokeKind::Inside);
@@ -10070,11 +13555,7 @@ fn motif_rows(fm: &mut Form, pr: &mut Params, pattern: bool) {
         }
         if ui
             .add(egui::Button::new(tr("Remove")).small())
-            .on_hover_text(if pattern {
-                tr("Back to a plain fill")
-            } else {
-                tr("Take the motif off (it stops sewing)")
-            })
+            .on_hover_text(remove_tip)
             .clicked()
         {
             remove = true;
@@ -10126,43 +13607,66 @@ fn motif_rows(fm: &mut Form, pr: &mut Params, pattern: bool) {
     }
     fm.row(tr("Tile"), |ui, lid| {
         let (mut w, mut h) = pr.tile.unwrap_or((m.w / 10.0, m.h / 10.0));
-        let a = ui
-            .add(crate::units::drag_mm(&mut w, 1.0..=50.0, 0.1))
-            .labelled_by(lid)
+        let many_w = mixed.tile_w_mixed();
+        let many_h = mixed.tile_h_mixed();
+        let many = mixed.has(Setting::Tile);
+        let side = |ui: &mut egui::Ui, v: &mut f64, is_mixed: bool| {
+            if is_mixed {
+                tile_side_mixed(ui, v)
+            } else {
+                let r = theme::number(ui, crate::units::field_mm(ui, v, 1.0..=50.0, 0.1));
+                let set = r.changed();
+                (r, set)
+            }
+        };
+        let (a, a_set) = side(ui, &mut w, many_w);
+        a.labelled_by(lid)
             .on_hover_text(tr("How far apart the copies are, across"));
         ui.label("×");
-        let b = ui
-            .add(crate::units::drag_mm(&mut h, 1.0..=50.0, 0.1))
-            .on_hover_text(tr("How far apart the rows of copies are"));
-        if a.changed() || b.changed() {
+        let (b, b_set) = side(ui, &mut h, many_h);
+        b.on_hover_text(tr("How far apart the rows of copies are"));
+        if a_set {
+            mixed.set_tile_axis(0);
             pr.tile = Some((w, h));
         }
-        if pr.tile.is_some()
+        if b_set {
+            mixed.set_tile_axis(1);
+            pr.tile = Some((w, h));
+        }
+        if (many || pr.tile.is_some())
             && ui
                 .add(egui::Button::new(tr("Fit")).small())
                 .on_hover_text(tr("Copies touching: the tile the motif's own size"))
                 .clicked()
         {
+            mixed.set(Setting::Tile, true);
             pr.tile = None;
         }
     });
     // (`Layout::label` is the library's: translated here.)
-    fm.row(tr("Layout"), |ui, _| {
+    fm.row(tr("Layout"), |ui, lid| {
         let now = pr.layout.unwrap_or_default();
+        let many = mixed.has(Setting::Layout);
+        let shown = if many { theme::MIXED } else { tr(now.label()) };
         egui::ComboBox::from_id_salt("motif-layout")
-            .selected_text(tr(now.label()))
-            .show_ui(ui, |ui| {
+            .selected_text(theme::value_text(ui, shown))
+            .width(ui.available_width().min(ui.spacing().combo_width))
+            .truncate()
+            .show_value(ui, |ui| {
                 for l in zigzag::stitch::motif::Layout::ALL {
-                    if ui.selectable_label(l == now, tr(l.label())).clicked() {
+                    if ui.selectable_label(!many && l == now, tr(l.label())).clicked() {
+                        mixed.set(Setting::Layout, true);
                         pr.layout = (l != Default::default()).then_some(l);
                     }
                 }
-            });
+            })
+            .response
+            .labelled_by(lid);
     });
     for problem in zigzag::stitch::motif::problems(&m, pattern, pr.fill_angle().to_radians()) {
         fm.row("", |ui, _| {
             let warn = pal_ui(ui).warning;
-            callout(ui, warn, Icon::Warning, &problem)
+            theme::callout_brief(ui, problem.clone(), warn, Icon::Warning, &problem)
         });
     }
 }

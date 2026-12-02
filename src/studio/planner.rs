@@ -22,6 +22,11 @@ use zigzag::svg::Shape;
 /// keystroke, each slider step) would stall the UI for that long.
 pub const SLOW_MS: f64 = 12.0;
 
+/// In the Shapes view, where no stitches show (see `shapes_view`), how
+/// long after an edit they're planned, seconds: another edit by then, and
+/// it's that long after that one.
+pub const PAUSE: f64 = 0.4;
+
 struct Job {
     generation: u64,
     name: String,
@@ -53,6 +58,9 @@ pub struct Planner {
     generation: u64,
     /// A request is out and not back yet.
     pub pending: bool,
+    /// `pending`, but not asked for yet: an edit's plan waiting for a
+    /// pause (see [`PAUSE`]), and when that's over, by the window's clock.
+    held: Option<f64>,
     /// The last plan was slow: plan in the background from now on.
     pub slow: bool,
     /// The last plan asked of the worker failed: what's shown (and
@@ -144,13 +152,56 @@ impl Planner {
     pub fn superseded(&mut self) {
         self.generation += 1;
         self.pending = false;
+        self.held = None;
     }
 }
 
 impl Studio {
     /// Plan the stitches for the document as it is now: right away, or (for
     /// a big design) on the worker, the current plan staying until it's done.
+    /// With no stitches on show, it's once editing pauses: until then it's
+    /// as if it were with the worker, so whatever needs the stitches (an
+    /// export, an agent) waits for them or plans them as it would then.
     pub fn plan_changes(&mut self, ctx: &egui::Context) {
+        if self.stitches_can_wait() {
+            // (A plan that's out is of the document before this edit.)
+            self.planner.generation += 1;
+            self.planner.pending = true;
+            self.planner.held = Some(ctx.input(|i| i.time) + PAUSE);
+            self.names = self.doc.object_names();
+            self.dirty = false;
+            return;
+        }
+        self.ask_for_plan(ctx);
+    }
+
+    /// Each frame: ask for the plan that's been waiting for a pause in
+    /// editing, once there's been one, or something needs it.
+    pub(crate) fn tick_held_plan(&mut self, ctx: &egui::Context) {
+        let Some(at) = self.planner.held else { return };
+        let left = at - ctx.input(|i| i.time);
+        if left > 0.0 && self.stitches_can_wait() {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+        } else {
+            self.ask_for_plan(ctx);
+        }
+    }
+
+    /// Don't wait for a pause in editing: the plan's made here if that's
+    /// quick, else asked for in the next frame.
+    pub(crate) fn hurry_plan(&mut self) {
+        if self.planner.held.is_none() {
+            return;
+        }
+        if self.planner.slow {
+            self.planner.held = Some(f64::NEG_INFINITY);
+        } else {
+            self.replan();
+        }
+    }
+
+    fn ask_for_plan(&mut self, ctx: &egui::Context) {
+        self.planner.held = None;
         if !self.planner.slow {
             self.replan();
             return;
@@ -200,15 +251,35 @@ impl Studio {
             return;
         };
         let mut newest = None;
-        while let Ok(d) = rx.try_recv() {
-            if d.generation == self.planner.generation {
-                newest = Some(d);
+        let gone = loop {
+            match rx.try_recv() {
+                Ok(d) if d.generation == self.planner.generation => newest = Some(d),
+                Ok(_) => {}
+                Err(mpsc::TryRecvError::Empty) => break false,
+                Err(mpsc::TryRecvError::Disconnected) => break true,
+            }
+        };
+        if gone {
+            // The worker ended (it can't have, short of running out of
+            // memory): what it was asked for is planned again, by a new
+            // one or here, rather than waited for for good.
+            self.planner.jobs = None;
+            self.planner.done = None;
+            if self.planner.pending {
+                self.planner.pending = false;
+                self.dirty = true;
             }
         }
         let Some(d) = newest else {
             return;
         };
         self.planner.pending = false;
+        // Edited since it was asked for (this frame, before this): it's the
+        // plan of a document that's gone, its objects numbered as that one's
+        // were. The plan asked for next takes its place.
+        if self.dirty {
+            return;
+        }
         self.planner.failed = d.result.is_err();
         let (design, issues) = match d.result {
             Ok(x) => x,
@@ -223,7 +294,6 @@ impl Studio {
         self.follow_plan(was);
         self.plan_ms = d.ms;
         self.planner.took(d.ms);
-        self.planner.pending = false;
         self.replans += 1;
         self.plan_cut = false;
         self.hide_planned_text();
@@ -258,6 +328,34 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         panic!("the worker never answered");
+    }
+
+    #[test]
+    fn a_plan_made_here_puts_an_earlier_failure_behind_it() {
+        let mut h = studio();
+        h.state_mut().planner.failed = true;
+        h.state_mut().replan();
+        assert!(!h.state().planner.failed);
+    }
+
+    #[test]
+    fn another_document_has_nothing_of_the_last_ones_plan() {
+        let mut h = studio();
+        let ctx = h.ctx.clone();
+        let s = h.state_mut();
+        s.planner.slow = true;
+        s.plan_changes(&ctx);
+        assert!(s.planner.pending);
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" viewBox="0 0 20 20"><rect width="9" height="9"/></svg>"#;
+        s.set_document(zigzag::document::Document::from_svg(svg, "t", None).unwrap());
+        assert!(!s.planner.pending && s.design.blocks.is_empty() && s.issues.is_empty());
+        // (What the worker was asked for isn't taken when it comes.)
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            h.run_steps(1);
+        }
+        assert!(h.state().plan_is_current());
+        assert_eq!(h.state().design.per_shape.len(), 1);
     }
 
     #[test]
@@ -298,5 +396,56 @@ mod tests {
             now,
             "the stale result was dropped"
         );
+    }
+
+    /// A design with a lot in it is planned on the worker from the first
+    /// plan: the window isn't held up while it opens, the last document's
+    /// stitches aren't left showing, and the view fits the artwork.
+    #[test]
+    fn a_big_design_is_first_planned_on_the_worker() {
+        let mut h = studio();
+        assert!(h.state().design.stitch_count() > 0, "the badge, planned here");
+        h.state_mut().planner.timed = true;
+        let path = std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/examples/bench-grid.svg"
+        ));
+        let doc = zigzag::document::Document::open(&path).unwrap();
+        h.state_mut().set_document(doc);
+        assert!(h.state().heavy_to_plan());
+        assert_eq!(h.state().design.stitch_count(), 0, "not the badge's stitches");
+        h.run_steps(1);
+        assert!(h.state().planner.pending, "with the worker");
+        wait(&mut h);
+        assert!(h.state().design.stitch_count() > 0, "the plan arrived");
+        assert!(!h.state().dirty);
+        // A small one is still planned here, at once.
+        let small = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="40mm" viewBox="0 0 40 40"><rect x="5" y="5" width="20" height="20" fill="#c0392b"/></svg>"##;
+        let doc = zigzag::document::Document::from_svg(small, "small", None).unwrap();
+        h.state_mut().planner.slow = false;
+        h.state_mut().set_document(doc);
+        assert!(!h.state().heavy_to_plan());
+        h.run_steps(1);
+        assert!(!h.state().planner.pending);
+        assert!(h.state().design.stitch_count() > 0);
+    }
+
+    /// A plan that comes back in the frame of an edit is of the document
+    /// before it: it isn't shown (its objects are numbered as that one's).
+    #[test]
+    fn a_plan_that_arrives_after_an_edit_is_not_taken() {
+        let mut h = studio();
+        h.state_mut().planner.slow = true;
+        h.state_mut().dirty = true;
+        h.run_steps(1);
+        assert!(h.state().planner.pending);
+        // Let it finish, without a frame to take it in; then edit.
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let replans = h.state().replans;
+        h.state_mut().dirty = true;
+        h.state_mut().take_plan();
+        assert_eq!(h.state().replans, replans, "left where it was");
+        wait(&mut h);
+        assert!(!h.state().dirty && h.state().design.stitch_count() > 0);
     }
 }

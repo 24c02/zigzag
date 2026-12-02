@@ -302,7 +302,7 @@ impl Document {
         if !self.xml.contains(CORNERS) {
             return None;
         }
-        let doc = roxmltree::Document::parse(&self.xml).ok()?;
+        let doc = crate::svg::parse_xml(&self.xml).ok()?;
         let by_id = super::elements_by_id(&doc);
         self.kept_corners_in(&by_id, index, m)
     }
@@ -348,7 +348,7 @@ impl Document {
         let Ok(tree) = self.parsed() else {
             return Vec::new();
         };
-        let Ok(doc) = roxmltree::Document::parse(&self.xml) else {
+        let Ok(doc) = crate::svg::parse_xml(&self.xml) else {
             return Vec::new();
         };
         let by_id = super::elements_by_id(&doc);
@@ -413,7 +413,7 @@ impl Document {
         }
         self.sync()?;
         let tree = self.parsed()?;
-        let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+        let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
         let by_id = super::elements_by_id(&doc);
         let uid_to_idx: HashMap<usize, usize> = self
             .shapes
@@ -739,7 +739,7 @@ impl Document {
         let m = self.mm_to_user()?;
         let d = bezier::to_svg_d(&bezier::transform(path, [0.1, 0.0, 0.0, 0.1, 0.0, 0.0]));
         let (id, at) = {
-            let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+            let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
             let behind_id = behind.and_then(|i| self.shapes.get(i)).map(|s| s.id.as_str());
             let mut used: std::collections::HashSet<&str> = std::collections::HashSet::new();
             let mut behind_node = None;
@@ -801,7 +801,14 @@ impl Document {
             .ok_or_else(|| anyhow!("the result has no area"))?;
         self.shapes[i].color = color;
         self.shapes[i].params = params;
-        Ok(i)
+        // Into the SVG at once: the next shape made reads every shape back
+        // from it, and this one would come back black with no settings.
+        let uid = self.shapes[i].uid;
+        self.sync()?;
+        self.shapes
+            .iter()
+            .position(|s| s.uid == uid)
+            .ok_or_else(|| anyhow!("the result has no area"))
     }
 
     pub(super) fn name_of(&self, i: usize) -> String {
@@ -948,7 +955,7 @@ impl Document {
         let mut wanted: Vec<(String, usize, [u8; 3])> = Vec::new();
         let mut writes: Vec<(std::ops::Range<usize>, String)> = Vec::new();
         {
-            let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+            let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
             let by_id = super::elements_by_id(&doc);
             // What `<use>` copies are drawn from: a stroke on one of those
             // would be on every copy, which have no settings of their own.
@@ -1091,7 +1098,7 @@ impl Document {
             shapes_by_id.entry(s.id.as_str()).or_default().push(i);
         }
         let tree = self.parsed()?;
-        let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+        let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
         let by_id = super::elements_by_id(&doc);
         let mut used: std::collections::HashSet<String> =
             by_id.keys().map(|s| (*s).to_string()).collect();
@@ -1560,7 +1567,7 @@ mod tests {
         assert_eq!(i, furthest);
         // And no id, a shape's or a group's, is in the file twice.
         let ids = |d: &Document| -> Vec<String> {
-            let doc = roxmltree::Document::parse(&d.xml).unwrap();
+            let doc = crate::svg::parse_xml(&d.xml).unwrap();
             doc.descendants()
                 .filter_map(|n| n.attribute("id").map(str::to_string))
                 .collect()
@@ -1759,6 +1766,27 @@ mod tests {
             // It survives a save and reload.
             let again = Document::from_svg(&d.to_svg().unwrap(), "t", None).unwrap();
             assert_eq!(again.shapes.len(), 2);
+        }
+    }
+
+    #[test]
+    fn offsetting_several_shapes_keeps_each_ones_thread() {
+        let mut d = Document::from_svg(SQUARES, "t", None).unwrap();
+        let fills: Vec<usize> = (0..d.shapes.len())
+            .filter(|&i| matches!(d.shapes[i].geometry, Geometry::Fill { .. }))
+            .collect();
+        assert!(fills.len() >= 2);
+        let colors: Vec<[u8; 3]> = fills.iter().map(|&i| d.shapes[i].color).collect();
+        assert_ne!(colors[0], colors[1]);
+        let new = d.offset_path(&fills, 10.0).unwrap();
+        assert_eq!(new.len(), fills.len());
+        for (n, c) in new.iter().zip(&colors) {
+            assert_eq!(d.shapes[*n].color, *c);
+        }
+        // And in the file, not only here.
+        let again = Document::from_svg(&d.to_svg().unwrap(), "t", None).unwrap();
+        for c in &colors {
+            assert_eq!(again.shapes.iter().filter(|s| s.color == *c).count(), 2);
         }
     }
 

@@ -1,13 +1,108 @@
 # Changelog
 
-## Unreleased
+## 0.1.16 — 2026-12-01
 
-- Import a reference image beneath stitches as a dimmed backdrop. Select, move and
-  scale it with the normal tools, undo edits, and hide or lock it in Layers.
-  Embedded SVG images render too. Images stay in local SVG files and are
-  left out of shares and cloud uploads. Local recovery keeps images and save
-  paths, writing each source once. Cloud downloads keep local images in place,
-  and conflict copies retain them. Reference edits do not replan stitches.
+- A Shapes view, beside Thread and Stitch Lines in the status bar (and
+  View › Shapes), for designing: each object is a flat shape in its
+  thread color, on your fabric. An edit shows at once, however long its
+  stitches take, and they're updated once you pause; an export, the
+  Skitch window or an agent doesn't wait for the pause. It doesn't show
+  what only stitches do, so check Thread before you sew. Thread is still
+  what ZigZag opens in.
+- File › Import Reference Image… puts a picture under the stitches to
+  trace over: in the middle of the hoop, locked and dimmed, and never
+  sewn. Its row in Layers sets its opacity, hides it or unlocks it, and
+  pictures embedded in an SVG are shown the same way. Images stay in
+  your file, and are left out of shares and cloud uploads. Thanks to
+  wesleydanieell ([#60](https://github.com/simpsoka/zigzag/pull/60)).
+- The Type on a Path tool, with Type in the tool strip: click a path, or
+  a shape's edge, and type. Brackets at the text's start and end set
+  where on the path it begins and ends, and the one in the middle slides
+  it along or flips it. The Type tool puts text along an open line you
+  click. Deleting the text deletes its path too. It replaces Arc Over
+  and Arc Under; text on an arc stays as it is.
+- Kern, in the Lettering panel, goes by the cursor: click between two
+  letters to set the space between them, or select several. The panel no
+  longer has Scale or Case: stretched text has its Width there, with
+  Reset, and Type › Change Case sets its case.
+- With several objects selected, a change in the Stitch panel applies to
+  all of them with the same stitch type, and so does the Angle tool. A
+  setting they don't share shows a question mark, and whatever you set
+  it to is for all of them. With different stitch types selected, a
+  Multiple tile takes the place of settings they don't share. Thanks to
+  rem-code-s for the report
+  ([#56](https://github.com/simpsoka/zigzag/issues/56)).
+- Click an object's stitch type in Layers or Sequence to pick another
+  from a small bar.
+- Panels fit themselves to their dock as you make it narrower: each
+  setting stays on one line, lengths leave off their unit, and narrower
+  still, numbers and menus are underlined text to click. In the Compact
+  layout, or a narrow panel, a row of Layers or Sequence keeps its eye,
+  lock and stitch type in a menu, so its name has the room. More, at the
+  bottom of the Stitch and Document panels, opens the settings they
+  leave out, and stays as you leave it.
+- Preview a design on fabric: click the swatch next to Preview on's
+  color in the Document panel for a library of 17 fabrics, tinted with
+  that color. It's saved with the design and never changes the stitches.
+- Four more fabrics to sew on: Light woven, Performance knit, Towel and
+  high pile, and Leather and vinyl, each with its own density, stitch
+  length, pull compensation and underlay.
+- A fill's underlay can be picked, as a satin's can: an edge walk, rows,
+  both or neither. Automatic is what the fabric needs, as before.
+- A shape set to Satin that's too wide to be one (over 8 mm) is still
+  filled, but now says so, in the Stitch panel, on its row in Layers and
+  in Issues. A narrow fill is said to look cleaner as satin only where
+  it would.
+- A connection clicked on the canvas stays in hand while you use the
+  panels, and both the objects it goes between are marked in Layers and
+  Sequence. Turning off Run to Next takes a route drawn on the canvas
+  with it. After the last object in a thread there's no longer a cut or
+  a stop to set.
+- The Agent panel's agent no longer goes round and round on a problem it
+  can't fix: one that outlasts its fixes it's told to leave, and to say
+  so. Its turn has a time limit (asked to finish at 5 minutes, to wrap
+  up at 10, stopped 5 minutes later), with Keep Going for 10 minutes
+  more. Its changes are kept.
+- AI features can be turned off, in Settings › General or the Agent
+  panel's menu: the panel, its commands, comments on the canvas, Fix and
+  the server agents connect to all go, and come back as they were.
+- Faster: opening a big design, or one with lettering, shows the artwork
+  at once and the stitches when they're ready; a design of many traced
+  shapes set to Satin that took over a minute to plan takes a few
+  seconds, with the same stitches; and zoomed in, jump lines and
+  outlines are only drawn where they show.
+- Saving a design replaces the file only once the new one is whole on
+  disk: a crash, a full disk or a drive pulled part-way left the design
+  cut short. Settings, machines, palettes and the panel layout are
+  written the same way. Unsaved changes made just before Simplify, Round
+  Corners or Rotate was opened are kept through a quit.
+- Updates are only installed if they're signed with a Developer ID that
+  Apple issued to ZigZag's developer, and a download that stops arriving
+  is given up and tried again later.
+- Connecting to the Skitch always comes to an end: after about 40
+  seconds without an answer its window says why, with Try Again, and one
+  that stops answering is taken as lost after 10 seconds. The status bar
+  says less of a Skitch that's at rest.
+- A satin shape or letter is cut into the same columns every time: they
+  could depend on what had been planned before it, so a design could sew
+  a little differently in the studio than from a freshly opened file.
+  Some are now cut a little differently than in 0.1.15, and sew as
+  cleanly as before.
+- An SVG that begins with a `<!DOCTYPE>` line opens, as Illustrator's
+  Save As SVG and older Inkscape write.
+- Fixes: Offset Path and Outline Stroke on several objects keep each
+  one's thread and settings; Delete from a layer's right-click menu no
+  longer closes ZigZag; the Transform panel's Rotate turns the selection
+  once; selecting an object no longer resizes or moves it; a palette's
+  new name is kept; Undo still goes back one step after Smooth, Path
+  Eraser, Join or Clean Up can't change a path; a design exported from a
+  share link ties off before a jump left uncut; a text's rows no longer
+  answer for each other when Layers and Sequence both show (thanks to
+  wesleydanieell, [#59](https://github.com/simpsoka/zigzag/pull/59));
+  and design files with absurd sizes in their settings can't hang ZigZag.
+
+[Full release notes](packaging/releases/0.1.16.md)
+· [Downloads](https://github.com/simpsoka/zigzag/releases/tag/v0.1.16)
 
 ## 0.1.15 — 2026-11-29
 

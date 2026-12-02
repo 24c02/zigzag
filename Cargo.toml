@@ -1,6 +1,6 @@
 [package]
 name = "zigzag"
-version = "0.1.15"
+version = "0.1.16"
 edition = "2024"
 rust-version = "1.95"
 description = "Fast SVG-to-embroidery pipeline (PES, DST, Brother PEN) with direct Brother Skitch (PP1) upload"
@@ -124,3 +124,8 @@ egui_kittest = "0.37"
 # (The system's fonts in tests, as eframe's `system_fonts` gives the app:
 # Japanese, Chinese and Korean text is measured as it's drawn.)
 egui_system_font_provider = "0.37"
+
+# Dependencies optimized in debug builds and tests: they're built once, and
+# text layout, font loading and rendering run many times faster.
+[profile.dev.package."*"]
+opt-level = 3

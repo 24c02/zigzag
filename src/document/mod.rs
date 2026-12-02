@@ -73,6 +73,9 @@ pub struct Settings {
     pub over_sewn: bool,
     /// The fabric's color, for previewing the stitches on it.
     pub cloth: [u8; 3],
+    /// The fabric the preview shows, in that color (none: plain color).
+    /// Only a picture: `fabric` is what changes the stitches.
+    pub cloth_look: Option<crate::cloth::Cloth>,
     /// The machine the design is set up for: the id of a profile
     /// ([`crate::machine::profile`]), kept as a label. What the machine
     /// decides (the hoop) is in the settings themselves, so a design reads
@@ -156,6 +159,7 @@ impl Default for Settings {
             blend_mm: 0.0,
             over_sewn: false,
             cloth: DEFAULT_CLOTH,
+            cloth_look: None,
             machine: None,
             min_stitch_mm: DEFAULT_MIN_STITCH_MM,
             lock: Lock::default(),
@@ -188,6 +192,7 @@ impl Settings {
                         s.cloth = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
                     }
                 }
+                "look" => s.cloth_look = crate::cloth::Cloth::by_name(v),
                 "machine" if crate::machine::profile::is_id(v) => s.machine = Some(v.into()),
                 "minst" => {
                     if let Some(m) = v.parse::<f64>().ok().filter(|m| m.is_finite()) {
@@ -230,6 +235,9 @@ impl Settings {
         if self.cloth != DEFAULT_CLOTH {
             let [r, g, b] = self.cloth;
             s.push_str(&format!(" cloth={r:02x}{g:02x}{b:02x}"));
+        }
+        if let Some(look) = self.cloth_look {
+            s.push_str(&format!(" look={}", look.name()));
         }
         if let Some(m) = self
             .machine
@@ -440,7 +448,7 @@ impl Document {
         d.import(&HashMap::new())?;
         let mut b = svg::shapes_bounds(&d.shapes);
         if b.is_empty() && !d.references.is_empty() {
-            let xml = roxmltree::Document::parse(&d.xml)?;
+            let xml = crate::svg::parse_xml(&d.xml)?;
             if hoop_canvas(xml.root_element()).is_some() {
                 // Like a new document: the native hoop's center is its origin,
                 // not the center of a moved reference. Reopening must not undo a move.
@@ -582,7 +590,7 @@ impl Document {
     /// has them) with the text it's named on: all that's inside the `text`,
     /// `tspan` or `textPath` naming it. One read of the SVG for them all.
     pub fn lettering_texts(&self) -> Vec<(String, String)> {
-        match roxmltree::Document::parse(&self.xml) {
+        match crate::svg::parse_xml(&self.xml) {
             Ok(doc) => crate::svg::named_fonts(&doc),
             Err(_) => Vec::new(),
         }
@@ -698,7 +706,7 @@ impl Document {
         } else {
             std::borrow::Cow::Owned(references::restore(&self.xml, &self.references)?)
         };
-        std::fs::write(&path, xml.as_bytes())
+        crate::safe_write::write(&path, xml.as_bytes())
             .with_context(|| format!("writing {}", path.display()))?;
         if self.path.as_deref() != Some(path.as_path()) {
             self.name = path
@@ -757,7 +765,7 @@ impl Document {
         if !unstroke.is_empty() {
             let mut writes = Vec::new();
             {
-                let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+                let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
                 let by_id = elements_by_id(&doc);
                 for id in &unstroke {
                     if let Some(w) = by_id
@@ -781,7 +789,7 @@ impl Document {
         if whole.is_empty() {
             return Ok(());
         }
-        let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+        let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
         let mut ranges = Vec::with_capacity(whole.len());
         let mut found: HashSet<&str> = HashSet::new();
         for n in doc.descendants().filter(|n| n.is_element()) {
@@ -831,7 +839,7 @@ impl Document {
             preserve_text: true,
             ..Default::default()
         });
-        let ndoc = roxmltree::Document::parse(&normalized).context("normalizing the added SVG")?;
+        let ndoc = crate::svg::parse_xml(&normalized).context("normalizing the added SVG")?;
         let root = ndoc.root_element();
         let inner_start = root
             .first_child()
@@ -1101,7 +1109,7 @@ impl Document {
 
     /// Serialize: ids rewritten from current settings. Returns old id → new id.
     fn render_xml(&self) -> Result<(String, HashMap<String, String>)> {
-        let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+        let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
         // Sewing order is only written when it differs from document order.
         let doc_order: Vec<(String, Part)> = {
             let pos: HashMap<&str, usize> = doc
@@ -1596,7 +1604,7 @@ pub(super) fn translate(shapes: &mut [Shape], d: P) {
 }
 
 fn root_settings(xml: &str) -> Settings {
-    roxmltree::Document::parse(xml)
+    crate::svg::parse_xml(xml)
         .ok()
         .and_then(|d| {
             let root = d.root_element();
@@ -1608,10 +1616,23 @@ fn root_settings(xml: &str) -> Settings {
 }
 
 fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+    // (Once through, and not at all for most: an embedded picture is tens
+    // of megabytes with nothing in it to escape.)
+    let Some(first) = s.find(['&', '"', '<', '>']) else {
+        return s.to_owned();
+    };
+    let mut out = String::with_capacity(s.len() + 16);
+    out.push_str(&s[..first]);
+    for c in s[first..].chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 impl Document {
@@ -1643,7 +1664,7 @@ impl Document {
         // (A line break kept as one: a bare one in an attribute reads back
         // as a space.)
         let value = xml_escape(prompt).replace('\n', "&#10;");
-        let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+        let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
         let by_id = elements_by_id(&doc);
         let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
         for id in &ids {
@@ -1674,7 +1695,7 @@ impl Document {
 /// after it, so none is the id of something an earlier session left in
 /// the file: two things with one id are told apart by neither.
 fn highest_numbered_id(xml: &str) -> usize {
-    let Ok(doc) = roxmltree::Document::parse(xml) else {
+    let Ok(doc) = crate::svg::parse_xml(xml) else {
         return 0;
     };
     doc.descendants()
@@ -1722,7 +1743,7 @@ fn placed_group_id(name: &str) -> String {
 /// `xml` with the group `id` named `name` (its [`GROUP_NAME_ATTR`] set,
 /// or replaced).
 fn with_group_name(xml: &str, id: &str, name: &str) -> Result<String> {
-    let doc = roxmltree::Document::parse(xml).context("parsing document")?;
+    let doc = crate::svg::parse_xml(xml).context("parsing document")?;
     let g = doc
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "g" && n.attribute("id") == Some(id))
@@ -1745,7 +1766,7 @@ fn with_group_name(xml: &str, id: &str, name: &str) -> Result<String> {
 /// Give every drawable element a unique id: `tl-N` for a missing one, a
 /// `_#N` suffix on a repeat.
 fn prepare_ids(xml: &str, counter: &mut usize) -> Result<(String, usize)> {
-    let doc = roxmltree::Document::parse(xml).context("parsing SVG")?;
+    let doc = crate::svg::parse_xml(xml).context("parsing SVG")?;
     let mut seen: HashSet<String> = HashSet::new();
     let all_ids: HashSet<&str> = doc
         .descendants()
@@ -1893,6 +1914,27 @@ mod tests {
             .iter()
             .find(|s| svg::name_words(&s.id).join(" ") == words)
             .unwrap()
+    }
+
+    #[test]
+    fn a_file_with_a_doctype_opens_and_is_edited() {
+        // As Illustrator's "Save As SVG" writes it, entities and all.
+        let svg = r##"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [
+  <!ENTITY ns_extend "http://ns.adobe.com/Extensibility/1.0/">
+]>
+<svg version="1.1" xmlns:x="&ns_extend;" xmlns="http://www.w3.org/2000/svg" width="40mm" height="40mm" viewBox="0 0 40 40">
+  <rect id="a" x="5" y="5" width="10" height="10" fill="#c00"/>
+  <rect id="b" x="20" y="20" width="10" height="10" fill="#00c"/>
+</svg>"##;
+        let mut d = Document::from_svg(svg, "t", None).unwrap();
+        assert_eq!(d.shapes.len(), 2);
+        // Each edit parses the document again, the line still in it.
+        d.transform(&[0], [1.0, 0.0, 0.0, 1.0, 1.0, 0.0]).unwrap();
+        d.delete_many(&[1]).unwrap();
+        let saved = d.to_svg().unwrap();
+        assert!(saved.contains("<!DOCTYPE"));
+        assert_eq!(Document::from_svg(&saved, "t", None).unwrap().shapes.len(), 1);
     }
 
     #[test]
@@ -2751,6 +2793,37 @@ mod tests {
         assert!(out.contains("cloth=1a2b3c"), "{out}");
         let back = Document::from_svg(&out, "t", None).unwrap();
         assert_eq!(back.settings.cloth, [0x1a, 0x2b, 0x3c]);
+    }
+
+    #[test]
+    fn preview_fabric_is_saved_and_never_changes_the_stitches() {
+        const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30" data-zigzag="fabric=knit overlaps=1 hat=0 hoop=100x100 blend=5 cloth=1a2b3c">
+            <rect x="2" y="2" width="20" height="20" fill="#c00000"/>
+            <path d="M30 5 h20" stroke="#0000c0" stroke-width="3" fill="none"/>
+        </svg>"##;
+        // A file from before there were preview fabrics: plain color, and
+        // written back without one.
+        let mut d = Document::from_svg(SVG, "t", None).unwrap();
+        assert_eq!(d.settings.cloth_look, None);
+        assert!(!d.to_svg().unwrap().contains("look="));
+        let files = |d: &Document| {
+            let plan = d.plan();
+            (crate::formats::dst::write_dst(&plan), crate::formats::pes::write_pes(&plan))
+        };
+        let (opt, plain) = (d.plan_options(), files(&d));
+        for look in crate::cloth::Cloth::ALL {
+            d.settings.cloth_look = Some(look);
+            assert_eq!(format!("{:?}", d.plan_options()), format!("{opt:?}"));
+            assert!(files(&d) == plain, "{look:?} changed the machine files");
+            let out = d.to_svg().unwrap();
+            let back = Document::from_svg(&out, "t", None).unwrap();
+            assert_eq!(back.settings, d.settings, "{out}");
+            assert_eq!(back.settings.fabric, "knit", "the stitches' fabric is its own setting");
+        }
+        // One a newer ZigZag added: plain color, the rest still read.
+        let newer = SVG.replace("cloth=1a2b3c", "look=moonsilk cloth=1a2b3c");
+        let d = Document::from_svg(&newer, "t", None).unwrap();
+        assert_eq!((d.settings.cloth_look, d.settings.cloth), (None, [0x1a, 0x2b, 0x3c]));
     }
 
     #[test]

@@ -253,6 +253,71 @@ pub fn reference_point(b: &Bounds, r: (i8, i8)) -> P {
 /// The width of the Transform panel's X, Y, W and H fields.
 const FIELD_W: f32 = 88.0;
 
+/// How the Transform panel's X, Y, W and H go two to a line with an icon
+/// after them.
+#[derive(Clone, Copy, Debug)]
+struct FieldFit {
+    /// How wide each of them is, whatever it says.
+    w: f32,
+    /// The space between them, and before the icon.
+    gap: f32,
+    /// With their units.
+    unit: bool,
+    /// What's between the letter and the number.
+    before: &'static str,
+    /// The room at each side of what a field says, and how big that is
+    /// beside a field's usual.
+    pad: f32,
+    scale: f32,
+}
+
+impl FieldFit {
+    /// For `values` (mm), in the rest of the line. The icon's room comes
+    /// first, and the fields share what's left, so it's never put on a
+    /// line of its own. Where the longest of what they say doesn't fit
+    /// its field, they have less room round it, then go without their
+    /// units, then have hardly any room round it, and then are smaller.
+    fn of(ui: &egui::Ui, values: [f64; 4], units: bool) -> FieldFit {
+        use crate::theme::{PANEL_ICON, space};
+        let style = ui.style();
+        let font = style.drag_value_text_style.resolve(style);
+        let longest = |before: &str, after: &str| {
+            ["X", "Y", tr("W"), tr("H")]
+                .into_iter()
+                .zip(values)
+                .map(|(name, v)| {
+                    let text = format!("{name}{before}{}{after}", crate::units::field_text(v));
+                    let galley = ui.painter().layout_no_wrap(text, font.clone(), Color32::WHITE);
+                    galley.size().x.ceil()
+                })
+                .fold(0.0, f32::max)
+        };
+        let share = |gap: f32| {
+            ((ui.available_width() - PANEL_ICON - 2.0 * gap) / 2.0).floor().max(20.0)
+        };
+        let usual = ui.spacing().item_spacing.x;
+        let pad = ui.spacing().button_padding.x;
+        if units {
+            let unit = format!(" {}", crate::units::current().suffix());
+            for (before, gap, pad) in [("  ", usual, pad), (" ", space::XS, 5.0)] {
+                let needs = longest(before, &unit) + 2.0 * pad + 1.0;
+                let room = share(gap);
+                if needs <= room {
+                    let w = needs.max(FIELD_W).min(room);
+                    return FieldFit { w, gap, unit: true, before, pad, scale: 1.0 };
+                }
+            }
+        }
+        let gap = space::XS;
+        let room = share(gap);
+        let text = longest(" ", "");
+        let pad = [5.0, 2.0].into_iter().find(|p| text + 2.0 * p + 1.0 <= room).unwrap_or(2.0);
+        let scale = ((room - 2.0 * pad - 1.0) / text.max(1.0)).min(1.0);
+        let w = (text + 2.0 * pad + 1.0).max(FIELD_W).min(room);
+        FieldFit { w, gap, unit: false, before: " ", pad, scale }
+    }
+}
+
 /// Illustrator's reference point locator: nine squares, the chosen one
 /// filled. Returns a newly clicked point.
 fn reference_locator(ui: &mut egui::Ui, current: (i8, i8)) -> Option<(i8, i8)> {
@@ -1720,8 +1785,12 @@ impl Studio {
             return;
         }
         // (A shape's outline goes with it: named for the shapes alone.)
-        let label = self.selection_label(self.subjects().len() + images.len());
-        let idx = self.doc.with_outlines(&idx);
+        let count = self.subjects().len() + images.len();
+        let label = self.selection_label(count);
+        let mut idx = self.doc.with_outlines(&idx);
+        // (And the paths its text was on, left with nothing on them.)
+        let paths = self.doc.paths_left_by(&idx);
+        idx.extend(&paths);
         match self.structural(|d| {
             if !idx.is_empty() {
                 d.delete_many(&idx)?;
@@ -1731,6 +1800,9 @@ impl Studio {
             }
             Ok(())
         }) {
+            Ok(()) if count == 1 && !paths.is_empty() => {
+                self.status = tr!("Deleted {object}, with the path it was on.", object = label)
+            }
             Ok(()) => self.status = tr!("Deleted {object}.", object = label),
             Err(e) => self.status = tr!("Couldn't delete: {error}", error = format!("{e:#}")),
         }
@@ -1968,6 +2040,7 @@ impl Studio {
     /// Update the live preview for pointer at `p`.
     pub fn update_drag(&mut self, p: P, mods: DragMods) {
         let lock = self.layout.lock_aspect;
+        let shapes = self.shows_shapes();
         let Some(drag) = &mut self.drag else { return };
         let mut guides = Vec::new();
         let b0 = drag.bounds;
@@ -2141,8 +2214,9 @@ impl Studio {
         // The stitches of what's carried are drawn through the transform a
         // block at a time: any that share a block with stitches staying
         // put (one thread, sewn one after another) get blocks of their own
-        // on show, or they'd stay where they were until the drop.
-        if !drag.indices.is_empty() && !drag.split && m != IDENTITY {
+        // on show, or they'd stay where they were until the drop. (In the
+        // Shapes view no stitches show.)
+        if !drag.indices.is_empty() && !drag.split && m != IDENTITY && !shapes {
             drag.split = true;
             if self.design.per_shape.len() == self.doc.shapes.len() {
                 let removed = !self.plan_cut && !self.planner.pending && !self.dirty
@@ -2226,7 +2300,7 @@ impl Studio {
             if drag.tool {
                 self.keep_last_fixed();
             }
-            if self.planner.slow {
+            if self.planner.slow || self.stitches_can_wait() {
                 // A big design's new plan comes from the worker a moment
                 // later: until then the stitches as planned follow the
                 // objects, rather than jumping back to where they were.
@@ -2244,7 +2318,8 @@ impl Studio {
     /// started (a flicker each time something is let go of). Only where
     /// planning is quick: a big design's plan is the worker's to make.
     pub(crate) fn plan_after_gesture(&mut self) {
-        if self.dirty && !self.planner.slow {
+        // (Nor in the Shapes view, where no stitches show.)
+        if self.dirty && !self.planner.slow && !self.stitches_can_wait() {
             self.replan();
         }
     }
@@ -2281,14 +2356,19 @@ impl Studio {
 
     // ------------------------------------------------------------ panel
 
-    /// Position, size, rotation and mirror for the selection (Transform panel).
-    pub fn layout_panel(&mut self, ui: &mut egui::Ui) {
+    /// Position, size, rotation and mirror for the selection (Transform
+    /// panel), `how` saying what becomes of what few designs need. Whether
+    /// any of it folds away.
+    pub fn layout_panel(&mut self, ui: &mut egui::Ui, how: crate::theme::Advanced) -> bool {
         use crate::icons::Icon;
-        use crate::theme::{PANEL_ICON, icon_button, panel_form};
+        use crate::theme::{Advanced, PANEL_ICON, advanced_form, basic_form, icon_button};
         let b = self.selection_bounds();
         if b.is_empty() {
-            return;
+            return false;
         }
+        let uids: Vec<usize> =
+            self.sel_indices().into_iter().map(|i| self.doc.shapes[i].uid).collect();
+        let of = (self.active_tab(), uids);
         let refp = self.layout.reference;
         let rp = reference_point(&b, refp);
         let now = [
@@ -2302,19 +2382,71 @@ impl Studio {
         let mut interacting = false;
         let lock = self.layout.lock_aspect;
         let mut toggle_lock = false;
-        let field = |ui: &mut egui::Ui, label: &str, v: &mut f64, min: f64| {
-            // (All four as wide, so W and H line up under X and Y.)
-            let size = Vec2::new(FIELD_W, ui.spacing().interact_size.y);
-            let r = ui.add(
-                crate::units::drag_mm(v, min..=500.0, 0.1)
-                    .prefix(format!("{label}  "))
-                    .min_size(size),
+        // In a narrow panel: X and W in the labels' column, Y and H in the
+        // values', and the button after them at the panel's edge.
+        let narrow = crate::theme::narrow(ui);
+        // Otherwise, see `FieldFit`. (Without their units wherever rows
+        // keep to one line, though other lengths still have theirs there:
+        // these are two to a line.)
+        let snug = crate::theme::snug(ui);
+        let shown = f;
+        let fit_fields = |ui: &mut egui::Ui| {
+            let fit = (!narrow).then(|| FieldFit::of(ui, shown, !snug));
+            if let Some(fit) = fit {
+                ui.spacing_mut().item_spacing.x = fit.gap;
+            }
+            fit
+        };
+        let first_w = crate::theme::narrow_label_w(ui);
+        let second_w =
+            ui.available_width() - first_w - PANEL_ICON - 2.0 * crate::theme::space::XS;
+        let field = |ui: &mut egui::Ui, label: &str, v: &mut f64, min: f64, w: f32, fit: Option<FieldFit>| {
+            // (In a place that's as wide as it's to be, whatever it says,
+            // and as tall as the icon after them, so they're level. What's
+            // typed in it scrolls in it.)
+            let w = fit.map_or(w, |fit| fit.w);
+            let line = ui.spacing().interact_size.y;
+            let (place, _) = ui.allocate_exact_size(Vec2::new(w, PANEL_ICON), egui::Sense::hover());
+            let mut ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt(label)
+                    .max_rect(place)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
+            let range = min..=500.0;
+            let r = if let Some(fit) = fit {
+                ui.spacing_mut().button_padding.x = fit.pad;
+                if fit.scale < 1.0 {
+                    let style = ui.style();
+                    let mut font = style.drag_value_text_style.resolve(style);
+                    font.size *= fit.scale;
+                    ui.style_mut().override_font_id = Some(font);
+                }
+                // (The range is for what's typed or dragged to. What the
+                // selection already is stays as it is: a line thinner than
+                // the least, or artwork wider than the most, isn't resized
+                // by being selected.)
+                let amount = if fit.unit {
+                    crate::units::drag_mm(v, range, 0.1)
+                } else {
+                    crate::units::drag_mm_bare(v, range, 0.1)
+                }
+                .clamp_existing_to_range(false);
+                let before = format!("{label}{}", fit.before);
+                let size = Vec2::new(w, line);
+                ui.add(amount.prefix(before).min_size(size).clip_text(true))
+            } else {
+                let amount = crate::units::drag_mm_bare(v, range, 0.1)
+                    .clamp_existing_to_range(false)
+                    .clip_text(true);
+                crate::theme::named_number(&mut ui, w, label, amount)
+            };
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::SpinButton, true, label));
+            let escaped = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
             (
-                r.changed(),
+                r.changed() && !escaped,
                 r.dragged() || r.has_focus(),
-                r.drag_stopped() || r.lost_focus(),
+                !escaped && (r.drag_stopped() || r.lost_focus()),
             )
         };
         let c = b.center();
@@ -2323,123 +2455,185 @@ impl Studio {
         let mut rotate: Option<f64> = None;
         let mut flip: Option<(f64, f64)> = None;
         let mut center = false;
-        panel_form(ui, "transform-form", |fm| {
-            // The fields first, in line with the labels; after them the
-            // reference point, over the proportions lock.
-            let (x, y) = fm.row(tr("Position"), |ui, _| {
-                let xy = (
-                    field(ui, "X", &mut f[0], -500.0),
-                    field(ui, "Y", &mut f[1], -500.0),
-                );
-                if let Some(r) = reference_locator(ui, refp) {
-                    new_ref = Some(r);
+        let mut duplicate = false;
+        let mut fit = false;
+        let hoop = |ui: &mut egui::Ui, center: &mut bool, fit: &mut bool| {
+            *center |=
+                icon_button(ui, Icon::Target, tr("Center in Hoop"), false, PANEL_ICON).clicked();
+            *fit |= icon_button(ui, Icon::ZoomFit, tr("Fit to Hoop"), false, PANEL_ICON).clicked();
+        };
+        // (All five icons don't fit in a narrow panel's values' column, and
+        // in the Compact layout Flip's are put away.)
+        let hoop_row = narrow || crate::theme::compact(ui.ctx());
+        let has_images = !self.selected_images().is_empty();
+        let several = !has_images && self.subjects().len() >= 2;
+        let mut rows = |fm: &mut crate::theme::Form| {
+            if fm.basic() {
+                // The fields first, in line with the labels; after them the
+                // reference point, over the proportions lock.
+                let (x, y) = fm.columns(tr("Position"), |ui| {
+                    let fit = fit_fields(ui);
+                    let xy = (
+                        field(ui, "X", &mut f[0], -500.0, first_w, fit),
+                        field(ui, "Y", &mut f[1], -500.0, second_w, fit),
+                    );
+                    if let Some(r) = reference_locator(ui, refp) {
+                        new_ref = Some(r);
+                    }
+                    xy
+                });
+                let (old_w, old_h) = (f[2], f[3]);
+                let (w, h) = fm.columns(tr("Size"), |ui| {
+                    // (Width and height, by their first letters.)
+                    let fit = fit_fields(ui);
+                    let w = field(ui, tr("W"), &mut f[2], 0.5, first_w, fit);
+                    let h = field(ui, tr("H"), &mut f[3], 0.5, second_w, fit);
+                    if icon_button(
+                        ui,
+                        Icon::Link,
+                        if lock {
+                            tr("Proportions locked")
+                        } else {
+                            tr("Keep proportions")
+                        },
+                        lock,
+                        PANEL_ICON,
+                    )
+                    .clicked()
+                    {
+                        toggle_lock = true;
+                    }
+                    (w, h)
+                });
+                if lock {
+                    if w.0 && old_w > 0.0 {
+                        f[3] = old_h * f[2] / old_w;
+                    } else if h.0 && old_h > 0.0 {
+                        f[2] = old_w * f[3] / old_h;
+                    }
                 }
-                xy
-            });
-            let (old_w, old_h) = (f[2], f[3]);
-            let (w, h) = fm.row(tr("Size"), |ui, _| {
-                // (Width and height, by their first letters.)
-                let w = field(ui, tr("W"), &mut f[2], 0.5);
-                let h = field(ui, tr("H"), &mut f[3], 0.5);
-                if icon_button(
-                    ui,
-                    Icon::Link,
-                    if lock {
-                        tr("Proportions locked")
-                    } else {
-                        tr("Keep proportions")
-                    },
-                    lock,
-                    PANEL_ICON,
-                )
-                .clicked()
-                {
-                    toggle_lock = true;
+                for (changed, active, done) in [x, y, w, h] {
+                    interacting |= active;
+                    if done || (changed && !active) {
+                        commit = Some(f);
+                    }
                 }
-                (w, h)
-            });
-            if lock {
-                if w.0 && old_w > 0.0 {
-                    f[3] = old_h * f[2] / old_w;
-                } else if h.0 && old_h > 0.0 {
-                    f[2] = old_w * f[3] / old_h;
-                }
-            }
-            for (changed, active, done) in [x, y, w, h] {
-                interacting |= active;
-                if done || (changed && !active) {
-                    commit = Some(f);
-                }
-            }
-            fm.row(tr("Rotate"), |ui, _| {
-                let r = ui.add(
-                    egui::DragValue::new(&mut self.layout.rotate_by)
+                // (Where it is and its size, then what's done to it.)
+                fm.narrow_break();
+                fm.row(tr("Rotate"), |ui, _| {
+                    // (Apply's a tick where there's less room. In a narrow panel,
+                    // smaller buttons, and
+                    // the angle always as wide: they stay put as it changes.)
+                    let size = if narrow { 22.0 } else { PANEL_ICON };
+                    if narrow {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                    }
+                    let angle = egui::DragValue::new(&mut self.layout.rotate_by)
                         .speed(1.0)
                         .range(-180.0..=180.0)
-                        .suffix("°"),
-                );
-                r.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::SpinButton, true, tr("Rotation angle"))
+                        .suffix("°");
+                    let r = if narrow {
+                        crate::theme::named_number(ui, 36.0, "", angle)
+                    } else {
+                        ui.add(angle)
+                    };
+                    r.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::SpinButton, true, tr("Rotation angle"))
+                    });
+                    let apply = if snug {
+                        icon_button(ui, Icon::Check, tr("Apply"), false, size)
+                    } else {
+                        ui.add(egui::Button::new(tr("Apply")).small())
+                    };
+                    // (On Enter or Apply, once: leaving the field another way
+                    // (Tab, a click elsewhere, Escape) turns nothing, and a
+                    // click on Apply from the field isn't both.)
+                    let entered = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if (entered || apply.clicked()) && self.layout.rotate_by != 0.0 {
+                        rotate = Some(self.layout.rotate_by);
+                    }
+                    if icon_button(ui, Icon::RotateLeft, tr("Rotate Left 90°"), false, size).clicked() {
+                        rotate = Some(-90.0);
+                    }
+                    if icon_button(ui, Icon::RotateRight, tr("Rotate Right 90°"), false, size).clicked() {
+                        rotate = Some(90.0);
+                    }
                 });
-                if (r.lost_focus() || ui.add(egui::Button::new(tr("Apply")).small()).clicked())
-                    && self.layout.rotate_by != 0.0
-                {
-                    rotate = Some(self.layout.rotate_by);
-                }
-                if icon_button(ui, Icon::RotateLeft, tr("Rotate Left 90°"), false, PANEL_ICON).clicked()
-                {
-                    rotate = Some(-90.0);
-                }
-                if icon_button(ui, Icon::RotateRight, tr("Rotate Right 90°"), false, PANEL_ICON)
-                    .clicked()
-                {
-                    rotate = Some(90.0);
-                }
-            });
-            fm.row(tr("Flip"), |ui, _| {
-                if icon_button(ui, Icon::FlipH, tr("Flip Horizontal"), false, PANEL_ICON).clicked() {
-                    flip = Some((-1.0, 1.0));
-                }
-                if icon_button(ui, Icon::FlipV, tr("Flip Vertical"), false, PANEL_ICON).clicked() {
-                    flip = Some((1.0, -1.0));
-                }
-                ui.add_space(8.0);
-                if icon_button(ui, Icon::Target, tr("Center in Hoop"), false, PANEL_ICON).clicked() {
-                    center = true;
-                }
-                if icon_button(ui, Icon::ZoomFit, tr("Fit to Hoop"), false, PANEL_ICON).clicked() {
-                    self.fit_to_hoop(false);
-                }
-                if self.selected_images().is_empty()
-                    && icon_button(ui, Icon::Duplicate, tr("Duplicate"), false, PANEL_ICON).clicked()
-                {
-                    self.duplicate_selected();
-                }
-            });
-            if self.selected_images().is_empty() && self.subjects().len() >= 2 {
+            }
+            if hoop_row && fm.basic() {
+                fm.row(tr("Hoop"), |ui, _| {
+                    if narrow {
+                        crate::theme::icons_flush(ui);
+                    }
+                    hoop(ui, &mut center, &mut fit);
+                });
+            }
+            if fm.rare(false) {
+                fm.row(tr("Flip"), |ui, _| {
+                    if narrow {
+                        crate::theme::icons_flush(ui);
+                    }
+                    if icon_button(ui, Icon::FlipH, tr("Flip Horizontal"), false, PANEL_ICON).clicked() {
+                        flip = Some((-1.0, 1.0));
+                    }
+                    if icon_button(ui, Icon::FlipV, tr("Flip Vertical"), false, PANEL_ICON).clicked() {
+                        flip = Some((1.0, -1.0));
+                    }
+                    if !hoop_row {
+                        ui.add_space(if snug { 4.0 } else { 8.0 });
+                        hoop(ui, &mut center, &mut fit);
+                    }
+                    // (A reference image isn't copied.)
+                    if !has_images {
+                        duplicate = icon_button(ui, Icon::Duplicate, tr("Duplicate"), false, PANEL_ICON)
+                            .clicked();
+                    }
+                });
+            }
+            if several && fm.rare(false) {
                 use zigzag::document::Pathfinder;
                 for (row, ops) in [
                     (tr("Shape Modes"), &Pathfinder::SHAPE_MODES[..]),
                     (tr("Pathfinders"), &Pathfinder::PATHFINDERS[..]),
                 ] {
-                    fm.row(row, |ui, _| {
+                    fm.group(row, |fm| fm.item(row, |ui| {
+                        if narrow {
+                            crate::theme::icons_flush(ui);
+                        }
+                        // (All six of them on a line.)
+                        let mut size = PANEL_ICON;
+                        if snug {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            size = size.min(ui.available_width() / 6.0);
+                        }
                         for &op in ops {
                             // (Their names and help are translated here:
                             // `label` is a key, and both are the library's.)
-                            if icon_button(ui, pathfinder_icon(op), tr(op.label()), false, PANEL_ICON)
+                            if icon_button(ui, pathfinder_icon(op), tr(op.label()), false, size)
                                 .on_hover_text(tr(op.help()))
                                 .clicked()
                             {
                                 path_op = Some(op);
                             }
                         }
-                    });
+                    }));
                 }
             }
-        });
+        };
+        let left_out = basic_form(ui, "transform-form", of, how, &mut rows);
+        if how == (Advanced::Folded { open: true }) && left_out > 0 {
+            advanced_form(ui, "transform-form", &mut rows);
+        }
+        let more = left_out > 0;
+        if fit {
+            self.fit_to_hoop(false);
+        }
+        if duplicate {
+            self.duplicate_selected();
+        }
         if let Some(op) = path_op {
             self.pathfinder_selected(op);
-            return;
+            return more;
         }
         if toggle_lock {
             self.layout.lock_aspect = !self.layout.lock_aspect;
@@ -2447,7 +2641,7 @@ impl Studio {
         if let Some(r) = new_ref {
             self.layout.reference = r;
             self.layout.fields = None;
-            return;
+            return more;
         }
         self.layout.fields = if interacting { Some(f) } else { None };
         if let Some(t) = commit {
@@ -2473,6 +2667,7 @@ impl Studio {
         if center {
             self.transform_selected(translation(P::default() - c), "Centered");
         }
+        more
     }
 }
 
@@ -2770,6 +2965,56 @@ mod tests {
             (b2.width() / b.width() - 2.0).abs() < 0.02,
             "both sides moved"
         );
+    }
+
+    /// Escape in a Transform field calls off what's typed. In a group,
+    /// Escape also goes out of it, selecting all of it: with the field
+    /// still there, what was typed was done to the whole group.
+    #[test]
+    fn escape_in_a_position_or_size_field_leaves_the_group_alone() {
+        const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="40mm" viewBox="0 0 60 40">
+            <g id="pair"><rect id="a" x="5" y="5" width="10" height="10"/><rect id="b" x="25" y="8" width="10" height="10"/></g>
+        </svg>"##;
+        for (label, enter) in [("X", false), ("Y", false), ("W", false), ("H", false), ("W", true)] {
+            let mut s = Studio::with_file(None, None);
+            s.set_document(zigzag::document::Document::from_svg(SVG, "t", None).unwrap());
+            let mut h = Harness::builder()
+                .with_size(egui::Vec2::new(1400.0, 1000.0))
+                .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
+            h.run_steps(3);
+            let g = h.state().doc.shapes[0].groups[0].clone();
+            h.state_mut().layout.isolated = vec![g];
+            h.state_mut().set_selection(&[0]);
+            h.run_steps(4);
+            let boxes = |h: &Harness<'_, Studio>| -> Vec<_> {
+                h.state()
+                    .doc
+                    .shapes
+                    .iter()
+                    .map(|s| crate::app::shape_bounds(s))
+                    .map(|b| [b.min.x, b.min.y, b.max.x, b.max.y].map(f64::round))
+                    .collect()
+            };
+            let (was, steps) = (boxes(&h), h.state().undo.len());
+            // (It may be under the fold: in view first.)
+            h.get_by_label(label).scroll_to_me();
+            h.run_steps(20);
+            h.get_by_label(label).click();
+            h.run_steps(3);
+            assert!(h.ctx.egui_wants_keyboard_input(), "{label}: it's being typed in");
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            h.event(egui::Event::Text("17".into()));
+            h.run_steps(2);
+            assert_eq!(h.state().sel_indices(), [0], "{label}: the keys are the field's");
+            h.key_press(if enter { egui::Key::Enter } else { egui::Key::Escape });
+            h.run_steps(4);
+            assert_eq!(h.state().undo.len(), steps + usize::from(enter), "{label}");
+            assert_eq!(boxes(&h) != was, enter, "{label}");
+            if !enter {
+                assert!(h.state().layout.isolated.is_empty(), "out of the group");
+                assert_eq!(h.state().sel_indices().len(), 2, "with all of it selected");
+            }
+        }
     }
 
     #[test]

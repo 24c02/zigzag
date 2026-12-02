@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Weak, mpsc};
 use vectorcraft_trace::Raster;
 use zigzag::document::references::ImagePlacement;
+use zigzag::{i18n::tr, tr};
 
 const MAX_BYTES: usize = 32 << 20;
 const MAX_TEXTURES: usize = 16;
@@ -42,6 +43,8 @@ pub(crate) struct Images {
     cancelled_import: bool,
     import_request: Option<(PathBuf, u32)>,
     imported: Option<(u32, Result<(Arc<str>, Pixels), ImportError>)>,
+    /// Their opacity being set (see [`Strength`]).
+    pub(crate) strength: Option<Strength>,
     pub(crate) geometry: std::cell::RefCell<Option<(u64, Vec<ImagePlacement>)>>,
 }
 
@@ -99,14 +102,17 @@ fn decode(source: &str) -> Result<Pixels, String> {
     if source.len() > MAX_BYTES * 4 / 3 + 128 {
         return Err("embedded image is too large".into());
     }
-    let (header, data) = source.split_once(',').ok_or("not an embedded image")?;
-    if !["png", "jpeg", "webp", "gif"]
-        .iter()
-        .any(|k| header == format!("data:image/{k};base64"))
-    {
-        return Err("not a supported embedded raster".into());
+    let data = zigzag::document::references::embedded_raster_data(source)
+        .ok_or("not a supported embedded raster")?;
+    // (Inkscape and others break the data into lines, which the XML reader
+    // hands over as spaces.)
+    let bytes = if data.bytes().any(|b| b.is_ascii_whitespace()) {
+        let packed: Vec<u8> = data.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+        STANDARD.decode(packed)
+    } else {
+        STANDARD.decode(data)
     }
-    let bytes = STANDARD.decode(data).map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())?;
     pixels(&bytes)
 }
 fn import(path: &std::path::Path) -> Result<(Arc<str>, Pixels), ImportError> {
@@ -164,12 +170,19 @@ impl Images {
             .name("reference-images".into())
             .spawn(move || {
                 while let Ok(job) = jobs.recv() {
+                    // (A decoder that panics on some odd file fails that
+                    // picture, not every one after it.)
                     let reply = match job {
                         Job::Decode(source) => {
-                            let result = decode(&source);
+                            let result = zigzag::design::caught(|| decode(&source))
+                                .unwrap_or_else(|_| Err("the image couldn't be read".into()));
                             Reply::Decode(source, result)
                         }
-                        Job::Import(path, tab) => Reply::Import(tab, import(&path)),
+                        Job::Import(path, tab) => Reply::Import(
+                            tab,
+                            zigzag::design::caught(|| import(&path))
+                                .unwrap_or(Err(ImportError::Invalid)),
+                        ),
                     };
                     if replies.send(reply).is_err() {
                         break;
@@ -253,7 +266,24 @@ impl Images {
 
     fn poll(&mut self, ctx: &egui::Context) {
         loop {
-            let reply = self.worker.as_ref().and_then(|(_, rx)| rx.try_recv().ok());
+            let reply = match self.worker.as_ref().map(|(_, rx)| rx.try_recv()) {
+                Some(Ok(reply)) => Some(reply),
+                Some(Err(mpsc::TryRecvError::Disconnected)) => {
+                    // Its thread is gone: what it was on fails, and the
+                    // next picture starts another.
+                    self.worker = None;
+                    if let Some(source) = self.pending.take() {
+                        self.insert(ctx, &source, Err("the image couldn't be read".into()));
+                    }
+                    if let Some(tab) = self.importing.take()
+                        && !std::mem::take(&mut self.cancelled_import)
+                    {
+                        self.imported = Some((tab, Err(ImportError::Worker)));
+                    }
+                    None
+                }
+                _ => None,
+            };
             match reply {
                 Some(Reply::Decode(source, p)) => {
                     self.pending = None;
@@ -269,6 +299,8 @@ impl Images {
             }
         }
         if let Some((path, tab)) = self.import_request.take() {
+            // (Another, if the last one's thread is gone.)
+            self.start(ctx);
             match self
                 .worker
                 .as_ref()
@@ -343,7 +375,128 @@ impl Images {
     }
 }
 
+/// Images' opacity being set with a slider: how they're drawn meanwhile.
+/// (The document changes once it's let go: one undo step.)
+pub(crate) struct Strength {
+    /// The document it's in (its recovery number): another's images can
+    /// have the same ids.
+    rec: u32,
+    ids: Vec<String>,
+    to: f32,
+}
+
 impl Studio {
+    /// How strongly an image is drawn now, 0 to 1.
+    fn image_strength(&self, image: &ImagePlacement) -> f32 {
+        match &self.images.strength {
+            Some(s) if s.rec == self.session.rec && s.ids.contains(&image.id) => s.to,
+            _ => image.strength(),
+        }
+    }
+
+    /// How strongly it's drawn, as a whole percentage.
+    pub(crate) fn image_percent(&self, image: &ImagePlacement) -> u32 {
+        (self.image_strength(image) * 100.).round() as u32
+    }
+
+    /// Once the slider's been let go: what it was set to, in the document.
+    fn keep_image_strength(&mut self, ctx: &egui::Context) {
+        if self.images.strength.is_none() {
+            return;
+        }
+        // (The slider can still move in the frame it's let go in.)
+        if ctx.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
+            return;
+        }
+        let Some(s) = self.images.strength.take().filter(|s| s.rec == self.session.rec) else {
+            return;
+        };
+        let percent = |v: f32| (v * 100.).round() as u32;
+        if self
+            .image_placements()
+            .iter()
+            .filter(|i| s.ids.contains(&i.id))
+            .all(|i| percent(i.strength()) == percent(s.to))
+        {
+            return;
+        }
+        if let Err(e) = self.structural(|d| d.set_image_strength(&s.ids, s.to)) {
+            self.status = tr!("Couldn't change it: {error}", error = e);
+        }
+    }
+
+    /// A slider for how strongly the images `ids` are drawn, showing
+    /// `image`'s.
+    pub(crate) fn image_strength_slider(
+        &mut self,
+        ui: &mut egui::Ui,
+        image: &ImagePlacement,
+        ids: &[String],
+    ) {
+        ui.horizontal(|ui| {
+            ui.add_space(10.);
+            let mut v = f64::from(self.image_percent(image));
+            let name = ui.label(tr("Opacity"));
+            let r = crate::theme::slider_of(ui, &mut v, false, 0.0..=100.0, 1.0)
+                .labelled_by(name.id);
+            if r.changed() && crate::theme::slid(&r) {
+                self.images.strength = Some(Strength {
+                    rec: self.session.rec,
+                    ids: ids.to_vec(),
+                    to: (v / 100.) as f32,
+                });
+                ui.ctx().request_repaint();
+            }
+            ui.label(format!("{}%", self.image_percent(image)));
+            ui.add_space(6.);
+        });
+    }
+
+    /// Hide or lock images (`on`), or show or unlock them.
+    pub(crate) fn flag_images(&mut self, ids: &[String], lock: bool, on: bool) {
+        if let Err(e) = self.structural(|d| d.image_flag(ids, lock, on)) {
+            self.status = tr!("Couldn't change it: {error}", error = e);
+        } else if on {
+            self.layout.images.retain(|id| !ids.contains(id));
+        }
+    }
+
+    /// The menu of an image's row in Layers (its ⋮ in a compact one, or a
+    /// right-click), as a layer's is: for the image, or all the selected
+    /// ones when it's one of them. What's locked or hidden can't be
+    /// selected, so that and its opacity are set here.
+    pub(crate) fn image_menu_items(&mut self, ui: &mut egui::Ui, image: &ImagePlacement) {
+        use crate::commands::Action as A;
+        use crate::flyout::{RowIcon, menu_row, menu_separator};
+        use crate::icons::Icon;
+        ui.spacing_mut().item_spacing.y = 0.;
+        let selected = self.selected_images();
+        let free = selected.contains(&image.id);
+        let ids = if free { selected } else { vec![image.id.clone()] };
+        for (lock, on, set, unset, set_icon, unset_icon) in [
+            (false, image.hidden, tr("Hide"), tr("Show"), Icon::EyeOff, Icon::Eye),
+            (true, image.locked, tr("Lock"), tr("Unlock"), Icon::Lock, Icon::Lock),
+        ] {
+            let (label, icon) = if on { (unset, unset_icon) } else { (set, set_icon) };
+            if menu_row(ui, RowIcon::Icon(icon), label, "", false, true).clicked() {
+                self.flag_images(&ids, lock, !on);
+                ui.close();
+            }
+        }
+        menu_separator(ui);
+        self.image_strength_slider(ui, image, &ids);
+        if free {
+            menu_separator(ui);
+            self.action_row(ui, A::FlipH, tr("Flip Horizontal"), RowIcon::Icon(Icon::FlipH));
+            self.action_row(ui, A::FlipV, tr("Flip Vertical"), RowIcon::Icon(Icon::FlipV));
+            menu_separator(ui);
+            if menu_row(ui, RowIcon::Icon(Icon::Close), tr("Delete"), "", false, true).clicked() {
+                self.delete_selection();
+                ui.close();
+            }
+        }
+    }
+
     pub(crate) fn reject_busy_reference_import(&mut self) -> bool {
         if self.images.import_busy() {
             self.status =
@@ -367,6 +520,7 @@ impl Studio {
     }
     pub(crate) fn poll_images(&mut self, ctx: &egui::Context) {
         self.images.poll(ctx);
+        self.keep_image_strength(ctx);
         let Some((tab, _)) = &self.images.imported else {
             return;
         };
@@ -389,21 +543,22 @@ impl Studio {
         let (_, result) = self.images.imported.take().unwrap();
         match result {
             Ok((source, p)) => {
-                let mut id = String::new();
                 // Fit the initial viewport to 80 mm, retaining the source's aspect.
                 let scale = 800. / p.original_size[0].max(p.original_size[1]) as f64;
                 match self.structural(|d| {
-                    id = d.add_reference(
+                    let id = d.add_reference(
                         source.clone(),
                         p.original_size[0] as f64 * scale,
                         p.original_size[1] as f64 * scale,
                     )?;
-                    Ok(())
+                    // In the middle of the hoop (where it's added), and
+                    // locked there: it's to trace over, and a drag meant
+                    // for the artwork would put the two out of line.
+                    d.image_flag(&[id], true, true)
                 }) {
                     Ok(()) => {
-                        self.set_selection(&[]);
-                        self.layout.images.push(id);
                         self.images.insert(ctx, &source, Ok(p));
+                        self.status = tr("Reference image added and locked. Right-click it in Layers to unlock it or change its opacity.").into();
                     }
                     Err(_) => self.status = ImportError::Worker.message(),
                 }
@@ -542,7 +697,9 @@ impl Studio {
         let frame = painter.ctx().cumulative_frame_nr();
         self.images
             .layer_visible
-            .retain(|(s, used)| s.strong_count() != 0 && frame == *used);
+            // (Seen this frame or the last: a floating panel's rows are
+            // drawn after the canvas, so theirs are always a frame old.)
+            .retain(|(s, used)| s.strong_count() != 0 && frame.saturating_sub(*used) <= 1);
         let mut visible: Vec<_> = placements
             .iter()
             .map(|(i, _)| Arc::downgrade(&i.source.source))
@@ -590,7 +747,7 @@ impl Studio {
                 }
             }
             let mut mesh = egui::Mesh::with_texture(texture.id());
-            let color = Color32::from_white_alpha((image.opacity * 0.35 * 255.) as u8);
+            let color = Color32::from_white_alpha((self.image_strength(&image) * 255.).round() as u8);
             for (p, uv) in
                 corners
                     .into_iter()
@@ -621,7 +778,7 @@ impl Studio {
 mod tests {
     use super::*;
     use crate::app::{History, Tool};
-    use crate::layout::{DragMods, Handle, SelectionId};
+    use crate::layout::{DragMods, SelectionId};
     use std::time::{Duration, Instant};
     use zigzag::document::Document;
     use zigzag::geom::{P, translation};
@@ -1147,6 +1304,73 @@ mod tests {
         assert!(s.doc.images().unwrap().is_empty());
         s.apply_history(History::Redo);
         assert_eq!(s.doc.images().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_imported_reference_is_centered_and_locked_in_one_step() {
+        let mut s = studio();
+        let file = std::env::temp_dir().join(format!(
+            "zigzag-reference-locked-{}.png",
+            std::process::id()
+        ));
+        std::fs::write(&file, Raster::from_fn(40, 20, |_, _| [20, 40, 60, 255]).encode_png())
+            .unwrap();
+        s.import_reference(file.clone());
+        let until = Instant::now() + Duration::from_secs(5);
+        while s.doc.images().unwrap().is_empty() {
+            s.poll_images(&s.egui_ctx.clone().unwrap());
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        std::fs::remove_file(file).unwrap();
+        let image = s.doc.images().unwrap()[0].clone();
+        assert!(image.locked && !image.hidden);
+        assert!(image.bounds().center().len() < 0.01, "in the middle of the hoop");
+        assert_eq!(s.pick_image(P::default()), None, "a drag there is the artwork's");
+        assert!(!s.has_selection());
+        assert!(s.status.contains("locked"), "{}", s.status);
+        assert_eq!(s.undo.len(), 1);
+        s.apply_history(History::Undo);
+        assert!(s.doc.images().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_opacity_being_set_is_its_own_documents() {
+        let mut s = studio();
+        let id = add(&mut s);
+        let steps = s.undo.len();
+        let set = |s: &mut Studio, to| {
+            s.images.strength = Some(Strength {
+                rec: s.session.rec,
+                ids: vec![id.clone()],
+                to,
+            });
+        };
+        let ctx = s.egui_ctx.clone().unwrap();
+        // The same as it is: no undo step.
+        set(&mut s, 0.35);
+        s.keep_image_strength(&ctx);
+        assert!(s.images.strength.is_none());
+        assert_eq!(s.undo.len(), steps);
+        // Another tab, whose image has the same id.
+        set(&mut s, 0.8);
+        s.new_tab();
+        s.set_document(Document::empty());
+        assert_eq!(add(&mut s), id);
+        let image = s.image_placements()[0].clone();
+        s.images.strength = Some(Strength {
+            rec: s.session.rec + 1000,
+            ids: vec![id.clone()],
+            to: 0.8,
+        });
+        assert_eq!(s.image_percent(&image), 35);
+        s.keep_image_strength(&ctx);
+        assert_eq!(s.image_placements()[0].shown, None);
+        // Or another document in this tab.
+        set(&mut s, 0.8);
+        assert_eq!(s.image_percent(&image), 80, "shown meanwhile");
+        s.set_document(Document::empty());
+        assert!(s.images.strength.is_none());
     }
 
     #[test]

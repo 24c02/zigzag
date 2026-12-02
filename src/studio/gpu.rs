@@ -421,7 +421,14 @@ impl StitchGpu {
                 {
                     let b = at(b);
                     if a.distance(b) > 1.0 {
-                        jumps.extend(egui::Shape::dashed_line(&[a, b], jump_stroke, 4.0, 3.0));
+                        crate::canvas::dashed_within(
+                            &mut jumps,
+                            &[a, b],
+                            painter.clip_rect(),
+                            jump_stroke,
+                            4.0,
+                            3.0,
+                        );
                     }
                 }
                 last = n

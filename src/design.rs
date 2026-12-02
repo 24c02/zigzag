@@ -8,7 +8,7 @@
 
 use crate::boolean;
 use crate::geom::{Bounds, FillRule, P, Polyline, dedupe, segment_inside};
-use crate::params::{Fabric, Kind, Params, defaults, underlay};
+use crate::params::{Fabric, Kind, Params, defaults, fill_underlay, underlay};
 use crate::route::Zone;
 use crate::stitch::fill::{FillParams, tatami};
 use crate::stitch::satin::{self, Rails, SatinParams};
@@ -361,9 +361,18 @@ pub fn simplify_line(pts: &[P], tol: f64) -> Vec<P> {
 /// Running stitches along `line`, from its first point (not given) to
 /// just short of its last (the first of what's sewn next).
 fn sewn_along(line: &[P]) -> Vec<P> {
+    const MAX_POINTS: usize = 50_000;
     let mut way = Vec::new();
     for w in line.windows(2) {
-        let n = (w[0].dist(w[1]) / 30.0).ceil().max(1.0) as usize;
+        let d = w[0].dist(w[1]);
+        if !d.is_finite() {
+            return Vec::new();
+        }
+        let n = (d / 30.0).ceil().clamp(1.0, MAX_POINTS as f64) as usize;
+        let room = MAX_POINTS.saturating_sub(way.len());
+        if n > room {
+            return Vec::new();
+        }
         way.extend((1..=n).map(|k| w[0].lerp(w[1], k as f64 / n as f64)));
     }
     way.pop();
@@ -1507,6 +1516,31 @@ fn component_memo() -> &'static std::sync::Mutex<(ComponentMemo, ComponentMemo)>
     MEMO.get_or_init(Default::default)
 }
 
+/// Where a point `d` from a part's first point is on the grid of
+/// [`COLUMN_GRAIN`] its outline is told apart by.
+fn grain_cell(d: P) -> (i64, i64) {
+    let d = d * (1.0 / COLUMN_GRAIN);
+    (d.x.round() as i64, d.y.round() as i64)
+}
+
+/// The point a cell of that grid stands for. (Divided, not multiplied by
+/// the grain: a whole number of units comes out as that number, exactly.)
+fn grain_point(at: (i64, i64)) -> P {
+    P::new(
+        at.0 as f64 / (1.0 / COLUMN_GRAIN),
+        at.1 as f64 / (1.0 / COLUMN_GRAIN),
+    )
+}
+
+/// Forget the columns kept for `comp`, so the next to ask finds them anew.
+#[cfg(test)]
+fn forget_columns(comp: &[Polyline], how: Strokes) {
+    if let (Some((key, _)), Ok(mut m)) = (component_key(comp, how), component_memo().lock()) {
+        m.0.remove(&key);
+        m.1.remove(&key);
+    }
+}
+
 /// Zero-allocation fingerprint of a component relative to its first point.
 fn component_key(comp: &[Polyline], how: Strokes) -> Option<(u64, P)> {
     use std::hash::{Hash, Hasher};
@@ -1516,12 +1550,28 @@ fn component_key(comp: &[Polyline], how: Strokes) -> Option<(u64, P)> {
     for ring in comp {
         ring.len().hash(&mut h);
         for &p in ring {
-            let d = (p - origin) * (1.0 / COLUMN_GRAIN);
-            let at = (d.x.round() as i64, d.y.round() as i64);
-            at.hash(&mut h);
+            grain_cell(p - origin).hash(&mut h);
         }
     }
     Some((h.finish(), origin))
+}
+
+/// The outline [`component_key`] is the fingerprint of: `comp` read from
+/// its first point, each point on the grid. Every outline with the same
+/// fingerprint has this one outline, to the bit, and it's this one the
+/// columns are found for: what's kept for a fingerprint is then the same
+/// whichever of those outlines was asked for first. (Found for the outline
+/// as it came, the columns of two that differ by a rounding could differ,
+/// a cut that lies along an edge falling in on one and out on the other,
+/// and whichever was planned first decided for both.)
+fn component_home(comp: &[Polyline], origin: P) -> Vec<Polyline> {
+    comp.iter()
+        .map(|ring| {
+            ring.iter()
+                .map(|&p| grain_point(grain_cell(p - origin)))
+                .collect()
+        })
+        .collect()
 }
 
 fn restore_component(
@@ -1535,21 +1585,21 @@ fn restore_component(
             let mut corners: HashMap<(i64, i64), P> = HashMap::with_capacity(total_pts);
             for ring in &comp {
                 for &p in ring {
-                    let d = (p - origin) * (1.0 / COLUMN_GRAIN);
-                    let at = (d.x.round() as i64, d.y.round() as i64);
-                    corners.insert(at, p);
+                    corners.insert(grain_cell(p - origin), p);
                 }
             }
             columns
                 .into_iter()
                 .map(|(mut r, mut laps)| {
                     // (A point of the outline is that point again, to the
-                    // bit, not a rounding away from it.)
+                    // bit, not a rounding away from it: the columns were
+                    // found for the outline on the grid, see
+                    // [`component_home`].)
                     r.a.iter_mut().chain(&mut r.b).for_each(|p| {
-                        let d = *p * (1.0 / COLUMN_GRAIN);
+                        let at = grain_cell(*p);
                         let corner = corners
-                            .get(&(d.x.round() as i64, d.y.round() as i64))
-                            .filter(|c| (**c - origin).dist(*p) < 1e-9);
+                            .get(&at)
+                            .filter(|_| grain_point(at).dist(*p) < 1e-9);
                         *p = corner.copied().unwrap_or(*p + origin);
                     });
                     laps.iter_mut().flatten().for_each(|row| {
@@ -1580,10 +1630,7 @@ fn component_columns(
         Some(hit)
     });
     let found = kept.unwrap_or_else(|| {
-        let home: Vec<Polyline> = comp
-            .iter()
-            .map(|ring| ring.iter().map(|&p| p - origin).collect())
-            .collect();
+        let home = component_home(&comp, origin);
         let found = columns_at_home(&home, how).map(|columns| {
             let laps = laps(&columns, &|p| {
                 crate::geom::point_inside(&home, FillRule::EvenOdd, p)
@@ -1952,18 +1999,19 @@ fn fill_runs(
     let mut groups = Vec::new();
     let fade = p.fill_fade();
     // (A fill that fades has no underlay: see `Params::fill_underlay_on`.)
-    if p.fill_underlay_on() {
-        if f.fill_edge_walk {
-            let inset = boolean::offset(rings, rule, -5.0);
-            let walk: Vec<Piece> = inset
-                .iter()
-                .filter(|r| r.len() >= 3 && boolean::ring_area(r) > 100.0)
-                .map(|r| Piece::reversible(running(r, true, mm(2.0), 1)))
-                .collect();
-            if !walk.is_empty() {
-                groups.push(walk);
-            }
+    let passes = p.fill_underlay_for(f);
+    if passes & fill_underlay::WALK != 0 {
+        let inset = boolean::offset(rings, rule, -5.0);
+        let walk: Vec<Piece> = inset
+            .iter()
+            .filter(|r| r.len() >= 3 && boolean::ring_area(r) > 100.0)
+            .map(|r| Piece::reversible(running(r, true, mm(2.0), 1)))
+            .collect();
+        if !walk.is_empty() {
+            groups.push(walk);
         }
+    }
+    if passes & fill_underlay::ROWS != 0 {
         let under = FillParams {
             angle: angle + std::f64::consts::FRAC_PI_2,
             spacing: mm(f.fill_underlay_spacing),
@@ -2102,7 +2150,7 @@ fn satin_pieces_strip(
                 });
             }
             Err((comp, why)) => {
-                notes.push(format!("Part of this shape {why}; it's filled instead."));
+                notes.push(format!("{}: part of this shape {why}.", crate::checks::SAID_FILLED));
                 fallback.extend(fill_runs(comp, FillRule::EvenOdd, shape, opt));
                 tops.push(fallback.len() - 1);
             }
@@ -5013,14 +5061,21 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                         && !cut_here
                         && let Some(via) = &shape.params.via
                     {
+                        const MAX_VIA_UNITS: f64 = 100_000.0;
                         let mut line = vec![prev];
                         line.extend(via.iter().map(|&(x, y)| P::new(x * 10.0, y * 10.0)));
                         line.push(start);
-                        let way = sewn_along(&line);
-                        design.routes.push((si, line));
-                        across = Some(way);
-                        bridged = false;
-                        how.set(TravelHow::Routed);
+                        let total_len: f64 = line.windows(2).map(|w| w[0].dist(w[1])).sum();
+                        if line.iter().all(|p| p.x.is_finite() && p.y.is_finite())
+                            && total_len.is_finite()
+                            && total_len <= MAX_VIA_UNITS
+                        {
+                            let way = sewn_along(&line);
+                            design.routes.push((si, line));
+                            across = Some(way);
+                            bridged = false;
+                            how.set(TravelHow::Routed);
+                        }
                     }
                     if bridged {
                         design.bridges.push((prev, start));
@@ -8156,6 +8211,34 @@ mod tests {
         );
     }
 
+    /// A fill is sewn over the underlay it's given: its edge walk, its
+    /// rows, both or neither; and over the fabric's when it's given none,
+    /// just as if that had been picked.
+    #[test]
+    fn a_fills_underlay_passes_are_sewn_as_picked() {
+        let sewn = |f: &Fabric, pick: Option<u8>| {
+            let mut s = shape(fill(sq(0.0, 0.0, 300.0)), Kind::Fill, [0; 3]);
+            s.params.underlay = None;
+            s.params.fill_underlay = pick;
+            let opt = PlanOptions { fabric: f.clone(), ..PlanOptions::default() };
+            let d = plan("p", &[s], &opt);
+            d.blocks.iter().flat_map(|b| &b.runs).flat_map(|r| r.pts.clone()).collect::<Vec<P>>()
+        };
+        for f in &crate::params::FABRICS {
+            let of = |m| sewn(f, Some(m));
+            let (none, walk) = (of(0), of(fill_underlay::WALK));
+            let (rows, both) = (of(fill_underlay::ROWS), of(fill_underlay::WALK | fill_underlay::ROWS));
+            // (Round a 30 mm square in 2 mm stitches: about 58. Its rows
+            // are at least 14 of about 10 each.)
+            assert!(walk.len() >= none.len() + 40, "{}: {} {}", f.id, none.len(), walk.len());
+            assert!(rows.len() >= none.len() + 100, "{}: {} {}", f.id, none.len(), rows.len());
+            assert!(both.len() >= rows.len() + 40, "{}: {} {}", f.id, rows.len(), both.len());
+            // Automatic's the same, stitch for stitch, as picking them.
+            let auto = if f.fill_edge_walk { both } else { rows };
+            assert!(sewn(f, None) == auto, "{}", f.id);
+        }
+    }
+
     #[test]
     fn trim_stop_and_connect_between_objects() {
         let a = shape(fill(sq(0.0, 0.0, 100.0)), Kind::Fill, [0; 3]);
@@ -9235,6 +9318,95 @@ mod tests {
         // Either way it sews in one piece.
         let d = plan("t", &[shape], &PlanOptions::default());
         assert_eq!(d.trim_count(), 0);
+    }
+
+    #[test]
+    fn a_letters_columns_dont_depend_on_which_copy_was_planned_first() {
+        // An H, and the same H somewhere else and a hair larger: the same
+        // outline to [`COLUMN_GRAIN`], so the same kept columns. They're the
+        // same columns whichever is asked for first. (Found for each
+        // outline as it came, they weren't: every cut of an H lies along an
+        // edge, in or out by that hair, and the moved H had the columns of
+        // whichever had been planned first in the program, by any plan.)
+        let h: Polyline = [
+            (100.0, 100.0),
+            (130.0, 100.0),
+            (130.0, 190.0),
+            (280.0, 190.0),
+            (280.0, 100.0),
+            (310.0, 100.0),
+            (310.0, 300.0),
+            (280.0, 300.0),
+            (280.0, 210.0),
+            (130.0, 210.0),
+            (130.0, 300.0),
+            (100.0, 300.0),
+        ]
+        .iter()
+        .map(|&(x, y)| P::new(x, y))
+        .collect();
+        // (As a drawing's units leave it: a few millionths of a unit
+        // larger, far less than tells two outlines apart.)
+        let by = P::new(-204.9999944, -199.9999944);
+        let larger = 1.0000000556;
+        let moved: Polyline = h.iter().map(|&p| (p + by) * larger).collect();
+        let satin = |ring: &Polyline| {
+            shape(
+                Geometry::Fill {
+                    rings: vec![ring.clone()],
+                    rule: FillRule::NonZero,
+                },
+                Kind::Satin,
+                [0, 0, 0],
+            )
+        };
+        // (Its columns, as they'd be where the H itself is.)
+        let columns = |ring: &Polyline, by: P| -> Vec<Rails> {
+            satin_rails(&satin(ring))
+                .into_iter()
+                .map(|r| r.unwrap())
+                .map(|mut r| {
+                    r.a.iter_mut().chain(&mut r.b).for_each(|p| *p = *p - by);
+                    r
+                })
+                .collect()
+        };
+        let forget = || {
+            let how = Strokes::of(&satin(&h).params);
+            forget_columns(std::slice::from_ref(&h), how);
+            forget_columns(std::slice::from_ref(&moved), how);
+        };
+        let same = |a: &[Rails], b: &[Rails]| {
+            let near = |a: &[P], b: &[P]| {
+                a.len() == b.len() && a.iter().zip(b).all(|(p, q)| p.dist(*q) < 1e-3)
+            };
+            a.len() == b.len()
+                && a.iter()
+                    .zip(b)
+                    .all(|(r, s)| near(&r.a, &s.a) && near(&r.b, &s.b))
+        };
+        forget();
+        let alone = columns(&moved, by);
+        forget();
+        let first = columns(&h, P::new(0.0, 0.0));
+        let after = columns(&moved, by);
+        assert!(
+            same(&alone, &after),
+            "the moved H's columns changed with what was planned before it"
+        );
+        assert!(same(&first, &after), "the same columns, moved");
+        // And its own corners are its own, to the bit.
+        let corners = |cols: &[Rails]| {
+            cols.iter()
+                .flat_map(|r| r.a.iter().chain(&r.b))
+                .filter(|p| moved.iter().any(|c| *c == **p))
+                .count()
+        };
+        let there: Vec<Rails> = satin_rails(&satin(&moved))
+            .into_iter()
+            .map(|r| r.unwrap())
+            .collect();
+        assert!(corners(&there) >= 8, "{} corners", corners(&there));
     }
 
     #[test]

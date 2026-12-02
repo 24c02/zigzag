@@ -278,22 +278,21 @@ impl Studio {
                         self.group_button(ui, crate::flyout::Group::Brush);
                         continue;
                     }
+                    Tool::Text => {
+                        self.group_button(ui, crate::flyout::Group::Type);
+                        continue;
+                    }
                     _ => {}
                 }
                 let icon = match t {
                     Tool::Select => Icon::Select,
                     Tool::Hand => Icon::Hand,
-                    Tool::Text => Icon::Text,
                     Tool::Angle => Icon::Angle,
                     _ => continue,
                 };
                 // (The names in `TOOLS`, translated here: see its note.)
                 let label = trc("tool", label);
-                let tip = if t == Tool::Text {
-                    tr!("Type ({key}): click to place text, click text to edit it, click a selected path to put text on it", key = key.name())
-                } else {
-                    format!("{label} ({})", key.name())
-                };
+                let tip = format!("{label} ({})", key.name());
                 let r = icon_button(ui, icon, label, self.tool == t, 30.0).on_hover_text(tip);
                 if r.clicked() {
                     self.set_tool(t);
@@ -343,19 +342,7 @@ impl Studio {
                 SelThread::Mixed => crate::threads::paint_mixed(ui.painter(), r, 5.0, &p),
                 SelThread::None => {
                     // No selection: an empty swatch with a slash, like "None".
-                    ui.painter().rect_stroke(
-                        r,
-                        5.0,
-                        Stroke::new(1.0, p.tertiary),
-                        egui::StrokeKind::Inside,
-                    );
-                    ui.painter().line_segment(
-                        [
-                            r.left_bottom() + Vec2::new(4.0, -4.0),
-                            r.right_top() + Vec2::new(-4.0, 4.0),
-                        ],
-                        Stroke::new(1.0, p.error),
-                    );
+                    crate::threads::paint_none(ui.painter(), r, 5.0, &p);
                 }
             }
             let resp = resp.on_hover_text(match thread {
@@ -401,6 +388,9 @@ impl Studio {
             }
             // At the bottom, apart from the tools: the agent's panel.
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                if !self.ai() {
+                    return;
+                }
                 ui.add_space(10.0);
                 let on = self.agent_showing();
                 if on {
@@ -536,47 +526,76 @@ impl Studio {
                 .on_hover_text(tr("Playback speed"));
             ui.add_space(8.0);
             use crate::canvas::StitchView;
-            crate::theme::segmented(
+            let mut shown = self.view_shown();
+            let chosen = crate::theme::segmented(
                 ui,
                 "stitch-view",
-                &mut self.view_tools.stitch_view,
+                &mut shown,
                 &[
+                    (StitchView::Shapes, tr("Shapes")),
                     (StitchView::Thread, tr("Thread")),
                     (StitchView::Lines, tr("Stitch Lines")),
                 ],
             );
+            if chosen {
+                self.set_stitch_view(shown);
+            }
             let b = self.design_bounds();
             let stats = [
                 crate::units::fmt_size(b.width(), b.height()),
                 trn!("{n} color", "{n} colors", n = self.design.blocks.len()),
                 trn!("{n} trim", "{n} trims", n = self.design.trim_count()),
                 tr!("~{minutes} min", minutes = (total as f64 / SPM).ceil() as u64),
-            ]
-            .join(" · ");
+            ];
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.issues_button(ui);
                 self.machine_chip(ui);
-                if crate::platform::PROGRAMS {
+                if self.ai() {
                     self.mcp_chip(ui);
                 }
                 ui.add_space(4.0);
                 self.units_picker(ui);
+                let small = |text: &str| egui::RichText::new(text).size(11.0).color(p.secondary);
+                let wide = |ui: &egui::Ui, text: &str| {
+                    egui::WidgetText::from(small(text))
+                        .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body)
+                        .size()
+                        .x
+                };
+                let gap = ui.spacing().item_spacing.x;
+                let all = stats.join(" · ");
                 if self.planner.pending {
-                    // A big design re-planning on the worker: the stitches
-                    // shown are the last plan's until it's done.
-                    ui.label(
-                        egui::RichText::new(tr("Updating stitches…"))
-                            .size(11.0)
-                            .color(p.secondary),
-                    );
-                    ui.add(egui::Spinner::new().size(10.0));
+                    // A big design re-planning on the worker (or an edit
+                    // waiting for a pause, in the Shapes view): the
+                    // stitches are the last plan's until it's done. (In
+                    // words where there's room for them and the figures.)
+                    const SPINNER: f32 = 10.0;
+                    let said = tr("Updating stitches…");
+                    let need = wide(ui, said) + SPINNER + wide(ui, &all) + 3.0 * gap;
+                    let spinner = egui::Spinner::new().size(SPINNER);
+                    if need <= ui.available_width() {
+                        ui.label(small(said));
+                        ui.add(spinner);
+                    } else {
+                        ui.add(spinner).on_hover_text(said);
+                    }
                 }
-                ui.label(egui::RichText::new(stats).size(11.0).color(p.secondary))
-                    .on_hover_text(tr!(
+                // As many of the figures as there's room for, the last
+                // left out first (all of them are in the tip).
+                let room = ui.available_width() - gap;
+                let shown = (1..=stats.len())
+                    .rev()
+                    .map(|n| stats[..n].join(" · "))
+                    .find(|s| wide(ui, s) <= room);
+                if let Some(shown) = shown {
+                    let about = tr!(
                         "Estimate at {spm} stitches/min. Planned in {ms} ms.",
                         spm = SPM,
                         ms = format!("{:.1}", self.plan_ms)
-                    ));
+                    );
+                    let tip = if shown == all { about } else { format!("{all}\n{about}") };
+                    ui.label(small(&shown)).on_hover_text(tip);
+                }
                 ui.add_space(12.0);
                 self.status_message(ui);
             });
@@ -674,6 +693,7 @@ impl Studio {
                 // (Asked here, with the list showing: finding the agent's
                 // program runs the login shell, the first time.)
                 let can_fix = n > 0
+                    && self.ai()
                     && self.mcp.is_some()
                     && self.agent.installed(self.agent.kind, ui.ctx()) == Some(true);
                 // The title, staying put while the list scrolls under it: a

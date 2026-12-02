@@ -84,6 +84,19 @@ pub enum StitchView {
     /// Thin lines and needle points in a color that stands out from the
     /// fabric: shows stitch direction and type at a glance.
     Lines,
+    /// No stitches: the objects as flat shapes (see `shapes_view`).
+    Shapes,
+}
+
+impl StitchView {
+    /// How stitches are drawn where only stitches can be (a stitch-out, a
+    /// design being sent): as thread, with Shapes the canvas's view.
+    pub fn of_stitches(self) -> StitchView {
+        match self {
+            StitchView::Shapes => StitchView::Thread,
+            v => v,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -196,7 +209,7 @@ struct Partial {
     upto: usize,
 }
 
-struct MeshEntry {
+pub(crate) struct MeshEntry {
     key: u64,
     /// Where the design's origin was on screen when the mesh was last
     /// placed: panning shifts the mesh in place.
@@ -205,6 +218,11 @@ struct MeshEntry {
 }
 
 impl MeshEntry {
+    /// `mesh`, made with the design's origin at `origin`.
+    pub(crate) fn new(key: u64, origin: Pos2, mesh: egui::Mesh) -> Self {
+        MeshEntry { key, origin, mesh: std::sync::Arc::new(mesh) }
+    }
+
     /// Put the mesh where the design's origin is now (`origin`), moving it
     /// in place if the view was panned (the painter dropped its copy of
     /// the last frame's mesh, so nothing is cloned).
@@ -217,7 +235,7 @@ impl MeshEntry {
     }
 
     /// Draw the mesh with the design's origin at `origin`.
-    fn paint(&mut self, painter: &egui::Painter, origin: Pos2) {
+    pub(crate) fn paint(&mut self, painter: &egui::Painter, origin: Pos2) {
         self.place(origin);
         painter.add(egui::Shape::Mesh(self.mesh.clone()));
     }
@@ -225,7 +243,7 @@ impl MeshEntry {
     /// Draw the mesh through a design-space transform `m` (a gesture in
     /// progress): a copy with every vertex moved, which is far cheaper
     /// than tessellating the block's stitches again.
-    fn paint_through(
+    pub(crate) fn paint_through(
         &mut self,
         painter: &egui::Painter,
         origin: Pos2,
@@ -253,7 +271,7 @@ impl MeshEntry {
     }
 }
 
-fn tessellate(ctx: &egui::Context, ppp: f32, shapes: Vec<egui::Shape>) -> egui::Mesh {
+pub(crate) fn tessellate(ctx: &egui::Context, ppp: f32, shapes: Vec<egui::Shape>) -> egui::Mesh {
     // (No prepared discs: the needle points' small circles tessellate as paths.)
     let (font_size, discs) = (ctx.fonts(|f| f.font_image_size()), Vec::new());
     let options = ctx.tessellation_options(|o| *o);
@@ -363,7 +381,9 @@ pub fn draw_design_cached(
             && opt.show_jumps
             && a.distance(b) > 1.0
         {
-            painter.extend(egui::Shape::dashed_line(&[a, b], jump_stroke, 4.0, 3.0));
+            let mut dashes = Vec::new();
+            dashed_within(&mut dashes, &[a, b], painter.clip_rect(), jump_stroke, 4.0, 3.0);
+            painter.extend(dashes);
         }
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (
@@ -616,7 +636,10 @@ fn design_shapes(
                 && opt.show_jumps
                 && a.distance(b) > 1.0
             {
-                out.extend(egui::Shape::dashed_line(&[a, b], jump_stroke, 4.0, 3.0));
+                match clip {
+                    Some(c) => dashed_within(out, &[a, b], c, jump_stroke, 4.0, 3.0),
+                    None => out.extend(egui::Shape::dashed_line(&[a, b], jump_stroke, 4.0, 3.0)),
+                }
             }
             match opt.view {
                 StitchView::Lines => {
@@ -631,14 +654,15 @@ fn design_shapes(
                         }
                     }
                 }
-                StitchView::Thread if shaded(detail, w) => {
+                // (Shapes aren't drawn here: see `of_stitches`.)
+                StitchView::Thread | StitchView::Shapes if shaded(detail, w) => {
                     for s in pts.windows(2) {
                         if seen(s[0]) || seen(s[1]) {
                             thread_segment(out, s[0], s[1], w, &shade);
                         }
                     }
                 }
-                StitchView::Thread => {
+                StitchView::Thread | StitchView::Shapes => {
                     if pts.len() >= 2 {
                         out.push(egui::Shape::line(pts.clone(), Stroke::new(w, base)));
                     }
@@ -648,6 +672,93 @@ fn design_shapes(
         }
     }
     last
+}
+
+/// A dashed line along `pts`, only the part of it inside `rect`.
+///
+/// `egui::Shape::dashed_line` makes a shape for every dash of the whole
+/// line, on screen or not: zoomed in, one long jump is hundreds of them and
+/// a selected traced outline thousands, every frame. Here each piece is cut
+/// to `rect` first, its dashes where they'd be on the whole line (so they
+/// stay put as the view moves).
+pub fn dashed_within(
+    out: &mut Vec<egui::Shape>,
+    pts: &[Pos2],
+    rect: Rect,
+    stroke: Stroke,
+    dash: f32,
+    gap: f32,
+) {
+    let period = dash + gap;
+    if !(period > 0.0 && period.is_finite() && dash > 0.0 && dash.is_finite()) {
+        return;
+    }
+    // (Wider than what shows by a whole dash and gap: a dash cut short at
+    // the cut is out of sight.)
+    let r = rect.expand(period + stroke.width);
+    let mut along = 0.0f32;
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let len = a.distance(b);
+        if !len.is_finite() || len <= 0.0 {
+            continue;
+        }
+        if let Some((t0, t1)) = clip_segment(a, b, r) {
+            let (p, q) = (a + (b - a) * t0, a + (b - a) * t1);
+            let seg = p.distance(q);
+            if seg.is_finite() && seg > 0.0 {
+                let dir = (q - p) / seg;
+                let at = (along + t0 * len) % period;
+                if at < dash {
+                    let end = (dash - at).min(seg);
+                    out.push(egui::Shape::line_segment([p, p + dir * end], stroke));
+                }
+                let mut pos = period - at;
+                while pos < seg {
+                    let end = (pos + dash).min(seg);
+                    out.push(egui::Shape::line_segment(
+                        [p + dir * pos, p + dir * end],
+                        stroke,
+                    ));
+                    pos += period;
+                }
+            }
+        }
+        along += len;
+    }
+}
+
+/// The part of the segment `a`–`b` inside `r`, as the two places along it
+/// (0 at `a`, 1 at `b`); none if it misses `r`.
+fn clip_segment(a: Pos2, b: Pos2, r: Rect) -> Option<(f32, f32)> {
+    if !(a.x.is_finite() && a.y.is_finite() && b.x.is_finite() && b.y.is_finite()) {
+        return None;
+    }
+    let (mut t0, mut t1) = (0.0f32, 1.0f32);
+    let d = b - a;
+    for (p, q) in [
+        (-d.x, a.x - r.min.x),
+        (d.x, r.max.x - a.x),
+        (-d.y, a.y - r.min.y),
+        (d.y, r.max.y - a.y),
+    ] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                t0 = t0.max(t);
+            } else {
+                t1 = t1.min(t);
+            }
+            if t0 > t1 {
+                return None;
+            }
+        }
+    }
+    Some((t0, t1))
 }
 
 /// Outline of a shape's source geometry, for selection highlighting.
@@ -680,7 +791,9 @@ pub fn draw_outline(
         if closed && let Some(&f) = kept.first() {
             kept.push(f);
         }
-        painter.extend(egui::Shape::dashed_line(&kept, stroke, 6.0, 4.0));
+        let mut dashes = Vec::new();
+        dashed_within(&mut dashes, &kept, painter.clip_rect(), stroke, 6.0, 4.0);
+        painter.extend(dashes);
     }
 }
 
@@ -759,7 +872,39 @@ fn column_of(s: &Shape) -> Option<Vec<Vec<P>>> {
     Some(r.outline())
 }
 
-fn dist_to_polyline(pts: &[P], closed: bool, p: P) -> f64 {
+/// The topmost shape whose own line (a fill's edge, a line's middle) is
+/// within `tol` of `p`, of those to `keep`.
+pub fn outline_hit_where(
+    shapes: &[Shape],
+    p: P,
+    tol: f64,
+    keep: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    // (As above, its box first.)
+    let on = |pts: &[P], closed: bool, tol: f64| {
+        let mut b = zigzag::geom::Bounds::empty();
+        pts.iter().for_each(|&q| b.add(q));
+        !b.is_empty()
+            && p.x >= b.min.x - tol
+            && p.x <= b.max.x + tol
+            && p.y >= b.min.y - tol
+            && p.y <= b.max.y + tol
+            && dist_to_polyline(pts, closed, p) <= tol
+    };
+    (0..shapes.len()).rev().filter(|&i| keep(i)).find(|&i| match &shapes[i].geometry {
+        Geometry::Fill { rings, .. } => rings.iter().any(|r| on(r, true, tol)),
+        Geometry::Stroke { lines, width } => {
+            lines.iter().any(|(l, closed)| on(l, *closed, (width / 2.0).max(tol)))
+        }
+    })
+}
+
+/// Whether `s` is a satin drawn as its two rails (see [`column_of`]).
+pub(crate) fn is_two_rails(s: &Shape) -> bool {
+    column_of(s).is_some()
+}
+
+pub(crate) fn dist_to_polyline(pts: &[P], closed: bool, p: P) -> f64 {
     let n = pts.len();
     if n == 0 {
         return f64::INFINITY;
@@ -790,7 +935,7 @@ pub fn draw_hoop(
     h_mm: f64,
     label: &str,
     over: bool,
-    cloth: Color32,
+    cloth: crate::cloth_view::Ground,
 ) {
     let p = crate::theme::pal(painter.ctx());
     let a = view.to_screen(rect, P::new(-w_mm * 5.0, -h_mm * 5.0));
@@ -804,7 +949,7 @@ pub fn draw_hoop(
         color: Color32::from_black_alpha(if p.dark { 120 } else { 40 }),
     };
     painter.add(shadow.as_shape(r, radius));
-    painter.rect_filled(r, radius, cloth);
+    crate::cloth_view::fill(painter, r, radius, rect, view, cloth);
     let edge = if over {
         p.error
     } else {
@@ -914,6 +1059,47 @@ mod perf_bench {
 mod tests {
     use super::*;
     use zigzag::design::{Block, Run};
+
+    /// Dashes are only made for the part of a line that's in view, and are
+    /// where the whole line's dashes are.
+    #[test]
+    fn a_dashed_line_is_only_made_where_it_shows() {
+        let rect = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(100.0, 100.0));
+        let stroke = Stroke::new(1.0, Color32::WHITE);
+        let ends = |shapes: &[egui::Shape]| -> Vec<(f32, f32)> {
+            shapes
+                .iter()
+                .map(|s| match s {
+                    egui::Shape::LineSegment { points, .. } => (points[0].x, points[1].x),
+                    _ => panic!("a dash is a line"),
+                })
+                .collect()
+        };
+        // A line 100,000 points long through the view: a few dozen dashes,
+        // not thirty thousand.
+        let line = [Pos2::new(-50_000.0, 50.0), Pos2::new(50_000.0, 50.0)];
+        let mut cut = Vec::new();
+        dashed_within(&mut cut, &line, rect, stroke, 4.0, 3.0);
+        assert!((10..40).contains(&cut.len()), "{}", cut.len());
+        let whole = ends(&egui::Shape::dashed_line(&line, stroke, 4.0, 3.0));
+        for (a, b) in ends(&cut) {
+            if a > 0.0 && b < 100.0 {
+                assert!(
+                    whole.iter().any(|&(x, y)| (x - a).abs() < 0.05 && (y - b).abs() < 0.05),
+                    "a dash at {a}–{b} that the whole line hasn't"
+                );
+            }
+        }
+        // One that misses the view: none.
+        let mut none = Vec::new();
+        dashed_within(&mut none, &[Pos2::new(-500.0, 300.0), Pos2::new(900.0, 300.0)], rect, stroke, 4.0, 3.0);
+        assert!(none.is_empty());
+        // One wholly inside: as before.
+        let short = [Pos2::new(10.0, 10.0), Pos2::new(60.0, 40.0)];
+        let mut same = Vec::new();
+        dashed_within(&mut same, &short, rect, stroke, 4.0, 3.0);
+        assert_eq!(same.len(), egui::Shape::dashed_line(&short, stroke, 4.0, 3.0).len());
+    }
 
     fn zigzag_design() -> Design {
         let run = |y: f64, n: usize, trim: bool| Run {
@@ -1166,5 +1352,42 @@ mod stays_on_the_canvas {
                 h.state().canvas_rect
             );
         }
+    }
+
+    #[test]
+    fn dashed_within_keeps_dashes_across_short_polyline_chords() {
+        use super::dashed_within;
+        use eframe::egui::{self, Color32, Pos2, Rect, Stroke};
+        let pts: Vec<Pos2> = (0..=20).map(|k| Pos2::new(k as f32 * 2.0, 10.0)).collect();
+        let mut shapes = Vec::new();
+        dashed_within(
+            &mut shapes,
+            &pts,
+            Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(100.0, 20.0)),
+            Stroke::new(1.0, Color32::RED),
+            6.0,
+            4.0,
+        );
+        // 40 px with 6 px dash / 4 px gap should cover 24 px of drawn ink
+        // across the 2 px chords, not drop mid-dash chords.
+        let drawn: f32 = shapes
+            .iter()
+            .map(|s| match s {
+                egui::Shape::LineSegment { points, .. } => points[0].distance(points[1]),
+                _ => 0.0,
+            })
+            .sum();
+        assert!((drawn - 24.0).abs() < 1e-3, "drawn={drawn}");
+        // Non-finite points are ignored cleanly.
+        let mut bad = Vec::new();
+        dashed_within(
+            &mut bad,
+            &[Pos2::new(f32::NAN, 0.0), Pos2::new(10.0, 0.0)],
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(100.0, 20.0)),
+            Stroke::new(1.0, Color32::RED),
+            6.0,
+            4.0,
+        );
+        assert!(bad.is_empty());
     }
 }

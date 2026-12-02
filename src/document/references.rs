@@ -5,6 +5,12 @@ use anyhow::{Context, Result, bail};
 use std::sync::Arc;
 
 const SLOT: &str = "data-zigzag-source-slot";
+/// How strongly ZigZag draws an image, once that's been set (0 to 1): its
+/// own setting, not the SVG's `opacity`, which other editors draw it by.
+const SHOWN: &str = "data-reference-opacity";
+/// How strongly one is drawn till then, of its own opacity: a backdrop,
+/// for the stitches to stand out from.
+const DIMMED: f32 = 0.35;
 const RECOVERY_OFFSET: &str = "data-zigzag-session-offset";
 const RECOVERY_SOURCE: &str = "zigzag-session:";
 
@@ -33,9 +39,7 @@ impl ReferenceSource {
                 std::process::id()
             )
         });
-        let embedded_raster = ["png", "jpeg", "gif", "webp"]
-            .iter()
-            .any(|kind| source.starts_with(&format!("data:image/{kind};base64,")));
+        let embedded_raster = embedded_raster_data(&source).is_some();
         Self {
             key: format!("{run}{:016x}", NEXT.fetch_add(1, Ordering::Relaxed)),
             source,
@@ -47,6 +51,20 @@ impl ReferenceSource {
     pub fn key(&self) -> &str {
         &self.key
     }
+}
+
+/// The base64 data of a `data:` address that says it's a raster image of a
+/// kind Studio decodes (it may be broken into lines, as Inkscape writes
+/// it). Nothing is decoded or checked here.
+pub fn embedded_raster_data(source: &str) -> Option<&str> {
+    let (header, data) = source.split_once(',')?;
+    // (`data:image/jpeg;base64`, in any case: nothing longer is one.)
+    if header.len() > 40 {
+        return None;
+    }
+    let header = header.trim().to_ascii_lowercase();
+    let kind = header.strip_prefix("data:image/")?.strip_suffix(";base64")?;
+    matches!(kind, "png" | "jpeg" | "jpg" | "gif" | "webp").then_some(data)
 }
 
 /// Private recovery addresses never name a filesystem path.
@@ -62,7 +80,7 @@ fn image(n: roxmltree::Node<'_, '_>) -> bool {
 /// Remove all image elements, including unsupported/external images. Invalid
 /// XML is an error: callers must not fall back to uploading the original.
 pub fn reference_free_svg(xml: &str) -> Result<String> {
-    let doc = roxmltree::Document::parse(xml).context("sanitizing SVG images")?;
+    let doc = crate::svg::parse_xml(xml).context("sanitizing SVG images")?;
     let ranges = doc
         .descendants()
         .filter(|n| image(*n))
@@ -76,7 +94,7 @@ pub(super) fn extract(xml: &str) -> Result<(String, Arc<[ReferenceSource]>)> {
     if !xml.contains("image") && !xml.contains("feImage") {
         return Ok((xml.to_owned(), Arc::from([])));
     }
-    let doc = roxmltree::Document::parse(xml).context("reading SVG image sources")?;
+    let doc = crate::svg::parse_xml(xml).context("reading SVG image sources")?;
     let mut sources = Vec::new();
     let mut edits = Vec::new();
     for n in doc.descendants().filter(|n| image(*n)) {
@@ -111,7 +129,7 @@ pub(super) fn source_for_id<'a>(
     sources: &'a [ReferenceSource],
     id: &str,
 ) -> Result<Option<&'a ReferenceSource>> {
-    let doc = roxmltree::Document::parse(xml).context("reading SVG image")?;
+    let doc = crate::svg::parse_xml(xml).context("reading SVG image")?;
     Ok(doc
         .descendants()
         .find(|n| image(*n) && n.attribute("id") == Some(id))
@@ -121,7 +139,7 @@ pub(super) fn source_for_id<'a>(
 }
 
 pub(super) fn restore(xml: &str, sources: &[ReferenceSource]) -> Result<String> {
-    let doc = roxmltree::Document::parse(xml).context("saving SVG image sources")?;
+    let doc = crate::svg::parse_xml(xml).context("saving SVG image sources")?;
     let mut edits = Vec::new();
     for n in doc.descendants().filter(|n| image(*n)) {
         let Some(slot) = n.attribute_node(SLOT) else {
@@ -155,10 +173,18 @@ pub struct ImagePlacement {
     pub hidden: bool,
     pub locked: bool,
     pub opacity: f32,
+    /// How strongly it's drawn, if that's been set (see
+    /// [`ImagePlacement::strength`]).
+    pub shown: Option<f32>,
     pub aspect: String,
 }
 
 impl ImagePlacement {
+    /// How strongly it's drawn, 0 to 1.
+    pub fn strength(&self) -> f32 {
+        self.shown.unwrap_or(self.opacity * DIMMED)
+    }
+
     pub fn bounds(&self) -> crate::geom::Bounds {
         let mut b = crate::geom::Bounds::empty();
         for p in self.corners {
@@ -193,7 +219,7 @@ impl super::Document {
         if self.references.is_empty() {
             return Ok(xml);
         }
-        let doc = roxmltree::Document::parse(&xml)?;
+        let doc = crate::svg::parse_xml(&xml)?;
         let root = doc.root_element();
         let mut edits = Vec::new();
         // Render may resize a native hoop before sync has adjusted its origin.
@@ -235,7 +261,7 @@ impl super::Document {
         &mut self,
         mut read: impl FnMut(&str) -> Result<Arc<str>>,
     ) -> Result<()> {
-        let xml = roxmltree::Document::parse(&self.xml)?;
+        let xml = crate::svg::parse_xml(&self.xml)?;
         if let Some(a) = xml.root_element().attribute_node(RECOVERY_OFFSET) {
             let values = a
                 .value()
@@ -269,7 +295,7 @@ impl super::Document {
         if self.references.is_empty() {
             return Ok(Vec::new());
         }
-        let doc = roxmltree::Document::parse(&self.xml)?;
+        let doc = crate::svg::parse_xml(&self.xml)?;
         let root = affine_mul(
             translation(-self.offset),
             affine_mul(
@@ -395,6 +421,11 @@ impl super::Document {
                 hidden: hidden || display_none,
                 locked,
                 opacity,
+                shown: n
+                    .attribute(SHOWN)
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .filter(|v| v.is_finite())
+                    .map(|v| v.clamp(0., 1.)),
                 aspect: n
                     .attribute("preserveAspectRatio")
                     .unwrap_or("xMidYMid meet")
@@ -418,7 +449,7 @@ impl super::Document {
         // Non-rendered image sources (for example an SVG filter's feImage)
         // have no editable placement in Studio. Do not silently discard them.
         // Leave the original file untouched if their merge is unsupported.
-        let source_nodes = roxmltree::Document::parse(&local.xml)?
+        let source_nodes = crate::svg::parse_xml(&local.xml)?
             .descendants()
             .filter(|n| image(*n) && n.attribute(SLOT).is_some())
             .count();
@@ -429,7 +460,7 @@ impl super::Document {
 
         // The root-transform probe and sync expect an explicit closing tag.
         // Expand an empty root before either of them reads it.
-        let doc = roxmltree::Document::parse(&self.xml)?;
+        let doc = crate::svg::parse_xml(&self.xml)?;
         let root = doc.root_element();
         let range = root.range();
         if self.xml[range.clone()].ends_with("/>") {
@@ -439,7 +470,7 @@ impl super::Document {
             self.xml.replace_range(range.end - 2..range.end, &closing);
         }
         self.sync()?;
-        let doc = roxmltree::Document::parse(&self.xml)?;
+        let doc = crate::svg::parse_xml(&self.xml)?;
         let root = doc.root_element();
         if self.shapes.is_empty()
             && self.references.is_empty()
@@ -484,9 +515,13 @@ impl super::Document {
                 .as_deref()
                 .map(|name| format!(" data-name=\"{}\"", super::xml_escape(name)))
                 .unwrap_or_default();
+            let shown = image
+                .shown
+                .map(|v| format!(" {SHOWN}=\"{v}\""))
+                .unwrap_or_default();
             let visibility = if image.hidden { "hidden" } else { "visible" };
             fragment.push_str(&format!(
-                r#"<image xmlns="http://www.w3.org/2000/svg" id="{}" {SLOT}="{slot}" x="0" y="0" width="{w}" height="{h}" transform="{}" opacity="{}" visibility="{visibility}" data-locked="{}" preserveAspectRatio="{}"{label}/>"#,
+                r#"<image xmlns="http://www.w3.org/2000/svg" id="{}" {SLOT}="{slot}" x="0" y="0" width="{w}" height="{h}" transform="{}" opacity="{}" visibility="{visibility}" data-locked="{}" preserveAspectRatio="{}"{label}{shown}/>"#,
                 super::xml_escape(&id),
                 super::edit::fmt_matrix(matrix),
                 image.opacity,
@@ -543,7 +578,7 @@ impl super::Document {
             -height / 2.,
             super::edit::fmt_matrix(m)
         );
-        let xml = roxmltree::Document::parse(&self.xml)?;
+        let xml = crate::svg::parse_xml(&self.xml)?;
         let root = xml.root_element();
         let end = root.range().end;
         // Imported references are backdrops in SVG editors as well as Studio.
@@ -607,6 +642,15 @@ impl super::Document {
         })
     }
 
+    /// Draw images this strongly, 0 to 1.
+    pub fn set_image_strength(&mut self, ids: &[String], to: f32) -> Result<()> {
+        if !to.is_finite() {
+            bail!("invalid image opacity")
+        }
+        let to = format!("{:.2}", to.clamp(0., 1.));
+        self.edit_images(ids, |_| Ok(Some((SHOWN, to.clone()))))
+    }
+
     pub fn image_flag(&mut self, ids: &[String], lock: bool, on: bool) -> Result<()> {
         self.edit_images(ids, |n| {
             if lock {
@@ -638,7 +682,7 @@ impl super::Document {
             return Ok(false);
         }
         self.sync()?;
-        let doc = roxmltree::Document::parse(&self.xml)?;
+        let doc = crate::svg::parse_xml(&self.xml)?;
         let find = |id: &str| {
             doc.descendants()
                 .find(|n| n.has_tag_name("image") && n.attribute("id") == Some(id))
@@ -682,7 +726,7 @@ impl super::Document {
         self.edit_images(ids, |_| Ok(None))?;
         // Only the undo snapshots that still contain a removed image should
         // retain its source. Remap the live slots without copying image bytes.
-        let doc = roxmltree::Document::parse(&self.xml)?;
+        let doc = crate::svg::parse_xml(&self.xml)?;
         let mut remap = std::collections::HashMap::new();
         let mut sources = Vec::new();
         let mut edits = Vec::new();
@@ -715,7 +759,7 @@ impl super::Document {
         mut f: impl FnMut(roxmltree::Node<'_, '_>) -> Result<Option<(&'static str, String)>>,
     ) -> Result<()> {
         self.sync()?;
-        let doc = roxmltree::Document::parse(&self.xml)?;
+        let doc = crate::svg::parse_xml(&self.xml)?;
         let mut edits = Vec::new();
         for n in doc.descendants().filter(|n| {
             n.has_tag_name("image")
@@ -749,6 +793,54 @@ mod tests {
 
     // Intentionally invalid image bytes: the document must not try to decode.
     const URI: &str = "data:image/png;base64,NOT_IMAGE_BYTES";
+
+    /// A file with a `<!DOCTYPE>` (Illustrator's, older Inkscape's) and a
+    /// picture in it opens, is edited, saved and shared: the picture's
+    /// code reads it as the rest does (see `svg::parse_xml`).
+    #[test]
+    fn a_file_with_a_doctype_and_a_picture_opens_and_is_shared() {
+        let svg = format!(
+            r##"<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="40mm" height="40mm" viewBox="0 0 40 40">
+  <image id="photo" x="2" y="2" width="20" height="10" href="{URI}"/>
+  <rect id="a" x="5" y="5" width="10" height="10" fill="#c00"/>
+</svg>"##
+        );
+        let mut d = Document::from_svg(&svg, "t", None).unwrap();
+        assert_eq!((d.shapes.len(), d.references.len()), (1, 1));
+        assert_eq!(d.images().unwrap().len(), 1);
+        d.transform(&[0], [1.0, 0.0, 0.0, 1.0, 1.0, 0.0]).unwrap();
+        let id = d.add_reference(Arc::from(URI), 100.0, 50.0).unwrap();
+        d.image_flag(&[id], true, true).unwrap();
+        let saved = d.to_svg().unwrap();
+        assert!(saved.contains("<!DOCTYPE") && saved.matches(URI).count() == 2);
+        let shared = d.to_svg_without_references().unwrap();
+        assert!(shared.contains("<!DOCTYPE") && !shared.contains("<image"));
+        // (And one with no picture, which is shared the same way.)
+        let no_picture = svg.lines().filter(|l| !l.contains("<image")).collect::<Vec<_>>().join("\n");
+        let d = Document::from_svg(&no_picture, "t", None).unwrap();
+        assert!(d.to_svg_without_references().unwrap().contains("<rect"));
+    }
+
+    /// An embedded picture is known as one however its address is written:
+    /// `jpg` for `jpeg`, in capitals, and broken into lines.
+    #[test]
+    fn an_embedded_picture_is_known_however_its_written() {
+        for (source, data) in [
+            ("data:image/png;base64,AAAA", Some("AAAA")),
+            ("data:image/jpg;base64,AAAA", Some("AAAA")),
+            ("DATA:IMAGE/JPEG;BASE64,AAAA", Some("AAAA")),
+            ("data:image/png;base64,AA AA\nAA", Some("AA AA\nAA")),
+            ("data:image/svg+xml;base64,AAAA", None),
+            ("data:image/png,AAAA", None),
+            ("https://example.com/a.png", None),
+            ("photos/a,b.png", None),
+        ] {
+            assert_eq!(embedded_raster_data(source), data, "{source}");
+            assert_eq!(ReferenceSource::new(Arc::from(source)).embedded_raster, data.is_some());
+        }
+    }
     fn svg(href: &str) -> String {
         format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="200" height="100" viewBox="-20 10 100 50"><g transform="translate(7 9) rotate(15)" opacity="0.6" visibility="hidden" inkscape:groupmode="layer" data-locked="true"><image id="photo" x="-4" y="12" width="30" height="18" transform="scale(2 3)" opacity="0.4" preserveAspectRatio="xMaxYMin slice" xlink:href="{href}"/></g><path id="art" d="M0 0H10V10H0Z" fill="red"/></svg>"#
@@ -767,7 +859,7 @@ mod tests {
             let shapes = target.shapes.len();
             target.merge_references_from(&local).unwrap();
             let xml = target.to_svg().unwrap();
-            let parsed = roxmltree::Document::parse(&xml).unwrap();
+            let parsed = crate::svg::parse_xml(&xml).unwrap();
             let ids: Vec<_> = parsed
                 .descendants()
                 .filter_map(|n| n.attribute("id"))
@@ -787,6 +879,36 @@ mod tests {
             }
             assert!(!xml.contains("data-zigzag-reference"));
         }
+    }
+
+    #[test]
+    fn how_strongly_an_image_is_drawn_is_kept_apart_from_its_own_opacity() {
+        let mut d = super::super::Document::from_svg(&svg(URI), "t", None).unwrap();
+        let before = d.images().unwrap()[0].clone();
+        assert_eq!(before.shown, None);
+        assert!((before.strength() - before.opacity * 0.35).abs() < 1e-6, "dimmed, as ever");
+        let ids = [before.id.clone()];
+        // All the way, whatever its own (and its group's) opacity.
+        d.set_image_strength(&ids, 1.).unwrap();
+        assert_eq!(d.images().unwrap()[0].strength(), 1.);
+        d.set_image_strength(&ids, 0.6).unwrap();
+        let set = d.images().unwrap()[0].clone();
+        assert_eq!((set.strength(), set.opacity), (0.6, before.opacity));
+        assert!(d.set_image_strength(&ids, f32::NAN).is_err());
+        // Saved, kept for recovery, and carried into a cloud copy.
+        let saved = super::super::Document::from_svg(&d.to_svg().unwrap(), "t", None).unwrap();
+        assert_eq!(saved.images().unwrap()[0].strength(), 0.6);
+        assert!(d.to_recovery_svg().unwrap().contains("data-reference-opacity=\"0.60\""));
+        let mut cloud = super::super::Document::empty();
+        cloud.merge_references_from(&d).unwrap();
+        assert_eq!(cloud.images().unwrap()[0].strength(), 0.6);
+        // One that was never set stays so.
+        d.set_image_strength(&ids, 7.).unwrap();
+        assert_eq!(d.images().unwrap()[0].strength(), 1.);
+        let plain = super::super::Document::from_svg(&svg(URI), "t", None).unwrap();
+        let mut cloud = super::super::Document::empty();
+        cloud.merge_references_from(&plain).unwrap();
+        assert_eq!(cloud.images().unwrap()[0].shown, None);
     }
 
     #[test]
@@ -1000,8 +1122,8 @@ mod tests {
         assert!(!d.xml.contains(URI));
         let saved = d.to_svg().unwrap();
         assert!(!saved.contains(SLOT));
-        let before = roxmltree::Document::parse(&input).unwrap();
-        let after = roxmltree::Document::parse(&saved).unwrap();
+        let before = crate::svg::parse_xml(&input).unwrap();
+        let after = crate::svg::parse_xml(&saved).unwrap();
         fn find<'a, 'input>(doc: &'a roxmltree::Document<'input>) -> roxmltree::Node<'a, 'input> {
             doc.descendants()
                 .find(|n| n.attribute("id") == Some("photo"))

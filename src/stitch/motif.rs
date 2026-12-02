@@ -295,7 +295,7 @@ pub fn problems(m: &Motif, pattern: bool, angle: f64) -> Vec<String> {
     let small = 15.0; // 1.5 mm
     if m.w < small || m.h < small {
         out.push(format!(
-            "The tile is {:.1} × {:.1} mm: under 1.5 mm, the motif is lost in the stitches.",
+            "The tile is too small: at {:.1} × {:.1} mm, the motif is lost in the stitches (it needs 1.5 mm).",
             m.w / 10.0,
             m.h / 10.0
         ));

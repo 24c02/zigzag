@@ -229,6 +229,7 @@ mod tests {
             &crate::flyout::BRUSH_GROUP,
             &crate::flyout::BUILD_GROUP,
             &crate::flyout::SAMPLE_GROUP,
+            &crate::flyout::TYPE_GROUP,
         ];
         for name in tools.chain(groups.iter().flat_map(|g| g.iter().map(|e| e.1))) {
             add(Some("tool"), name, None, "src/studio/commands.rs");
@@ -241,6 +242,9 @@ mod tests {
         for f in zigzag::params::FABRICS {
             add(None, f.name, None, "src/params.rs");
             add(None, f.about, None, "src/params.rs");
+        }
+        for c in zigzag::cloth::Cloth::ALL {
+            add(Some("cloth"), c.title(), None, "src/cloth.rs");
         }
         for l in zigzag::stitch::motif::Layout::ALL {
             add(None, l.label(), None, "src/stitch/motif.rs");
@@ -1353,9 +1357,17 @@ mod fits {
             // Characters the UI font hasn't got (Japanese, Chinese,
             // Korean) from the system's fonts, as the app has them; a
             // box where the system hasn't any, rather than stopping.
-            h.ctx.add_font_provider(std::sync::Arc::new(
-                egui_system_font_provider::SystemFontProvider::new(),
-            ));
+            // (One for every scene: making it reads the system's fonts.)
+            static FONTS: std::sync::OnceLock<
+                std::sync::Arc<egui_system_font_provider::SystemFontProvider>,
+            > = std::sync::OnceLock::new();
+            h.ctx.add_font_provider(
+                FONTS
+                    .get_or_init(|| {
+                        std::sync::Arc::new(egui_system_font_provider::SystemFontProvider::new())
+                    })
+                    .clone(),
+            );
             h.ctx.set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
             h.ctx.set_theme(egui::ThemePreference::Light);
             h.run_steps(4);
@@ -1405,11 +1417,19 @@ mod fits {
         );
     }
 
-    /// And in each real translation, as it is.
+    /// And in each real translation, as it is. (Each on a thread of its
+    /// own, the language being the thread's: one after another they took
+    /// longer than every other test together.)
     #[test]
     fn each_translation_fits() {
-        for l in i18n::LANGUAGES {
-            let found = check(Some(l.code));
+        let found: Vec<_> = std::thread::scope(|scope| {
+            let checks: Vec<_> = i18n::LANGUAGES
+                .iter()
+                .map(|l| (l, scope.spawn(|| check(Some(l.code)))))
+                .collect();
+            checks.into_iter().map(|(l, c)| (l, c.join().unwrap())).collect()
+        });
+        for (l, found) in found {
             assert!(
                 found.is_empty(),
                 "Text that doesn't fit in {} (ZIGZAG_LANG={}):\n{}",

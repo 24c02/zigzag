@@ -266,6 +266,10 @@ fn source_file(dir: &Path, key: &str) -> PathBuf {
     dir.join(format!("source-{key}.asset"))
 }
 
+/// How a recovery names a picture kept beside it (see
+/// `zigzag::document::references::recovery_source_key`).
+const SOURCE_ADDRESS: &str = "zigzag-session:";
+
 /// Assets stay while any recovery (including a quarantined crash) needs them.
 /// Undo owns its source Arcs and can persist a collected asset again.
 fn clean_sources(dir: &Path) {
@@ -278,23 +282,32 @@ fn clean_sources(dir: &Path) {
     else {
         return;
     };
+    let named = |path: &PathBuf| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    // (Nothing kept beside the recoveries: none of them is read for it.)
+    if !files.iter().any(|path| named(path).starts_with("source-")) {
+        return;
+    }
     let mut used = std::collections::HashSet::new();
     for path in &files {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let name = named(path);
         if name.starts_with("recovery") && name.ends_with(".svg") {
-            let Ok(xml) = std::fs::read_to_string(path) else {
+            // (One that can't be read may need any of them: all stay.)
+            let Ok(xml) = std::fs::read(path) else {
                 return;
             };
-            let Ok(doc) = roxmltree::Document::parse(&xml) else {
-                return;
-            };
-            for key in doc
-                .descendants()
-                .flat_map(|n| n.attributes())
-                .filter(|a| a.name() == "href")
-                .filter_map(|a| zigzag::document::references::recovery_source_key(a.value()))
-            {
-                used.insert(key.to_owned());
+            // Its text is searched, not parsed: a recovery set aside
+            // because it wouldn't load still names the pictures it needs.
+            let xml = String::from_utf8_lossy(&xml);
+            for at in xml.match_indices(SOURCE_ADDRESS).map(|(at, _)| at) {
+                let rest = &xml[at..];
+                let end = rest[SOURCE_ADDRESS.len()..]
+                    .find(|c: char| !c.is_ascii_hexdigit())
+                    .map_or(rest.len(), |n| SOURCE_ADDRESS.len() + n);
+                if let Some(key) =
+                    zigzag::document::references::recovery_source_key(&rest[..end])
+                {
+                    used.insert(key.to_owned());
+                }
             }
         }
     }
@@ -667,7 +680,8 @@ impl Studio {
     /// (or at once, when the window is closing).
     pub(crate) fn keep_session(&mut self, ctx: &eframe::egui::Context) {
         let now = ctx.input(|i| i.time);
-        let closing = ctx.input(|i| i.viewport().close_requested());
+        let closing = ctx.input(|i| i.viewport().close_requested())
+            && self.tabs.quit != crate::tabs::Quit::Asking;
         // A gesture under way: a button held, or the view being scrolled
         // or zoomed.
         let busy = ctx.input(|i| {
@@ -693,7 +707,14 @@ impl Studio {
             self.wait_session_writer();
         }
         if self.previewing() {
-            return None;
+            if !closing {
+                return None;
+            }
+            // On the way out a preview is let go (it was never applied),
+            // and what was changed before it opened is written: skipping
+            // the write here lost the last edits when quitting with a
+            // preview window open.
+            self.cancel_previews();
         }
         self.poll_session_writer();
         // A whole frame went by with the restored documents: they're safe.
@@ -1532,6 +1553,28 @@ mod tests {
 <circle id="dot" cx="45" cy="20" r="8" fill="#2c3e50"/>
 </svg>"##;
 
+    /// Quitting with a preview window open keeps the changes made before
+    /// it opened (the write was skipped while a preview showed), and not
+    /// the preview, which was never applied.
+    #[test]
+    fn quitting_with_a_preview_open_keeps_the_unsaved_changes() {
+        let dir = temp_dir("preview");
+        let file = dir.join("logo.svg");
+        std::fs::write(&file, SVG).unwrap();
+        let mut a = studio_in(&dir);
+        a.load(&file);
+        a.structural(|d| d.delete(0)).unwrap();
+        a.open_design_dialog();
+        assert!(a.previewing());
+        a.flush_session();
+        assert!(!a.previewing(), "the preview is let go");
+        drop(a);
+
+        let mut b = studio_in(&dir);
+        assert!(b.restore_session());
+        assert_eq!(b.doc.shapes.len(), 1, "the delete came back");
+    }
+
     fn reference_doc(path: Option<PathBuf>) -> Document {
         let mut d = Document::from_svg(SVG, "reference", path).unwrap();
         let id = d
@@ -1702,6 +1745,19 @@ mod tests {
         std::fs::rename(&file, aside(&file, "crashed")).unwrap();
         clean_sources(&dir);
         assert!(asset.exists());
+        // One set aside because it wouldn't load needs its own too, and
+        // doesn't keep the others' from being cleared out.
+        let unread = dir.join("recovery-7-unreadable.svg");
+        let other = source_file(&dir, &"ab".repeat(16));
+        std::fs::write(&unread, format!("<svg><image href=\"zigzag-session:{}\"", "ab".repeat(16))).unwrap();
+        std::fs::write(&other, "x").unwrap();
+        let stray = source_file(&dir, &"cd".repeat(16));
+        std::fs::write(&stray, "x").unwrap();
+        clean_sources(&dir);
+        assert!(asset.exists() && other.exists() && !stray.exists());
+        std::fs::remove_file(&unread).unwrap();
+        clean_sources(&dir);
+        assert!(asset.exists() && !other.exists());
         #[cfg(unix)]
         {
             std::fs::remove_file(&asset).unwrap();

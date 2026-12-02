@@ -35,7 +35,7 @@ pub struct ToolEntry {
 
 /// The tool strip's tools, top to bottom, each group's in its flyout's
 /// order.
-pub const TOOLS: [Tool; 22] = [
+pub const TOOLS: [Tool; 23] = [
     Tool::Select,
     Tool::Direct,
     Tool::Lasso,
@@ -58,6 +58,7 @@ pub const TOOLS: [Tool; 22] = [
     Tool::Eyedropper,
     Tool::Measure,
     Tool::Text,
+    Tool::TypeOnPath,
 ];
 
 const SELECTION: Option<&str> = Some("Direct Selection Tools");
@@ -65,6 +66,7 @@ const PEN: Option<&str> = Some("Pen Tools");
 const BRUSH: Option<&str> = Some("Brush Tools");
 const BUILD: Option<&str> = Some("Shape Builder Tools");
 const SAMPLE: Option<&str> = Some("Eyedropper Tools");
+const TYPE: Option<&str> = Some("Type Tools");
 
 pub fn tool(t: Tool) -> ToolEntry {
     let (name, key, group, summary, how): (_, _, _, _, &'static [&'static str]) = match t {
@@ -286,13 +288,25 @@ pub fn tool(t: Tool) -> ToolEntry {
         Tool::Text => (
             "Type",
             "T",
-            None,
+            TYPE,
             "Add lettering.",
             &[
                 "Click where the text should go, and type. {Return} starts a new line; {Esc} finishes.",
                 "Click lettering to edit it.",
-                "Select a path first, then click it, to set your text along it.",
+                "Click an open line to set your text along it. It lights up first; with text on it, it's no longer sewn. Hold {alt} to put ordinary text there.",
+                "To go round a closed shape, use **Type on a Path**, or select the shape first, then click it.",
                 "Choose the font and size in the **Lettering** panel. Keep letters at least 5 mm tall to sew clearly.",
+            ],
+        ),
+        Tool::TypeOnPath => (
+            "Type on a Path",
+            "",
+            TYPE,
+            "Add lettering along a path.",
+            &[
+                "Click a path, or a shape's edge, and type. The text starts where you click; the path itself is no longer sewn.",
+                "Then, with **Select**, drag the brackets at the text's start and end to set where it begins and ends. Letters that don't fit between them aren't sewn.",
+                "Drag the bracket in the middle to slide the text along the path, or across the path to put it on the other side. Hold {cmd} to only slide it.",
             ],
         ),
     };
@@ -332,6 +346,7 @@ pub fn icon(t: Tool) -> Icon {
         Tool::Eyedropper => Icon::Eyedropper,
         Tool::Measure => Icon::Measure,
         Tool::Text => Icon::Text,
+        Tool::TypeOnPath => Icon::TypeOnPath,
     }
 }
 
@@ -729,7 +744,9 @@ mod tests {
 
     #[test]
     fn every_tool_in_the_strip_is_in_the_glossary_once() {
-        use crate::flyout::{BRUSH_GROUP, BUILD_GROUP, DIRECT_GROUP, PEN_GROUP, SAMPLE_GROUP};
+        use crate::flyout::{
+            BRUSH_GROUP, BUILD_GROUP, DIRECT_GROUP, PEN_GROUP, SAMPLE_GROUP, TYPE_GROUP,
+        };
         let mut strip: Vec<Tool> = crate::commands::TOOLS.iter().map(|t| t.0).collect();
         for g in [
             &DIRECT_GROUP[..],
@@ -737,6 +754,7 @@ mod tests {
             &BRUSH_GROUP,
             &BUILD_GROUP,
             &SAMPLE_GROUP,
+            &TYPE_GROUP,
         ] {
             strip.extend(g.iter().map(|e| e.0));
         }
@@ -752,7 +770,9 @@ mod tests {
 
     #[test]
     fn the_glossary_names_tools_and_keys_as_the_strip_does() {
-        use crate::flyout::{BRUSH_GROUP, BUILD_GROUP, DIRECT_GROUP, PEN_GROUP, SAMPLE_GROUP};
+        use crate::flyout::{
+            BRUSH_GROUP, BUILD_GROUP, DIRECT_GROUP, PEN_GROUP, SAMPLE_GROUP, TYPE_GROUP,
+        };
         for (t, label, key) in crate::commands::TOOLS {
             let e = tool(t);
             // (The strip's slot for the shapes is named for the one in it.)
@@ -767,6 +787,7 @@ mod tests {
             &BRUSH_GROUP,
             &BUILD_GROUP,
             &SAMPLE_GROUP,
+            &TYPE_GROUP,
         ] {
             for (t, name, key, ic) in g {
                 assert_eq!(icon(*t), *ic, "{t:?}'s icon");

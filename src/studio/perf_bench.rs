@@ -182,7 +182,8 @@ fn typing_and_dragging_on_a_traced_logo() {
 /// `.svg` in the folder `ZIGZAG_DESIGNS` names. Each figure is the UI pass
 /// of a frame (what [`Studio::frame`] takes; the app draws stitches on the
 /// GPU, so the painter's tessellation of them here would say nothing).
-/// With `TL_PROFILE=1`, each frame's sections go to stderr as well.
+/// With `TL_PROFILE=1`, each frame's sections go to stderr as well; with
+/// `ZIGZAG_VIEW=shapes`, it's all in the Shapes view.
 ///
 /// `ZIGZAG_DESIGNS=<folder> cargo test --release --features gui --bin zigzag-studio perf_bench::gestures -- --ignored --nocapture`
 #[test]
@@ -204,6 +205,9 @@ fn gestures_on_designs_of_your_own() {
                 Studio::with_file(None, None),
             );
         h.state_mut().planner.timed = true;
+        if std::env::var("ZIGZAG_VIEW").as_deref() == Ok("shapes") {
+            h.state_mut().set_stitch_view(crate::canvas::StitchView::Shapes);
+        }
         let doc = zigzag::document::Document::open(&file).unwrap();
         h.state_mut().set_document(doc);
         h.run_steps(5);

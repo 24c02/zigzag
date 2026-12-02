@@ -108,6 +108,9 @@ pub struct Prefs {
     pub gpu: bool,
     /// What draws the window, from the next launch.
     pub renderer: RendererChoice,
+    /// The AI features: the Agent panel and the server agents connect to
+    /// (see `ai`). Off, whatever the rest of the agent settings say.
+    pub ai: bool,
     /// Run the server agents connect to (MCP), on this port. Read when the
     /// app starts; `--mcp-port`, `--no-mcp` and `ZIGZAG_MCP_PORT` win.
     pub agent_server: bool,
@@ -151,6 +154,8 @@ pub struct Prefs {
     /// Snap to other objects and the hoop while dragging (View › Smart
     /// Guides, ⌘U): kept the same way.
     pub smart_guides: bool,
+    /// The preview fabrics are listed by name, not shown as pictures.
+    pub fabric_list: bool,
     path: Option<PathBuf>,
 }
 
@@ -164,6 +169,7 @@ impl Default for Prefs {
             compact: crate::platform::COMPACT_FIRST,
             gpu: true,
             renderer: RendererChoice::Automatic,
+            ai: true,
             agent_server: true,
             agent_port: crate::mcp::DEFAULT_PORT,
             folds: Default::default(),
@@ -179,6 +185,7 @@ impl Default for Prefs {
             advanced: true,
             show_jumps: true,
             smart_guides: true,
+            fabric_list: false,
             path: None,
         }
     }
@@ -234,6 +241,9 @@ impl Prefs {
         if let Some(on) = v["show_jumps"].as_bool() {
             p.show_jumps = on;
         }
+        if let Some(on) = v["fabric_list"].as_bool() {
+            p.fabric_list = on;
+        }
         if let Some(on) = v["smart_guides"].as_bool() {
             p.smart_guides = on;
         }
@@ -260,6 +270,9 @@ impl Prefs {
         }
         if let Some(r) = v["renderer"].as_str().and_then(RendererChoice::from_id) {
             p.renderer = r;
+        }
+        if let Some(on) = v["ai_features"].as_bool() {
+            p.ai = on;
         }
         if let Some(on) = v["agent_server"].as_bool() {
             p.agent_server = on;
@@ -321,6 +334,7 @@ impl Prefs {
             "layout": if self.compact { "compact" } else { "standard" },
             "gpu": self.gpu,
             "renderer": self.renderer.id(),
+            "ai_features": self.ai,
             "agent_server": self.agent_server,
             "agent_port": self.agent_port,
             "sections": self.folds,
@@ -336,11 +350,12 @@ impl Prefs {
             "advanced": self.advanced,
             "show_jumps": self.show_jumps,
             "smart_guides": self.smart_guides,
+            "fabric_list": self.fabric_list,
         });
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(path, serde_json::to_string_pretty(&v).unwrap_or_default());
+        let _ = zigzag::safe_write::write(path, serde_json::to_string_pretty(&v).unwrap_or_default().as_bytes());
     }
 
     /// Whether the section called `name` is open: as it was left, or
@@ -384,10 +399,10 @@ impl Section {
         Section::Account,
     ];
 
-    /// Whether there's anything in it on this device: Agent, only where
-    /// agents can run (see `platform::PROGRAMS`).
-    fn offered(self) -> bool {
-        self != Section::Agent || crate::platform::PROGRAMS
+    /// Whether there's anything in it: Agent, only with the AI features
+    /// on (`ai`: see `Studio::ai`).
+    fn offered(self, ai: bool) -> bool {
+        self != Section::Agent || ai
     }
 
     fn label(self) -> &'static str {
@@ -784,9 +799,10 @@ impl Studio {
     /// Open Settings at `section`. In Machines, on the document's machine
     /// (or the one new documents start on).
     pub fn open_settings(&mut self, section: Section) {
+        let ai = self.ai();
         let ui = &mut self.settings_ui;
         ui.open = true;
-        ui.section = if section.offered() {
+        ui.section = if section.offered(ai) {
             section
         } else {
             Section::General
@@ -833,15 +849,21 @@ impl Studio {
             let now = crate::language::apply(self.prefs.language.as_deref());
             // The menu bar, made again in the new language (the window's
             // own text is in it from the next frame).
-            #[cfg(target_os = "macos")]
-            if now != was
-                && self.native_menu.is_some()
-                && let Some(ctx) = self.egui_ctx.clone()
-                && let Ok(m) = crate::native_menu::NativeMenu::new(ctx, self)
-            {
-                self.native_menu = Some(m);
+            if now != was {
+                self.remake_native_menu();
             }
-            let _ = (was, now);
+        }
+    }
+
+    /// Make the Mac's menu bar again: in another language, or with other
+    /// commands in it.
+    pub(crate) fn remake_native_menu(&mut self) {
+        #[cfg(target_os = "macos")]
+        if self.native_menu.is_some()
+            && let Some(ctx) = self.egui_ctx.clone()
+            && let Ok(m) = crate::native_menu::NativeMenu::new(ctx, self)
+        {
+            self.native_menu = Some(m);
         }
     }
 
@@ -891,7 +913,8 @@ impl Studio {
                                 ui.set_width(SIDE_W - 2.0 * WELL);
                                 ui.set_min_height(BODY_H - 2.0 * WELL);
                                 ui.spacing_mut().item_spacing.y = 2.0;
-                                for s in Section::ALL.into_iter().filter(|s| s.offered()) {
+                                let ai = self.ai();
+                                for s in Section::ALL.into_iter().filter(|s| s.offered(ai)) {
                                     if section_row(ui, s.label(), self.settings_ui.section == s)
                                         .clicked()
                                     {
@@ -1421,9 +1444,11 @@ impl Studio {
         });
         note(
             ui,
-            tr(
-                "Translations are new: some panels are still in English. Agents, and the files ZigZag makes, use English.",
-            ),
+            if self.ai() {
+                tr("Translations are new: some panels are still in English. Agents, and the files ZigZag makes, use English.")
+            } else {
+                tr("Translations are new: some panels are still in English. The files ZigZag makes use English.")
+            },
         );
 
         group(ui, tr("Measurements"), false);
@@ -1448,6 +1473,10 @@ impl Studio {
         note(
             ui,
             tr("Off, the Stitch and Document panels show the few settings most designs need, and the fabric sets the rest. A setting that's been changed still shows."),
+        );
+        note(
+            ui,
+            tr("More, at the bottom of a panel, has the rest. The Compact layout always keeps its less used settings there."),
         );
 
         group(ui, tr("Appearance"), false);
@@ -1503,6 +1532,14 @@ impl Studio {
             ui,
             tr("Compact has slimmer bars, and panels that fit a narrow dock, leaving more of the window to your design."),
         );
+
+        if crate::platform::PROGRAMS {
+            group(ui, tr("AI"), false);
+            row(ui, tr("Features"), |ui, _| {
+                ui.checkbox(&mut prefs.ai, tr("Use AI features"));
+            });
+            note(ui, crate::ai::about_off());
+        }
 
         // (Only where there's a choice: see `platform`.)
         if crate::platform::STITCH_RENDERER_CHOICE {
@@ -1593,9 +1630,13 @@ impl Studio {
             self.set_units(units);
         }
         if prefs != self.prefs {
+            let ai = prefs.ai != self.prefs.ai;
             self.prefs = prefs;
             self.prefs.save();
             self.apply_prefs();
+            if ai {
+                self.apply_ai(&ui.ctx().clone());
+            }
             // (The interface size is taken up at the start of a frame.)
             ui.ctx().request_repaint();
         }
@@ -1784,6 +1825,8 @@ mod tests {
         p.gpu = false;
         assert_eq!(p.renderer, RendererChoice::Automatic);
         p.renderer = RendererChoice::OpenGl;
+        assert!(p.ai, "the AI features, unless they're turned off");
+        p.ai = false;
         p.agent_port = 9000;
         p.agent_log = false;
         p.agent_prompts = false;

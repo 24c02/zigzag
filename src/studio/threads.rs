@@ -300,6 +300,18 @@ pub fn paint_mixed(painter: &egui::Painter, r: egui::Rect, rounding: f32, p: &cr
     );
 }
 
+/// A swatch for none: empty, with a red slash.
+pub fn paint_none(painter: &egui::Painter, r: egui::Rect, rounding: f32, p: &crate::theme::Pal) {
+    painter.rect_stroke(r, rounding, Stroke::new(1.0, p.tertiary), egui::StrokeKind::Inside);
+    painter.line_segment(
+        [
+            r.left_bottom() + Vec2::new(4.0, -4.0),
+            r.right_top() + Vec2::new(-4.0, 4.0),
+        ],
+        Stroke::new(1.0, p.error),
+    );
+}
+
 pub fn swatch(ui: &mut egui::Ui, c: [u8; 3], size: f32, selected: bool) -> egui::Response {
     let p = pal_ui(ui);
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
@@ -506,7 +518,9 @@ impl Studio {
 
     /// Each thread the design uses, once: how many objects and stitches.
     /// Click a row to select its objects, its swatch to change the thread
-    /// everywhere it's used.
+    /// everywhere it's used. In the Compact layout, or a narrow panel in
+    /// either, they're outlined side by side, as many to a line as fit,
+    /// and named when they're pointed at.
     fn color_list(&mut self, ui: &mut egui::Ui) {
         let p = pal_ui(ui);
         let brand = self.view_tools.brand;
@@ -518,11 +532,45 @@ impl Studio {
         let mut select = None;
         ui.spacing_mut().item_spacing.y = 0.0;
         let mut open_picker = None;
-        for (c, objects, stitches) in &threads {
-            use crate::theme::{LIST_SWATCH, ROW_H, space};
-            // Same row layout as the sewing-order list.
-            let (rect, resp) =
-                ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
+        use crate::theme::{LIST_SWATCH, ROW_H, space};
+        let counts = |objects: &[usize], stitches: usize| {
+            format!("{} · {}", objects.len(), fmt_int(stitches))
+        };
+        // Side by side: all as wide as the widest needs, so they line up,
+        // and sharing what's left of the line.
+        let inline = crate::theme::compact(ui.ctx()) || crate::theme::narrow(ui);
+        let font = egui::FontId::proportional(11.0);
+        let (columns, width) = if inline {
+            let widest = threads
+                .iter()
+                .map(|(_, objects, stitches)| {
+                    let text = counts(objects, *stitches);
+                    ui.painter().layout_no_wrap(text, font.clone(), p.text).size().x
+                })
+                .fold(0.0, f32::max);
+            let least = space::XS + LIST_SWATCH + space::XS + widest + space::XS + 2.0;
+            let all = ui.available_width();
+            let columns = (((all + space::XS) / (least + space::XS)) as usize).max(1);
+            (columns, (all - (columns - 1) as f32 * space::XS) / columns as f32)
+        } else {
+            (1, ui.available_width())
+        };
+        let lines = threads.len().div_ceil(columns);
+        let pitch = if inline { ROW_H + space::XS } else { ROW_H };
+        let height = (lines as f32 * pitch - (pitch - ROW_H)).max(0.0);
+        let (area, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+        for (k, (c, objects, stitches)) in threads.iter().enumerate() {
+            let rect = egui::Rect::from_min_size(
+                area.min
+                    + Vec2::new(
+                        (k % columns) as f32 * (width + space::XS),
+                        (k / columns) as f32 * pitch,
+                    ),
+                Vec2::new(width, ROW_H),
+            );
+            // (Same row layout as the sewing-order list, when they're rows.)
+            let resp = ui.interact(rect, ui.make_persistent_id(("thread", *c)), Sense::click());
             let on = !selected.is_empty()
                 && objects.iter().all(|i| selected.contains(i))
                 && selected.len() == objects.len();
@@ -531,6 +579,14 @@ impl Studio {
                     .rect_filled(rect, 5.0, p.accent.gamma_multiply(0.18));
             } else if resp.hovered() {
                 ui.painter().rect_filled(rect, 5.0, p.hover);
+            }
+            if inline {
+                ui.painter().rect_stroke(
+                    rect,
+                    5.0,
+                    Stroke::new(1.0, if on { p.accent } else { p.separator }),
+                    egui::StrokeKind::Inside,
+                );
             }
             let sw = egui::Rect::from_min_size(
                 egui::pos2(rect.left() + space::XS, rect.center().y - LIST_SWATCH / 2.0),
@@ -557,40 +613,54 @@ impl Studio {
                 egui::StrokeKind::Inside,
             );
             let (_, name, number) = named(brand, *c);
-            painter.text(
-                egui::pos2(sw.right() + space::S, rect.center().y),
-                egui::Align2::LEFT_CENTER,
-                label(name, number),
-                egui::FontId::proportional(12.0),
-                if on { p.accent } else { p.text },
-            );
-            painter.text(
-                egui::pos2(rect.right() - space::XS, rect.center().y),
-                egui::Align2::RIGHT_CENTER,
-                format!("{} · {}", objects.len(), fmt_int(*stitches)),
-                egui::FontId::proportional(11.0),
-                p.secondary,
-            );
+            if inline {
+                painter.text(
+                    egui::pos2(rect.right() - space::XS - 1.0, rect.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    counts(objects, *stitches),
+                    font.clone(),
+                    if on { p.text } else { p.secondary },
+                );
+            } else {
+                painter.text(
+                    egui::pos2(sw.right() + space::S, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    label(name, number),
+                    egui::FontId::proportional(12.0),
+                    if on { p.accent } else { p.text },
+                );
+                painter.text(
+                    egui::pos2(rect.right() - space::XS, rect.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    counts(objects, *stitches),
+                    font.clone(),
+                    p.secondary,
+                );
+            }
+            // (Its name first, where it isn't written.)
+            let tip = |what: &str| {
+                if inline { [&label(name, number), what].join("\n") } else { what.to_string() }
+            };
             resp.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, label(name, number))
             });
             if swr
-                .on_hover_text(tr("Change this thread everywhere it's used"))
+                .on_hover_text(tip(tr("Change this thread everywhere it's used")))
                 .clicked()
             {
                 select = Some(objects.clone());
                 // Just left of the dock, level with the row.
                 let w = PICKER_W + 2.0 * space::M;
                 open_picker = Some(egui::pos2(
-                    rect.left() - space::M - space::S - w,
+                    area.left() - space::M - space::S - w,
                     rect.top() - space::M,
                 ));
             } else if resp
-                .on_hover_text(trn!(
+                .on_hover_text(tip(&trn!(
                     "Select the {n} object sewn in this thread",
                     "Select the {n} objects sewn in this thread",
                     n = objects.len()
-                ))
+                )))
                 .clicked()
             {
                 select = Some(objects.clone());
@@ -722,6 +792,41 @@ mod tests {
         h.get_by_label("Threads menu").click();
         h.run_steps(4);
         assert!(h.query_by_label("Group Colors").is_some());
+    }
+
+    /// In the Compact layout the threads are side by side, lined up, and
+    /// click as the rows do. They're named for screen readers, and when
+    /// they're pointed at.
+    #[test]
+    fn compact_threads_are_side_by_side() {
+        let mut h = studio();
+        let names = ["Ultramarine (406)", "Pumpkin (126)", "Red (800)"];
+        let at = |h: &Harness<'_, Studio>| names.map(|n| h.get_by_label(n).rect());
+        let rows = at(&h);
+        assert!(rows[0].bottom() <= rows[1].top() && rows[1].bottom() <= rows[2].top());
+        h.state_mut().prefs.compact = true;
+        h.run_steps(6);
+        let [a, b, c] = at(&h);
+        assert_eq!((a.top(), a.size()), (b.top(), b.size()));
+        assert!(a.right() < b.left() && b.right() < 1400.0, "{a:?} {b:?}");
+        assert!(c.top() > a.bottom() && c.left() == a.left(), "{a:?} {c:?}");
+        // Clicked: what's sewn in it.
+        h.get_by_label("Pumpkin (126)").click();
+        h.run_steps(4);
+        let sun = h.state().names.iter().position(|n| n == "sun").unwrap();
+        assert_eq!(h.state().sel_indices(), vec![sun]);
+        // Its swatch: the picker, for it all.
+        let red = at(&h)[2];
+        let swatch = red.left_center() + Vec2::new(10.0, 0.0);
+        h.hover_at(swatch);
+        h.run_steps(2);
+        h.drag_at(swatch);
+        h.run_steps(1);
+        h.drop_at(swatch);
+        h.run_steps(5);
+        let swoosh = h.state().names.iter().position(|n| n == "swoosh").unwrap();
+        assert_eq!(h.state().sel_indices(), vec![swoosh]);
+        assert!(h.query_by_label("Close").is_some(), "the picker's open");
     }
 
     #[test]

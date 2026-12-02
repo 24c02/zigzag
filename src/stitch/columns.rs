@@ -909,20 +909,165 @@ fn tip_rails(ring: &[P], outlines: &[Polyline], walls: &[(P, P)]) -> Option<Rail
     if n < 8 {
         return None;
     }
-    let rails_for = |i: usize, j: usize| -> Rails {
-        let a: Polyline = (i..=j).map(|k| pts[k]).collect();
-        let b: Polyline = (0..=(n - j + i)).map(|k| pts[(i + n - k) % n]).collect();
-        Rails {
-            a,
-            b,
-            closed: false,
-            sync: Vec::new(),
+    narrowest_splits(&pts)
+        .into_iter()
+        .map(|(_, i, j)| split_between(&pts, i, j))
+        .find(|rails| valid(rails, outlines, walls))
+}
+
+/// The ring `pts` as a column from point `i` to point `j`: one side the
+/// way round from `i` to `j`, the other the other way round.
+fn split_between(pts: &[P], i: usize, j: usize) -> Rails {
+    let n = pts.len();
+    let a: Polyline = (i..=j).map(|k| pts[k]).collect();
+    let b: Polyline = (0..=(n - j + i)).map(|k| pts[(i + n - k) % n]).collect();
+    Rails {
+        a,
+        b,
+        closed: false,
+        sync: Vec::new(),
+    }
+}
+
+/// The twelve narrowest columns the ring `pts` can be split into at two of
+/// its points: (mean width, the points), narrowest first.
+fn narrowest_splits(pts: &[P]) -> Vec<(f64, usize, usize)> {
+    let n = pts.len();
+    // How wide the column split at `i` and `j` is, across: the mean over a
+    // dozen places along it (none for one whose sides are too unlike).
+    let width = |i: usize, j: usize| -> Option<f64> {
+        let rails = split_between(pts, i, j);
+        let (la, lb) = (polyline_length(&rails.a), polyline_length(&rails.b));
+        if la.min(lb) < la.max(lb) * 0.45 {
+            return None;
         }
+        let ps = pairs(&rails, la.max(lb) / 12.0);
+        Some(ps.iter().map(|(a, b)| a.dist(*b)).sum::<f64>() / ps.len().max(1) as f64)
     };
+    // Every pair of points is a candidate, and measuring one walks the whole
+    // outline: for a traced shape of a thousand points that was half a
+    // million walks, a minute of planning for one object. So each is first
+    // measured roughly, from one table of distances round the ring (the same
+    // places across, found by looking them up), and only the narrowest few
+    // are measured for real. The rough figure is the real one to within
+    // rounding, except where noted (`sure`): those are all measured.
+    let mut cum = Vec::with_capacity(n + 1);
+    cum.push(0.0);
+    for k in 0..n {
+        cum.push(cum[k] + pts[k].dist(pts[(k + 1) % n]));
+    }
+    let round = cum[n];
+    if !round.is_finite() || round <= 0.0 {
+        return Vec::new();
+    }
+    let at = |s: f64| -> P {
+        let s = s.rem_euclid(round);
+        let k = cum.partition_point(|&c| c <= s).clamp(1, n);
+        let seg = cum[k] - cum[k - 1];
+        let t = if seg > 1e-12 { (s - cum[k - 1]) / seg } else { 0.0 };
+        pts[k - 1].lerp(pts[k % n], t)
+    };
+    const MARGIN: f64 = 1e-6;
+    // The twelve narrowest are tried: these are surely among the `KEEP`
+    // narrowest by the rough figure. Track the `KEEP`-th smallest rough
+    // width online so large rings don't allocate O(n^2) candidate memory.
+    const KEEP: usize = 64;
+    #[derive(Clone, Copy)]
+    struct OrdF64(f64);
+    impl PartialEq for OrdF64 {
+        fn eq(&self, other: &Self) -> bool {
+            self.0.to_bits() == other.0.to_bits()
+        }
+    }
+    impl Eq for OrdF64 {}
+    impl PartialOrd for OrdF64 {
+        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+    impl Ord for OrdF64 {
+        fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+            self.0.total_cmp(&other.0)
+        }
+    }
+    let mut top: std::collections::BinaryHeap<OrdF64> =
+        std::collections::BinaryHeap::with_capacity(KEEP + 1);
+    let mut cut = f64::INFINITY;
+    // (Cleared out when it's twice what it was left at: on a regular ring
+    // whole rows of pairs tie, and can't be, however often it's tried.)
+    let mut clear_at = KEEP * 8;
+    // (Rough width, whether it can be relied on, the pair.)
+    let mut rough: Vec<(f64, bool, usize, usize)> = Vec::new();
+    for i in 0..n {
+        for j in i + 2..n {
+            let la = cum[j] - cum[i];
+            let lb = round - la;
+            let (lo, hi) = (la.min(lb), la.max(lb));
+            if hi <= 0.0 || lo < hi * 0.45 * (1.0 - MARGIN) {
+                continue;
+            }
+            // As `pairs` places them: `m` equal steps along, each side
+            // followed in proportion (the first and last are the two ends,
+            // no width at all).
+            let mean = |m: usize| -> f64 {
+                let sum: f64 = (1..m)
+                    .map(|k| {
+                        let t = k as f64 / m as f64;
+                        at(cum[i] + la * t).dist(at(cum[i] - lb * t))
+                    })
+                    .sum();
+                sum / (m + 1) as f64
+            };
+            let steps = (la + lb) * 0.5 / (hi / 12.0);
+            let whole = steps.round();
+            // Not to be relied on: sides so nearly 0.45 of each other that
+            // rounding decides whether it counts, or a number of steps so
+            // nearly whole that rounding decides how many there are.
+            let sure = lo >= hi * 0.45 * (1.0 + MARGIN) && (steps - whole).abs() > MARGIN;
+            if !sure {
+                rough.push((0.0, false, i, j));
+                continue;
+            }
+            let w = mean(steps.ceil().max(1.0) as usize);
+            if top.len() < KEEP {
+                top.push(OrdF64(w));
+                if top.len() == KEEP {
+                    cut = top.peek().unwrap().0 * (1.0 + MARGIN) + 1e-9;
+                }
+            } else if w < top.peek().unwrap().0 {
+                top.pop();
+                top.push(OrdF64(w));
+                cut = top.peek().unwrap().0 * (1.0 + MARGIN) + 1e-9;
+            }
+            if w <= cut {
+                rough.push((w, true, i, j));
+                if rough.len() >= clear_at {
+                    rough.retain(|&(rw, rs, _, _)| !rs || rw <= cut);
+                    clear_at = (rough.len() * 2).max(KEEP * 8);
+                }
+            }
+        }
+    }
+    // (In the order they'd have been measured in, which settles a tie.)
+    let mut ranked: Vec<(f64, usize, usize)> = rough
+        .into_iter()
+        .filter(|&(w, sure, _, _)| !sure || w <= cut)
+        .filter_map(|(_, _, i, j)| width(i, j).map(|w| (w, i, j)))
+        .collect();
+    ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+    ranked.truncate(12);
+    ranked
+}
+
+/// [`narrowest_splits`] as it was first written, every pair measured in
+/// full: what the quicker one is held to.
+#[cfg(test)]
+fn narrowest_splits_in_full(pts: &[P]) -> Vec<(f64, usize, usize)> {
+    let n = pts.len();
     let mut ranked: Vec<(f64, usize, usize)> = Vec::new();
     for i in 0..n {
         for j in i + 2..n {
-            let rails = rails_for(i, j);
+            let rails = split_between(pts, i, j);
             let (la, lb) = (polyline_length(&rails.a), polyline_length(&rails.b));
             if la.min(lb) < la.max(lb) * 0.45 {
                 continue;
@@ -933,11 +1078,8 @@ fn tip_rails(ring: &[P], outlines: &[Polyline], walls: &[(P, P)]) -> Option<Rail
         }
     }
     ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+    ranked.truncate(12);
     ranked
-        .into_iter()
-        .take(12)
-        .map(|(_, i, j)| rails_for(i, j))
-        .find(|rails| valid(rails, outlines, walls))
 }
 
 /// The columns `piece` can be sewn as, cutting it up to `depth` more times
@@ -1213,6 +1355,103 @@ pub fn split(comp: &[Polyline]) -> Option<Vec<Rails>> {
 
 #[cfg(test)]
 mod tests {
+
+    /// The quick search for where to split a ring gives exactly what
+    /// measuring every pair in full gives: the same twelve, the same widths,
+    /// in the same order. On rings of every sort it's asked about: curled
+    /// strokes, lumpy and spiky outlines, and ones so regular that many
+    /// splits tie or fall right on a limit.
+    /// How long the quick search takes on a ring of even points, where most
+    /// pairs tie with others. (Clearing out what's kept at each one that
+    /// ties made 4,000 points take over a minute, from 9 seconds.)
+    #[test]
+    #[ignore]
+    fn split_search_on_regular_rings_speed() {
+        for n in [500usize, 1000, 2000, 4000] {
+            let ring: Vec<P> = (0..n)
+                .map(|k| {
+                    let a = k as f64 / n as f64 * std::f64::consts::TAU;
+                    P::new(100.0 * a.cos(), 100.0 * a.sin())
+                })
+                .collect();
+            let t = std::time::Instant::now();
+            let found = narrowest_splits(&ring).len();
+            println!("{n} points: {:.1} ms, {found} found", t.elapsed().as_secs_f64() * 1e3);
+        }
+    }
+
+    #[test]
+    fn the_quick_split_search_gives_what_the_full_one_does() {
+        // (A small generator of its own: the same rings every run.)
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut rings: Vec<Polyline> = Vec::new();
+        // Regular: polygons, a square and a long rectangle, point by point.
+        for sides in [8usize, 12, 37, 96, 200] {
+            rings.push(
+                (0..sides)
+                    .map(|k| {
+                        let a = k as f64 / sides as f64 * std::f64::consts::TAU;
+                        P::new(100.0 * a.cos(), 100.0 * a.sin())
+                    })
+                    .collect(),
+            );
+        }
+        rings.push(vec![P::new(0.0, 0.0), P::new(120.0, 0.0), P::new(120.0, 120.0), P::new(0.0, 120.0)]);
+        rings.push(vec![P::new(0.0, 0.0), P::new(400.0, 0.0), P::new(400.0, 30.0), P::new(0.0, 30.0)]);
+        // Lumpy and spiky outlines, of a few points to a few hundred.
+        for k in 0..40 {
+            let m = 10 + (rnd() * if k % 4 == 0 { 260.0 } else { 120.0 }) as usize;
+            let (lobes, depth) = (2.0 + (rnd() * 6.0).floor(), rnd() * 0.6);
+            let (size, squash, jitter) = (20.0 + rnd() * 300.0, 0.2 + rnd(), rnd() * 0.15);
+            let phase = rnd() * 6.0;
+            let mut ring = Vec::with_capacity(m);
+            for q in 0..m {
+                let a = q as f64 / m as f64 * std::f64::consts::TAU;
+                let r = size * (1.0 + depth * (lobes * a + phase).sin() + jitter * (rnd() - 0.5));
+                ring.push(P::new(r * a.cos(), r * a.sin() * squash));
+            }
+            rings.push(ring);
+        }
+        // Strokes that curl round (a C, tighter and looser): what the
+        // search is for.
+        for k in 0..12 {
+            let (r, w) = (60.0 + rnd() * 200.0, 6.0 + rnd() * 30.0);
+            let sweep = 3.5 + rnd() * 2.6;
+            let m = 12 + k * 9;
+            let arc = |rad: f64, t: f64| P::new(rad * (t * sweep).cos(), rad * (t * sweep).sin());
+            let mut ring: Polyline = (0..=m).map(|q| arc(r + w, q as f64 / m as f64)).collect();
+            ring.extend((0..=m).rev().map(|q| arc(r - w, q as f64 / m as f64)));
+            rings.push(ring);
+        }
+        let mut compared = 0;
+        for ring in &rings {
+            let mut closed = ring.clone();
+            closed.push(ring[0]);
+            let step = (polyline_length(&closed) / 96.0).max(1.0);
+            let mut pts = crate::geom::resample_keep_corners(&closed, step);
+            pts.pop();
+            if pts.len() < 8 {
+                continue;
+            }
+            let (quick, full) = (narrowest_splits(&pts), narrowest_splits_in_full(&pts));
+            assert_eq!(quick.len(), full.len(), "a ring of {} points", pts.len());
+            for (q, f) in quick.iter().zip(&full) {
+                assert!(
+                    q.0.to_bits() == f.0.to_bits() && (q.1, q.2) == (f.1, f.2),
+                    "a ring of {} points: {q:?} for {f:?}",
+                    pts.len()
+                );
+            }
+            compared += quick.len();
+        }
+        assert!(compared > 500, "{compared}");
+    }
     use super::*;
 
     fn poly(pts: &[(f64, f64)]) -> Polyline {

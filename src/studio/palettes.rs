@@ -154,7 +154,7 @@ impl Palettes {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(path, serde_json::to_string_pretty(&v).unwrap_or_default());
+        let _ = zigzag::safe_write::write(path, serde_json::to_string_pretty(&v).unwrap_or_default().as_bytes());
     }
 
     pub fn name(&self, s: Source) -> String {
@@ -301,8 +301,15 @@ impl Studio {
             let field_w = ui.available_width() - 22.0 - ui.spacing().item_spacing.x;
             if let Some(name) = &mut self.palettes.renaming {
                 let r = ui.add(egui::TextEdit::singleline(name).desired_width(field_w));
-                r.request_focus();
-                if r.lost_focus() {
+                // (Asked for only while it hasn't got it and didn't just give
+                // it up: asked for every frame, it never loses it, and the
+                // name is never taken.)
+                if !r.has_focus() && !r.lost_focus() {
+                    r.request_focus();
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    self.palettes.renaming = None;
+                } else if r.lost_focus() {
                     let name = self.palettes.renaming.take().unwrap_or_default();
                     if let Source::Mine(k) = src
                         && !name.trim().is_empty()

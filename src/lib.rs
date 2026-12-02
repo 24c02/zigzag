@@ -7,6 +7,7 @@
 pub mod bezier;
 pub mod boolean;
 pub mod checks;
+pub mod cloth;
 pub mod design;
 pub mod document;
 pub mod formats;
@@ -16,6 +17,7 @@ pub mod machine;
 pub mod params;
 pub mod pathtools;
 pub mod route;
+pub mod safe_write;
 pub mod stitch;
 pub mod svg;
 pub mod trace;

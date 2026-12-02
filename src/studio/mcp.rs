@@ -12,7 +12,7 @@ use std::io::Read;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -81,6 +81,13 @@ pub struct Call {
 /// How long a tool call waits for the UI thread.
 const CALL_TIMEOUT: Duration = Duration::from_secs(120);
 
+impl Call {
+    /// When it was sent.
+    pub fn sent(&self) -> Instant {
+        self.deadline.checked_sub(CALL_TIMEOUT).unwrap_or(self.deadline)
+    }
+}
+
 pub struct Server {
     pub rx: Receiver<Call>,
     pub addr: SocketAddr,
@@ -88,6 +95,16 @@ pub struct Server {
     /// (written by the HTTP threads, read by the status bar's MCP chip).
     pub activity: Arc<Mutex<Activity>>,
     pending: Arc<AtomicUsize>,
+    /// The HTTP side, which stops, and gives up the port, with this.
+    http: Weak<tiny_http::Server>,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if let Some(http) = self.http.upgrade() {
+            http.unblock();
+        }
+    }
 }
 
 impl Server {
@@ -177,7 +194,10 @@ pub fn start(
     instructions: String,
     wake: impl Fn() + Send + Sync + 'static,
 ) -> std::io::Result<Server> {
-    let server = tiny_http::Server::http(("127.0.0.1", port)).map_err(std::io::Error::other)?;
+    let server = Arc::new(
+        tiny_http::Server::http(("127.0.0.1", port)).map_err(std::io::Error::other)?,
+    );
+    let http = Arc::downgrade(&server);
     let addr = server
         .server_addr()
         .to_ip()
@@ -211,6 +231,7 @@ pub fn start(
         addr,
         activity,
         pending,
+        http,
     })
 }
 
@@ -219,6 +240,34 @@ fn header(req: &tiny_http::Request, name: &'static str) -> Option<String> {
         .iter()
         .find(|h| h.field.equiv(name))
         .map(|h| h.value.as_str().to_string())
+}
+
+/// Whether a request's `Host` names this machine (with or without a port).
+fn local_host(host: &str) -> bool {
+    let host = host.trim();
+    let (name, port) = if let Some(rest) = host.strip_prefix('[') {
+        // (An IPv6 address is in brackets, its colons its own.)
+        let Some((addr, after)) = rest.split_once(']') else {
+            return false;
+        };
+        if after.is_empty() {
+            (addr, None)
+        } else if let Some(p) = after.strip_prefix(':') {
+            (addr, Some(p))
+        } else {
+            return false;
+        }
+    } else if let Some((addr, p)) = host.split_once(':') {
+        (addr, Some(p))
+    } else {
+        (host, None)
+    };
+    if let Some(p) = port
+        && (p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return false;
+    }
+    name.eq_ignore_ascii_case("localhost") || name == "127.0.0.1" || name == "::1"
 }
 
 fn respond(req: tiny_http::Request, status: u16, body: Option<Value>) {
@@ -259,6 +308,17 @@ fn handle_http(
         if !local {
             return respond(req, 403, Some(json!({ "error": "origin not allowed" })));
         }
+    }
+    // And asked for by this machine's own name: a page whose domain is made
+    // to point here (DNS rebinding) asks for it by that domain.
+    let hosts: Vec<&str> = req
+        .headers()
+        .iter()
+        .filter(|h| h.field.equiv("Host"))
+        .map(|h| h.value.as_str())
+        .collect();
+    if hosts.is_empty() || !hosts.iter().all(|h| local_host(h)) {
+        return respond(req, 403, Some(json!({ "error": "host not allowed" })));
     }
     // JSON only, as MCP clients send it: a browser can't send that to
     // another site without asking first (a CORS preflight, which this server
@@ -452,6 +512,29 @@ pub fn serve_stdio(
         if let Some(r) = reply {
             let _ = writeln!(out, "{r}");
             let _ = out.flush();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_host;
+
+    #[test]
+    fn local_host_validates_brackets_and_ports() {
+        for ok in ["localhost", "LOCALHOST:7878", "127.0.0.1", "127.0.0.1:7878", "[::1]", "[::1]:7878"] {
+            assert!(local_host(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "example.com",
+            "[::1]evil.example",
+            "[localhost",
+            "localhost:80@evil.example",
+            "localhost:",
+            "[::1]:",
+        ] {
+            assert!(!local_host(bad), "{bad}");
         }
     }
 }

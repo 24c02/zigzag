@@ -9,7 +9,7 @@ use zigzag::checks::{Issue, Level};
 use zigzag::document::{Document, Placement};
 use zigzag::formats::preview::{Art, PreviewOptions, render_png};
 use zigzag::geom::{Bounds, P};
-use zigzag::params::{FABRICS, Kind, Params, parse_hex, underlay};
+use zigzag::params::{FABRICS, Kind, Params, fill_underlay, parse_hex, underlay};
 use zigzag::svg::{Geometry, Part};
 
 pub const INSTRUCTIONS: &str = "ZigZag is a machine-embroidery editor showing live documents on a hoop, one per tab; the tools work on the one in front (list_documents, switch_document, new_document). \
@@ -233,6 +233,7 @@ fn text_props(new: bool) -> Value {
         "case": { "type": "string", "enum": ["as", "upper", "lower", "title"], "description": "Letter case applied to the text. Default as typed." },
         "on_path": { "description": "Put the text on an existing path object's outline (the object is then not sewn, and stays that way until its kind is set again); null takes it off.", "oneOf": [{ "type": "integer" }, { "type": "string" }, { "type": "null" }] },
         "path_offset": { "type": "number", "description": "On a path: where the text starts, 0–1 along it." },
+        "path_end": { "type": ["number", "null"], "description": "On a path: where the text's room ends, 0–1 along it. The text is aligned between path_offset and this, and letters that don't fit aren't sewn. Round a closed path it can be before path_offset (it goes on over the path's start), and the same as it is all the way round. null: none set." },
         "path_flip": { "type": "boolean", "description": "On a path: letters on the other side." },
         "kern": { "type": "array", "description": "Pair kerning: for each, the 0-based character index and how far (mm) to move it and the rest of the line; replaces any kerning set before.", "items": { "type": "object", "properties": { "at": { "type": "integer" }, "mm": { "type": "number" } }, "required": ["at", "mm"] } }
     });
@@ -337,6 +338,11 @@ fn apply_text_args(spec: &mut zigzag::document::TextSpec, args: &Value) -> Resul
     if let Some(v) = num("path_offset")? {
         spec.path_offset = v.clamp(0.0, 1.0);
     }
+    if args.get("path_end").is_some_and(Value::is_null) {
+        spec.path_end = None;
+    } else if let Some(v) = num("path_end")? {
+        spec.path_end = Some(v.clamp(0.0, 1.0));
+    }
     if let Some(v) = flag("path_flip")? {
         spec.path_flip = v;
     }
@@ -385,7 +391,7 @@ pub fn tool_specs() -> Value {
                 "required": ["svg"]
             }
         }),
-        with_motif_props(json!({
+        with_more_props(json!({
             "name": "set_object",
             "description": "Change how an object is stitched. Omitted fields stay as they are; pass null to reset a field to the fabric's default.",
             "inputSchema": {
@@ -587,6 +593,7 @@ pub fn tool_specs() -> Value {
                     "over_sewn": { "type": "boolean", "description": "Where the thread can't get from one part of an object to the next out of sight (under stitches still to come, or under what's sewn later), sew it over the fill already sewn instead of cutting it: fewer trims, but the running stitch lies on top of the fill. Default false: cut." },
                     "connect_mm": { "type": "number", "description": "Sew across gaps up to this long (mm), between objects or the separate parts of one, with running stitches instead of cutting the thread, where there is no way round out of sight (under a fill or what is sewn on top: that travel is made anyway); 0 cuts those." },
                     "blend_mm": { "type": "number", "description": "Sew across gaps up to this long (0 to 15 mm; 0 is off) where the thread is close in color to what it would lie on, instead of cutting it: the same thread, a lighter or darker one, or bare cloth of its own color (preview_color is the cloth, so set that right first). The plainer it would show, the less far it goes: all of blend_mm on a matching thread, a bit over half for light red on red or navy on royal blue, nothing for white on black, never less than connect_mm. Saves trims where a line of thread won't be seen; get_design's stats say how many (blended_gaps)." },
+                    "preview_fabric": { "type": "string", "enum": std::iter::once("none").chain(zigzag::cloth::Cloth::ALL.iter().map(|c| c.name())).collect::<Vec<_>>(), "description": "The fabric the canvas shows under the design, in preview_color (none: just the color). Only how it looks on screen: `fabric` is what sets the stitches." },
                     "preview_color": { "type": "string", "description": "Fabric color for previews, #rrggbb (e.g. the hat's color). With blend_mm, also what a thread crossing bare cloth is judged against." }
                 }
             }
@@ -738,7 +745,7 @@ pub fn tool_specs() -> Value {
         }),
         json!({
             "name": "export",
-            "description": "Write a machine file: pes (Brother, Baby Lock), dst (Tajima, most commercial machines), exp (Melco, Bernina), jef (Janome), vp3 (Husqvarna Viking, Pfaff), pec, or pen (raw Skitch stream). Or html: a printable production worksheet (picture, size, time, and each color stop with a picture of what it sews, its thread in the chosen chart, stitches, trims and time; a client proof page can be ticked on in the page). Without a format, the one the path ends in (.dst), or else the one the document's machine reads.",
+            "description": "Write a machine file: pes (Brother, Baby Lock), dst (Tajima, most commercial machines), exp (Melco, Bernina), jef (Janome), vp3 (Husqvarna Viking, Pfaff), pec, or pen (raw Skitch stream). Or html: a printable production worksheet (picture, size, time, and each color stop with a picture of what it sews, its thread in the chosen chart, stitches, trims and time; a client proof page can be ticked on in the page). Without a format, the one the path ends in (.dst). The path always ends in its format.",
             "inputSchema": { "type": "object", "properties": { "format": { "type": "string", "enum": ["pes", "dst", "exp", "jef", "vp3", "pec", "pen", "html"] }, "path": { "type": "string", "description": "Absolute output path." }, "objects": { "type": "boolean", "description": "Also write PATH.objects.json beside a machine file: which object each stitch, jump and trim in it is for (the objects, and the runs of commands for each, numbered as the file has them), so a checker can name the shape behind a stitch. Not for pen or html. Default false." } }, "required": ["path"] }
         }),
         json!({
@@ -1037,6 +1044,21 @@ fn only_reads(name: &str) -> bool {
     )
 }
 
+/// Empty `d` for a new design in its place: its fabric, hoop, machine and
+/// the rest stay, and so does a picture that's being drawn over.
+fn empty_for_the_same_job(d: &mut Document) {
+    let old = std::mem::replace(d, Document::empty());
+    d.settings = old.settings.clone();
+    if !old.references.is_empty() {
+        // (All of them or none: one that can't be carried is rare, and
+        // undo has the document as it was.)
+        let mut kept = d.clone();
+        if kept.merge_references_from(&old).is_ok() {
+            *d = kept;
+        }
+    }
+}
+
 /// A problem's message without its measurements (`Satin only # mm wide…`):
 /// the same problem a little bigger or smaller isn't a new one.
 fn problem_kind(message: &str) -> String {
@@ -1047,6 +1069,12 @@ fn problem_kind(message: &str) -> String {
             if !out.ends_with('#') {
                 out.push('#');
             }
+        } else if matches!(c, '-' | '\u{2212}')
+            && chars.peek().is_some_and(char::is_ascii_digit)
+            && !out.ends_with(|l: char| l.is_alphanumeric() || l == '#')
+        {
+            // (A number's sign: the same problem the other side of the
+            // hoop's middle isn't a new one either.)
         } else if c == '.' && out.ends_with('#') && chars.peek().is_some_and(char::is_ascii_digit) {
             // (A decimal point inside a number.)
         } else {
@@ -1240,10 +1268,11 @@ fn rails_count(s: &zigzag::svg::Shape) -> usize {
     }
 }
 
-/// `set_object`'s motif settings, added to its schema (a `json!` that big
-/// runs out of macro recursion).
-fn with_motif_props(mut tool: Value) -> Value {
+/// More of `set_object`'s settings, its motif's among them, added to its
+/// schema (a `json!` that big runs out of macro recursion).
+fn with_more_props(mut tool: Value) -> Value {
     let extra = json!({
+        "fill_underlay": { "description": "Fill underlay passes: \"walk\", a run just inside the edge, and \"rows\", sparse rows across the fill's. Or \"auto\": what the fabric needs, rows on standard and both on the others. An empty list is none.", "oneOf": [{ "type": "array", "items": { "type": "string", "enum": ["walk", "rows"] } }, { "type": "string", "enum": ["auto"] }] },
         "motif": { "description": "A motif, drawn by you: a few open lines, repeated over the shape on a tile grid. On a fill it's a patterned fill (Program Split): the rows stay a solid fill and the needle also goes down wherever a row crosses a motif line, so the motif shows as a texture; lines running along the rows (the fill's angle) don't show. On kind motif, copies are sewn as rows of open running stitch, each copy's last point joined straight to the next copy's first, one tile to the right: draw it from its left edge to its right at the same height to chain cleanly (a wave, a zigzag, a loop). Give the lines in mm, [[[x, y], …], …], y down, laid out from their top-left corner; or SVG path data in mm (\"M0 2 C1 0 2 0 3 2\"); or the name of an object whose path becomes the motif (draw it first with add_svg, then delete it); null removes it. The result's motif_problems says what won't sew as drawn. Look at it with render_preview.", "oneOf": [{ "type": "array", "items": { "type": "array", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }, "minItems": 2 }, "maxItems": 40 }, { "type": "string" }, { "type": "integer" }, { "type": "null" }] },
         "tile_mm": { "type": ["array", "null"], "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "The motif's tile [width, height] in mm: how far apart its copies are (2 to 50). Null: the motif's own size, so copies touch." },
         "layout": { "type": ["string", "null"], "enum": ["grid", "brick", "brickcol", "hex", "hexcol", null], "description": "How the motif's tiles are laid out: grid, brick (every other row shifted half a tile; the default), brickcol (columns shifted), hex or hexcol." },
@@ -1382,7 +1411,10 @@ impl Studio {
                 settings.insert("length_mm".into(), json!(p.fill_len(&f)));
                 settings.insert("pull_mm".into(), json!(p.fill_pull(&f)));
                 // (What's sewn: none under a fill that fades.)
-                settings.insert("underlay".into(), json!(p.fill_underlay_on()));
+                let passes = p.fill_underlay_for(&f);
+                settings.insert("underlay".into(), json!(passes != 0));
+                settings.insert("fill_underlay".into(), json!(fill_underlay::names(passes)));
+                settings.insert("fill_underlay_auto".into(), json!(p.fill_underlay.is_none()));
             }
             Kind::Satin => {
                 let w = crate::app::mean_satin_width(s);
@@ -1546,7 +1578,7 @@ impl Studio {
             }),
             "kind": kind.name(),
             "allowed_kinds": allowed_kinds(s).iter().map(|k| k.name()).collect::<Vec<_>>(),
-            "lettering": self.doc.lettering(i).map(|t| json!({ "text": t.text, "font": t.font, "size_mm": t.size_mm, "spacing_mm": t.spacing_mm, "arc_mm": t.arc_mm, "bold": t.bold, "italic": t.italic, "leading": t.leading, "align": t.align.name(), "h_scale": t.h_scale, "v_scale": t.v_scale, "case": t.case.name(), "on_path": t.path.is_some(), "path_offset": t.path_offset, "path_flip": t.path_flip, "kern": t.kern.iter().map(|(k, v)| json!({ "at": k, "mm": v })).collect::<Vec<_>>() })),
+            "lettering": self.doc.lettering(i).map(|t| json!({ "text": t.text, "font": t.font, "size_mm": t.size_mm, "spacing_mm": t.spacing_mm, "arc_mm": t.arc_mm, "bold": t.bold, "italic": t.italic, "leading": t.leading, "align": t.align.name(), "h_scale": t.h_scale, "v_scale": t.v_scale, "case": t.case.name(), "on_path": t.path.is_some(), "path_offset": t.path_offset, "path_end": t.path_end, "path_flip": t.path_flip, "kern": t.kern.iter().map(|(k, v)| json!({ "at": k, "mm": v })).collect::<Vec<_>>() })),
             "prompt": self.doc.prompt(i),
             "source": match (s.part, &s.geometry) { (Part::Stroke, _) => "stroke", (_, Geometry::Fill { .. }) => "filled shape", _ => "stroke" },
             "color": hex(s.color),
@@ -2041,6 +2073,7 @@ impl Studio {
                 "over_sewn": self.doc.settings.over_sewn,
                 "hat_order": self.doc.settings.hat_order,
                 "preview_color": hex(self.doc.settings.cloth),
+                "preview_fabric": self.doc.settings.cloth_look.map_or("none", |c| c.name()),
             },
             "stats": {
                 "width_mm": mm(b.width() / 10.0),
@@ -2228,8 +2261,13 @@ impl Studio {
                 let mut baseline = None;
                 if args.get("on_path").is_some_and(Value::is_null) {
                     spec.path = None;
+                    spec.path_end = None;
                 } else if let Some((src, rel, _)) = self.path_for_text(args.get("on_path"))? {
                     spec.path = Some(rel);
+                    // (The end it had was along another path.)
+                    if args.get("path_end").is_none() {
+                        spec.path_end = None;
+                    }
                     baseline = Some(self.doc.shapes[src].uid);
                 }
                 let uid = self.doc.shapes[i].uid;
@@ -2432,13 +2470,18 @@ impl Studio {
                 };
                 match path {
                     // (A machine file under another's name, or over a file
-                    // that isn't one, is a mistake either way.)
-                    _ if args.get("format").is_some()
-                        && fmt.is_some_and(|f| named.is_none() || named != same(f)) =>
-                    {
+                    // that isn't one, is a mistake either way; and with no
+                    // format named, a path that ends in none took the
+                    // machine's, so any file at all could be written over.)
+                    _ if fmt.is_some_and(|f| named.is_none() || named != same(f)) => {
                         Err(format!(
-                            "the path must end in .{}, the format asked for",
-                            fmt.unwrap_or("")
+                            "the path must end in .{}, the format {}",
+                            fmt.unwrap_or(""),
+                            if args.get("format").is_some() {
+                                "asked for"
+                            } else {
+                                "this document's machine reads"
+                            }
                         ))
                     }
                     _ if fmt.is_none() => Err(
@@ -2636,13 +2679,12 @@ impl Studio {
             ));
         }
         let atomic = args.get("atomic").and_then(Value::as_bool).unwrap_or(true);
-        let (undo0, doc0, redo0, sel0, modified0) = (
-            self.undo.len(),
-            self.doc.clone(),
-            std::mem::take(&mut self.redo),
-            self.selected,
-            self.modified,
-        );
+        let (undo0, doc0, sel0, modified0) =
+            (self.undo.len(), self.doc.clone(), self.selected, self.modified);
+        // For atomic batches, hold the redo steps so a rollback or read-only
+        // batch restores them; non-atomic batches have no rollback, so `undo`,
+        // `redo` and tab-switching steps operate on each document's live redo.
+        let mut redo0 = atomic.then(|| std::mem::take(&mut self.redo));
         // Steps that did something a rollback can't take back.
         let mut outside: Vec<&str> = Vec::new();
         let mut results: Vec<Value> = Vec::new();
@@ -2712,7 +2754,7 @@ impl Studio {
                 if atomic {
                     self.doc = doc0;
                     self.undo.truncate(undo0);
-                    self.redo = redo0;
+                    self.redo = redo0.take().unwrap_or_default();
                     self.stable = self.doc.clone();
                     self.selected = sel0;
                     // (A save that went through wrote the design the
@@ -2726,8 +2768,10 @@ impl Studio {
                     }
                     self.dirty = true;
                     self.replan();
-                } else if self.undo.len() == undo0 {
-                    self.redo = redo0;
+                } else if self.undo.len() == undo0
+                    && let Some(redo) = redo0.take()
+                {
+                    self.redo = redo;
                 }
                 let mut r = ToolResult::json(&json!({
                     "error": msg,
@@ -2764,8 +2808,10 @@ impl Studio {
         // (Blocks an agent set a cut, a stop or a join in: kept as listed.)
         self.apply_agent_pins();
         // Nothing changed (steps that only read): redo is as it was.
-        if self.undo.len() == undo0 {
-            self.redo = redo0;
+        if self.undo.len() == undo0
+            && let Some(redo) = redo0.take()
+        {
+            self.redo = redo;
         }
         // One undo step for the lot.
         if atomic && self.undo.len() > undo0 + 1 {
@@ -2825,6 +2871,16 @@ impl Studio {
             Some(p) if p.is_absolute() => p,
             _ => return Err("path must be absolute".into()),
         };
+        // (A picture, of a size a picture is: not a device, or a file that
+        // would hold the window up while all of it is read.)
+        const MOST: u64 = 64 << 20;
+        match std::fs::metadata(&path) {
+            Ok(m) if !m.is_file() => return Err(format!("{} isn't a file", path.display())),
+            Ok(m) if m.len() > MOST => {
+                return Err(format!("{} is too big to trace (over 64 MB)", path.display()));
+            }
+            _ => {}
+        }
         let bytes =
             std::fs::read(&path).map_err(|e| format!("couldn't read {}: {e}", path.display()))?;
         let num = |k: &str| {
@@ -2915,9 +2971,7 @@ impl Studio {
             if replace {
                 // A new document for the same job: its fabric, hoop,
                 // machine and the rest stay.
-                let settings = std::mem::take(&mut d.settings);
-                *d = Document::empty();
-                d.settings = settings;
+                empty_for_the_same_job(d);
             }
             added = d.add_svg(&t.svg, place)?;
             Ok(())
@@ -3660,9 +3714,7 @@ impl Studio {
             if replace {
                 // A new document for the same job: its fabric, hoop,
                 // machine and the rest stay.
-                let settings = std::mem::take(&mut d.settings);
-                *d = Document::empty();
-                d.settings = settings;
+                empty_for_the_same_job(d);
             }
             added = d.add_svg(svg, place)?;
             Ok(())
@@ -4099,6 +4151,23 @@ impl Studio {
         }
         if let Some(v) = flag("locked")? {
             p.lock = v.filter(|&x| x);
+        }
+        match args.get("fill_underlay") {
+            None => {}
+            Some(Value::String(s)) if s == "auto" => p.fill_underlay = None,
+            Some(Value::Null) => p.fill_underlay = None,
+            Some(Value::Array(a)) => {
+                let mut m = 0;
+                for x in a {
+                    m |= x
+                        .as_str()
+                        .and_then(fill_underlay::parse)
+                        .ok_or("fill_underlay items must be walk or rows")?;
+                }
+                p.fill_underlay = Some(m);
+                p.underlay = None;
+            }
+            Some(_) => return Err("fill_underlay must be a list or \"auto\"".into()),
         }
         match args.get("satin_underlay") {
             None => {}
@@ -4697,6 +4766,15 @@ impl Studio {
                 .and_then(parse_hex)
                 .ok_or("preview_color must look like #rrggbb")?;
         }
+        if let Some(v) = args.get("preview_fabric") {
+            s.cloth_look = match v.as_str() {
+                Some("none") => None,
+                v => Some(
+                    v.and_then(zigzag::cloth::Cloth::by_name)
+                        .ok_or("preview_fabric must be none or one of the fabrics listed")?,
+                ),
+            };
+        }
         let on = [
             ("over_sewn", s.over_sewn),
             ("connect_mm", s.connect_mm > 0.0),
@@ -5044,7 +5122,7 @@ impl Studio {
         }
         if !self.issues.is_empty() {
             findings.push(format!(
-                "The Issues button shows the person {} issue(s): {} error(s), {} warning(s), {} note(s) (each in problems, with its object). Fix every error and warning. Fix the notes that are about the sewing: needle holes bunched in one spot, thread piled thick, an object covered so it won't sew, thread crossing stitching already sewn. Notes that only say what the planner did (a wide satin split), or come from a trim setting the person chose (Sew over fill, Connect, Blend), can stay. Run review_design again after, and say in your summary which issues are left and why.",
+                "The Issues button shows the person {} issue(s): {} error(s), {} warning(s), {} note(s) (each in problems, with its object). Fix the errors and warnings you can. Fix the notes that are about the sewing: needle holes bunched in one spot, thread piled thick, an object covered so it won't sew, thread crossing stitching already sewn. Notes that only say what the planner did (a wide satin split), or come from a trim setting the person chose (Sew over fill, Connect, Blend), can stay. If a fix doesn't work, or only swaps one issue for another, undo it and leave that issue: try twice at most. Run review_design once more after your fixes, then finish, and say in your summary which issues are left and why.",
                 self.issues.len(),
                 count(Level::Error),
                 count(Level::Warning),
@@ -5532,9 +5610,11 @@ impl Studio {
             let small = bounds[i].width().min(bounds[i].height()) / 10.0;
             match p.kind.unwrap_or(Kind::Fill) {
                 Kind::Fill if is_fill(i) => {
-                    if !p.underlay_on() && small >= 3.0 {
+                    let none = !p.underlay_on() || p.fill_underlay == Some(0);
+                    if none && small >= 3.0 {
                         underlay_off.push(json!({
-                            "object": name(i), "kind": "fill", "fix": { "underlay": true },
+                            "object": name(i), "kind": "fill",
+                            "fix": { "underlay": true, "fill_underlay": "auto" },
                             "why": "a fill with no underlay sinks into the cloth, puckers it and shows it between its rows",
                         }));
                     }
@@ -7493,6 +7573,12 @@ mod tests {
             zigzag::formats::write_format_with(&s.design, "exp", &s.doc.settings.export_options())
                 .unwrap();
         assert_eq!(std::fs::read(&out).unwrap(), exp);
+        // But only to a path that ends in it: never over any file at all.
+        let other = dir.join("notes.txt");
+        std::fs::write(&other, "mine").unwrap();
+        let r = s.run_tool("export", &json!({ "path": other.to_str().unwrap() }));
+        assert!(r.is_error && text(&r).contains("must end in .exp"), "{}", text(&r));
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "mine");
         // A hoop given along with the machine is the hoop.
         ok(s.run_tool(
             "set_document",
@@ -7669,6 +7755,13 @@ mod tests {
             problem_kind("Design is 50.6 × 49.5 mm; the hoop sews 20 × 20 mm."),
             "Design is # × # mm; the hoop sews # × # mm."
         );
+        // (The same problem either side of the hoop's middle; a hyphen
+        // that isn't a sign stays.)
+        assert_eq!(
+            problem_kind("Needle holes pile up at -1.2, 3.0 mm (0.3-0.5 mm apart, 12-stitch)."),
+            problem_kind("Needle holes pile up at 1.2, -3.0 mm (0.3-0.5 mm apart, 12-stitch).")
+        );
+        assert_eq!(problem_kind("at -1.2 mm, a 3-ply"), "at # mm, a #-ply");
         ok(s.run_tool("set_document", &json!({ "hoop": "100x100" })));
         // A batch: the count, what was added, what the reading steps found
         // and what's newly wrong; later steps still use earlier results.
@@ -8090,6 +8183,33 @@ mod tests {
         let lines = names("lines_on_ground");
         assert!(lines.iter().any(|n| n.starts_with("Road")), "{v}");
         assert!(!lines.iter().any(|n| n.starts_with("Eye")), "on the flower: {v}");
+    }
+
+    #[test]
+    fn a_fills_underlay_is_set_and_reviewed() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">
+            <rect id="leaf" x="5" y="5" width="20" height="20" fill="#206020"/>
+        </svg>"##;
+        let mut s = Studio::with_file(None, None);
+        s.set_document(zigzag::document::Document::from_svg(svg, "t", None).unwrap());
+        let said = |s: &Studio| {
+            let set = s.object_json(0)["settings"].clone();
+            (set["underlay"].clone(), set["fill_underlay"].clone(), set["fill_underlay_auto"].clone())
+        };
+        assert_eq!(said(&s), (json!(true), json!(["rows"]), json!(true)));
+        for passes in [json!(["walk"]), json!(["walk", "rows"]), json!([])] {
+            ok(s.run_tool("set_object", &json!({ "object": 0, "fill_underlay": passes })));
+            let some = passes.as_array().is_some_and(|a| !a.is_empty());
+            assert_eq!(said(&s), (json!(some), passes.clone(), json!(false)));
+            let (off, ..) = s.sewing_basics();
+            assert_eq!(off.is_empty(), some, "{passes}: {off:?}");
+            if let Some(fix) = off.first().map(|o| o["fix"].clone()) {
+                assert_eq!(fix, json!({ "underlay": true, "fill_underlay": "auto" }));
+            }
+        }
+        assert!(s.run_tool("set_object", &json!({ "object": 0, "fill_underlay": ["zigzag"] })).is_error);
+        ok(s.run_tool("set_object", &json!({ "object": 0, "fill_underlay": "auto" })));
+        assert_eq!(said(&s).2, json!(true));
     }
 
     #[test]
@@ -8973,11 +9093,15 @@ mod tests {
     }
 
     fn http_as(port: u16, body: &str, origin: Option<&str>, kind: &str) -> (u16, String) {
+        http_to(port, body, origin, kind, &format!("127.0.0.1:{port}"))
+    }
+
+    fn http_to(port: u16, body: &str, origin: Option<&str>, kind: &str, host: &str) -> (u16, String) {
         let mut sock = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         let origin = origin
             .map(|o| format!("Origin: {o}\r\n"))
             .unwrap_or_default();
-        write!(sock, "POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Type: {kind}\r\n{origin}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        write!(sock, "POST /mcp HTTP/1.1\r\nHost: {host}\r\nContent-Type: {kind}\r\n{origin}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
         let mut out = String::new();
         sock.read_to_string(&mut out).unwrap();
         let (head, body) = out.split_once("\r\n\r\n").unwrap();
@@ -9065,6 +9189,18 @@ mod tests {
                 Some("https://evil.example"),
             );
             assert_eq!(code, 403);
+            // Nor a page whose own domain is pointed at this machine (it
+            // asks by that name); this machine's names are let through.
+            let list = r#"{"jsonrpc":"2.0","id":6,"method":"tools/list"}"#;
+            for (host, want) in [
+                ("evil.example:7878", 403),
+                ("127.0.0.1.evil.example", 403),
+                ("localhost", 200),
+                ("[::1]:7878", 200),
+            ] {
+                let (code, _) = http_to(port, list, None, "application/json", host);
+                assert_eq!(code, want, "{host}");
+            }
             // Nor from a sandboxed iframe (Origin: null), which any site can make.
             let export = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"export","arguments":{"format":"dst","path":"/tmp/zigzag-pwned.dst"}}}"#;
             let (code, _) = http(port, export, Some("null"));
@@ -9144,6 +9280,65 @@ mod tests {
         // The plan it answered after is the edit's.
         assert!(!studio.planner.pending && studio.mcp_waiting.is_none());
         assert_ne!(studio.design.per_shape[sun], before);
+    }
+
+    /// An agent that starts the design over (`replace`) leaves the picture
+    /// that's being drawn over where it is.
+    #[test]
+    fn replacing_the_design_keeps_the_picture_its_drawn_over() {
+        let mut s = Studio::with_file(None, None);
+        ok(s.run_tool("add_svg", &json!({ "svg": BADGE, "width_mm": 20.0 })));
+        let source: std::sync::Arc<str> = "data:image/png;base64,NOT_IMAGE_BYTES".into();
+        s.structural(|d| d.add_reference(source.clone(), 300.0, 200.0).map(|_| ())).unwrap();
+        let was = s.doc.images().unwrap();
+        assert_eq!(was.len(), 1);
+        ok(s.run_tool("add_svg", &json!({ "svg": BADGE, "width_mm": 30.0, "replace": true })));
+        let now = s.doc.images().unwrap();
+        assert_eq!(now.len(), 1);
+        assert_eq!(&*now[0].source.source, &*source);
+        for (a, b) in was[0].corners.iter().zip(now[0].corners) {
+            assert!(a.dist(b) < 0.5, "{a:?} then {b:?}");
+        }
+        // (And with none, it's the empty document it was.)
+        let mut plain = Studio::with_file(None, None);
+        ok(plain.run_tool("add_svg", &json!({ "svg": BADGE, "replace": true })));
+        assert!(plain.doc.references.is_empty());
+    }
+
+    /// A call of the panel's agent that's still waiting when its turn is
+    /// over (it was stopped, or ran out of time, during a drag or a plan)
+    /// isn't run on the document in front after all. An agent connected
+    /// from outside is answered as ever.
+    #[test]
+    fn a_stopped_agents_waiting_call_isnt_run() {
+        let server = crate::mcp::start(0, tool_specs(), INSTRUCTIONS.into(), || {}).unwrap();
+        let port = server.addr.port();
+        let path =
+            std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/badge.svg"));
+        let mut studio = Studio::with_file(Some(path), None);
+        studio.replan();
+        studio.mcp = Some(server);
+        let n = studio.doc.shapes.len();
+        assert_eq!(studio.agent_tab(), None, "no agent of the panel's is at work");
+        let client = std::thread::spawn(move || {
+            let call = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete_object","arguments":{"object":"sun"}}}).to_string();
+            let post = |to: &str| {
+                let mut sock = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+                write!(sock, "POST {to} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{call}", call.len()).unwrap();
+                let mut out = String::new();
+                sock.read_to_string(&mut out).unwrap();
+                out
+            };
+            (post("/mcp?panel=1"), post("/mcp"))
+        });
+        while !client.is_finished() {
+            studio.handle_mcp(None);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let (panel, outside) = client.join().unwrap();
+        assert!(panel.contains("That turn has ended."), "{panel}");
+        assert!(!outside.contains("That turn has ended."), "{outside}");
+        assert_eq!(studio.doc.shapes.len(), n - 1, "only the outside agent's was run");
     }
 
     /// "$N.name" names what step N added, when it added one object (as an
@@ -9232,6 +9427,46 @@ mod tests {
         let edited = s.doc.shapes.iter().find(|x| x.uid == uid).unwrap();
         assert_eq!(edited.params.spacing, Some(0.7));
         assert_eq!(s.names.len(), s.doc.shapes.len());
+    }
+
+    /// A batch that goes to another document leaves the first one's redo
+    /// steps with it (they were put on the document it ended in).
+    #[test]
+    fn a_batch_that_changes_document_leaves_redo_where_it_was() {
+        let mut s = Studio::with_file(None, None);
+        ok(s.run_tool("add_svg", &json!({ "svg": BADGE })));
+        s.run_tool("undo", &json!({}));
+        assert_eq!(s.redo.len(), 1);
+        ok(s.run_tool(
+            "batch",
+            &json!({ "atomic": false, "steps": [ { "tool": "new_document", "arguments": {} } ] }),
+        ));
+        assert_eq!(s.tabs.active, 1, "in the new document");
+        assert!(s.redo.is_empty(), "nothing to redo in a new document");
+        s.switch_tab(0);
+        assert_eq!(s.redo.len(), 1, "the first document's redo is still its own");
+    }
+
+    #[test]
+    fn a_batch_thats_not_atomic_can_undo_and_redo() {
+        let mut s = Studio::with_file(None, None);
+        ok(s.run_tool("add_svg", &json!({ "svg": BADGE })));
+        let n = s.doc.shapes.len();
+        let batch = |s: &mut Studio, steps: Value| {
+            ok(s.run_tool("batch", &json!({ "atomic": false, "steps": steps })))
+        };
+        batch(&mut s, json!([{ "tool": "undo" }]));
+        assert_eq!((s.doc.shapes.len(), s.redo.len()), (0, 1));
+        // Reading changes nothing; the redo from before the batch is done.
+        batch(&mut s, json!([{ "tool": "get_design" }, { "tool": "redo" }]));
+        assert_eq!((s.doc.shapes.len(), s.redo.len()), (n, 0));
+        // A change in it leaves nothing to redo.
+        batch(&mut s, json!([{ "tool": "undo" }, { "tool": "add_svg", "arguments": { "svg": BADGE } }]));
+        assert!(s.redo.is_empty());
+        // An all-or-nothing one that only reads keeps it, as before.
+        s.run_tool("undo", &json!({}));
+        ok(s.run_tool("batch", &json!({ "steps": [{ "tool": "get_design" }] })));
+        assert_eq!(s.redo.len(), 1);
     }
 
     #[test]

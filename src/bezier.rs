@@ -1642,6 +1642,156 @@ pub fn reversed(sp: &SubPath) -> SubPath {
     }
 }
 
+/// A subpath by how far along it things are, as fractions of its length.
+#[derive(Clone, Debug)]
+pub struct Measured {
+    pub closed: bool,
+    cubics: Vec<[P; 4]>,
+    /// For each cubic, how far along the path it is at each of `STEPS`
+    /// even steps of `t`, its ends included.
+    along: Vec<[f64; Measured::STEPS + 1]>,
+    len: f64,
+    /// Fraction along the path where the final segment (closing segment on a
+    /// closed path) begins, even if that segment has zero length.
+    last_anchor: f64,
+}
+
+impl Measured {
+    const STEPS: usize = 32;
+
+    /// None for one with no length.
+    pub fn new(sp: &SubPath) -> Option<Measured> {
+        let mut len = 0.0;
+        let mut last_anchor_len = 0.0;
+        let (mut cubics, mut along) = (Vec::new(), Vec::new());
+        for (a, b) in sp.segments() {
+            last_anchor_len = len;
+            let c = sp.cubic(a, b);
+            let (mut at, mut was) = ([len; Self::STEPS + 1], c[0]);
+            for (k, at) in at.iter_mut().enumerate().skip(1) {
+                let p = cubic_at(&c, k as f64 / Self::STEPS as f64);
+                len += was.dist(p);
+                (*at, was) = (len, p);
+            }
+            if len > at[0] {
+                cubics.push(c);
+                along.push(at);
+            }
+        }
+        (len.is_finite() && len > 1e-9).then_some(Measured {
+            closed: sp.closed,
+            cubics,
+            along,
+            len,
+            last_anchor: last_anchor_len / len,
+        })
+    }
+
+    /// The cubic `f` of the way along, and where in it.
+    fn find(&self, f: f64) -> (usize, f64) {
+        let d = f.clamp(0.0, 1.0) * self.len;
+        let k = self
+            .along
+            .partition_point(|at| at[Self::STEPS] < d)
+            .min(self.cubics.len() - 1);
+        let at = &self.along[k];
+        let j = at.partition_point(|&x| x <= d).clamp(1, Self::STEPS);
+        let (from, to) = (at[j - 1], at[j]);
+        let part = if to > from { (d - from) / (to - from) } else { 0.0 };
+        (k, ((j - 1) as f64 + part.clamp(0.0, 1.0)) / Self::STEPS as f64)
+    }
+
+    /// The point `f` of the way along (round a closed path, past 1 too),
+    /// and the way the path goes there.
+    pub fn at(&self, f: f64) -> (P, P) {
+        let f = if self.closed && f > 1.0 { f.fract() } else { f };
+        let (k, t) = self.find(f);
+        let c = &self.cubics[k];
+        // (Where a handle's on its point the path has no direction: a
+        // little to either side it does.)
+        let d = cubic_at(c, (t + 1e-3).min(1.0)) - cubic_at(c, (t - 1e-3).max(0.0));
+        let n = d.len();
+        let dir = if n > 1e-12 { d * (1.0 / n) } else { P::new(1.0, 0.0) };
+        (cubic_at(c, t), dir)
+    }
+
+    /// How far along the nearest place to `q` is.
+    pub fn nearest(&self, q: P) -> f64 {
+        let mut best = (f64::INFINITY, 0.0);
+        for (c, at) in self.cubics.iter().zip(&self.along) {
+            let mut a = c[0];
+            for k in 1..=Self::STEPS {
+                let b = cubic_at(c, k as f64 / Self::STEPS as f64);
+                let ab = b - a;
+                let l2 = ab.dot(ab);
+                let u = if l2 > 0.0 { ((q - a).dot(ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                let d = q.dist(a + ab * u);
+                if d < best.0 {
+                    best = (d, at[k - 1] + (at[k] - at[k - 1]) * u);
+                }
+                a = b;
+            }
+        }
+        (best.1 / self.len).clamp(0.0, 1.0)
+    }
+
+    /// Points along it, to draw it with.
+    pub fn points(&self) -> Vec<P> {
+        let first = self.cubics.first().map(|c| c[0]);
+        let rest = self.cubics.iter().flat_map(|c| sample(c, 24).into_iter().skip(1));
+        first.into_iter().chain(rest).collect()
+    }
+
+    /// How far along the start of the last segment is: where the path
+    /// starts, [`reversed`], when it's closed.
+    fn last_anchor(&self) -> f64 {
+        self.last_anchor
+    }
+
+    /// Where the place `f` of the way along is, along the path [`reversed`].
+    pub fn from_other_end(&self, f: f64) -> f64 {
+        if self.closed {
+            (self.last_anchor() - f).rem_euclid(1.0)
+        } else {
+            1.0 - f
+        }
+    }
+
+    /// The part of the path from `s` to `e`, as a path of its own; round a
+    /// closed one, on past its start where `e` is past 1. None when there's
+    /// nothing between them.
+    pub fn part(&self, s: f64, e: f64) -> Option<SubPath> {
+        if !(s.is_finite() && e.is_finite()) {
+            return None;
+        }
+        let mut pieces: Vec<[P; 4]> = Vec::new();
+        let mut add = |s: f64, e: f64| {
+            if e - s <= 1e-9 {
+                return;
+            }
+            let ((k0, t0), (k1, t1)) = (self.find(s), self.find(e));
+            for k in k0..=k1 {
+                let from = if k == k0 { t0 } else { 0.0 };
+                let to = if k == k1 { t1 } else { 1.0 };
+                if to - from > 1e-9 {
+                    pieces.push(subsegment(&self.cubics[k], from, to));
+                }
+            }
+        };
+        add(s, e.min(1.0));
+        if self.closed && e > 1.0 {
+            add(0.0, e - 1.0);
+        }
+        let first = pieces.first()?;
+        let mut anchors = vec![Anchor { p: first[0], h_in: first[0], h_out: first[1] }];
+        for (k, c) in pieces.iter().enumerate() {
+            let h_out = pieces.get(k + 1).map_or(c[3], |n| n[1]);
+            anchors.push(Anchor { p: c[3], h_in: c[2], h_out });
+        }
+        Some(SubPath { anchors, closed: false })
+    }
+}
+
 /// `q` moved onto the nearest 45° line through `from` (Shift).
 pub fn constrain_45(from: P, q: P) -> P {
     let d = q - from;
@@ -1838,6 +1988,44 @@ mod tests {
                 .collect(),
             closed,
         }]
+    }
+
+    #[test]
+    fn a_path_is_measured_and_cut_along_its_length() {
+        let m = Measured::new(&line(P::new(0.0, 0.0), P::new(100.0, 0.0))[0]).unwrap();
+        for f in [0.0, 0.25, 0.7, 1.0] {
+            let (p, dir) = m.at(f);
+            assert!(p.dist(P::new(100.0 * f, 0.0)) < 0.05 && (dir.x - 1.0).abs() < 1e-6, "{p:?}");
+            assert!((m.nearest(P::new(100.0 * f, 8.0)) - f).abs() < 1e-6);
+        }
+        let part = m.part(0.2, 0.6).unwrap();
+        assert!(part.anchors[0].p.dist(P::new(20.0, 0.0)) < 0.05 && !part.closed);
+        assert!(part.anchors.last().unwrap().p.dist(P::new(60.0, 0.0)) < 0.05);
+        assert!(m.part(0.5, 0.5).is_none());
+        // A circle: each part as long as it's said to be, over its start
+        // too, and on the circle.
+        let circle = ellipse(P::new(-50.0, -50.0), P::new(50.0, 50.0));
+        let m = Measured::new(&circle[0]).unwrap();
+        let round = std::f64::consts::TAU * 50.0;
+        for (s, e) in [(0.0, 1.0), (0.1, 0.35), (0.3, 1.3), (0.8, 1.1)] {
+            let part = m.part(s, e).unwrap();
+            let cut = Measured::new(&part).unwrap();
+            assert!((cut.len - (e - s) * round).abs() < 0.2, "{s} to {e}: {}", cut.len);
+            for f in [0.0, 0.3, 0.8, 1.0] {
+                let want = m.at(s + (e - s) * f).0;
+                assert!(cut.at(f).0.dist(want) < 0.2, "{s} to {e}, {f}");
+            }
+        }
+        // And the other way round.
+        for sp in [circle[0].clone(), from_svg_d("M 0 0 C 10 30 60 30 90 0")[0].clone()] {
+            let (there, back) = (Measured::new(&sp).unwrap(), Measured::new(&reversed(&sp)).unwrap());
+            for f in [0.1, 0.45, 0.9] {
+                let p = back.at(there.from_other_end(f)).0;
+                assert!(p.dist(there.at(f).0) < 0.1, "{f}: {p:?}");
+            }
+        }
+        let dot = SubPath { anchors: vec![Anchor::corner(P::default()); 2], closed: false };
+        assert!(Measured::new(&dot).is_none());
     }
 
     #[test]
@@ -2395,5 +2583,27 @@ mod tests {
             }
         }
         assert!(smooth_handles(a, a, c).is_none());
+    }
+
+    #[test]
+    fn measured_handles_zero_length_closing_segment_and_nan_part() {
+        let sp = SubPath {
+            anchors: vec![
+                Anchor::corner(P::new(0.0, 0.0)),
+                Anchor::corner(P::new(100.0, 0.0)),
+                Anchor::corner(P::new(100.0, 100.0)),
+                Anchor::corner(P::new(0.0, 0.0)),
+            ],
+            closed: true,
+        };
+        let m = Measured::new(&sp).unwrap();
+        let rev = Measured::new(&reversed(&sp)).unwrap();
+        for f in [0.1, 0.4, 0.8] {
+            let (p1, _) = m.at(f);
+            let (p2, _) = rev.at(m.from_other_end(f));
+            assert!(p1.dist(p2) < 1e-6, "f={f}: {p1:?} vs {p2:?}");
+        }
+        assert!(m.part(f64::NAN, 0.5).is_none());
+        assert!(m.part(0.2, f64::NAN).is_none());
     }
 }

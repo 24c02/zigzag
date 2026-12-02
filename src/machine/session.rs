@@ -52,6 +52,18 @@ impl std::fmt::Display for NotFound {
 
 impl std::error::Error for NotFound {}
 
+/// The machine, or this computer's Bluetooth, took too long to answer.
+#[derive(Debug)]
+pub struct NoAnswer;
+
+impl std::fmt::Display for NoAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("no answer in time")
+    }
+}
+
+impl std::error::Error for NoAnswer {}
+
 pub struct Session {
     link: Box<dyn Transport>,
 }
@@ -69,7 +81,12 @@ impl Session {
             }
             Err(e) => {
                 s.link.close();
-                Err(e.context(NotPaired))
+                // (Too slow to answer says nothing of whether it's paired.)
+                if e.downcast_ref::<NoAnswer>().is_some() {
+                    Err(e)
+                } else {
+                    Err(e.context(NotPaired))
+                }
             }
         }
     }
@@ -212,5 +229,40 @@ impl Session {
     /// Move to stitch `index` (while paused), to sew on from there.
     pub fn set_stitch(&mut self, index: u16) -> Result<()> {
         self.tell(cmd::NEEDLE_MODE_INSTRUCTIONS, &index.to_le_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A link whose every answer is `0` (an error, when it's one).
+    struct Answers(fn() -> Result<Vec<u8>>);
+
+    impl Transport for Answers {
+        fn request(&mut self, _: u16, _: &[u8]) -> Result<Vec<u8>> {
+            (self.0)()
+        }
+        fn send(&mut self, _: u16, _: &[u8]) -> Result<()> {
+            Ok(())
+        }
+        fn connected(&mut self) -> bool {
+            true
+        }
+        fn close(&mut self) {}
+    }
+
+    #[test]
+    fn a_machine_too_slow_to_answer_isnt_called_unpaired() {
+        let open = |f| Session::open(Box::new(Answers(f))).map(|_| ());
+        assert!(open(|| Ok(vec![0, 1, 0])).is_ok());
+        for unpaired in [|| Ok(vec![]), || Err(anyhow!("refused"))] {
+            let e = open(unpaired).unwrap_err();
+            assert!(e.downcast_ref::<NotPaired>().is_some(), "{e:#}");
+        }
+        let e = open(|| Err(anyhow::Error::new(NoAnswer).context("waiting"))).unwrap_err();
+        assert!(e.downcast_ref::<NotPaired>().is_none(), "{e:#}");
+        assert!(e.downcast_ref::<NoAnswer>().is_some(), "{e:#}");
+        assert_eq!(format!("{e:#}"), "waiting: no answer in time");
     }
 }

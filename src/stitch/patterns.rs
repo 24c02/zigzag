@@ -311,19 +311,27 @@ pub fn tartan(
     if sett.is_empty() {
         return Vec::new();
     }
-    let total: f64 = sett.iter().map(|s| s.width).sum::<f64>() * 2.0;
-    if total <= 0.0 {
+    // No stripe narrower than the Stitch panel allows (0.5 mm). A width
+    // written by hand or by an agent can be anything above zero, and each
+    // repeat of the sett is clipped out of the shape: a sett of a thousandth
+    // of a millimetre was a hundred thousand of them, and planning never
+    // came back.
+    const NARROWEST: f64 = 5.0;
+    const MAX_BAND_PASSES: f64 = 10_000.0;
+    let width = |s: &Stripe| if s.width.is_finite() { s.width.max(NARROWEST) } else { NARROWEST };
+    let total: f64 = sett.iter().map(width).sum::<f64>() * 2.0;
+    if !total.is_finite() || total <= 0.0 {
         return Vec::new();
     }
     // The sett out and back (mirrored).
     let mut bands: Vec<(f64, f64, [u8; 3])> = Vec::new();
     let mut at = 0.0;
     for s in sett.iter().chain(sett.iter().rev()) {
-        bands.push((at, at + s.width, s.color));
-        at += s.width;
+        bands.push((at, at + width(s), s.color));
+        at += width(s);
     }
-    let (lo, _) = bounds(rings);
-    if !lo.x.is_finite() {
+    let (lo, hi) = bounds(rings);
+    if !(lo.x.is_finite() && lo.y.is_finite() && hi.x.is_finite() && hi.y.is_finite()) {
         return Vec::new();
     }
     let (c, s) = (angle.cos(), angle.sin());
@@ -335,9 +343,18 @@ pub fn tartan(
         .map(|r| r.iter().map(|&p| unrot(p)).collect())
         .collect();
     let (rlo, rhi) = bounds(&rr);
+    if !(rlo.x.is_finite() && rlo.y.is_finite() && rhi.x.is_finite() && rhi.y.is_finite()) {
+        return Vec::new();
+    }
+    let reach = (rhi.x - rlo.x).max(rhi.y - rlo.y) + total;
+    if !reach.is_finite() || reach <= 0.0 {
+        return Vec::new();
+    }
+    if ((reach / total).ceil() + 2.0) * (bands.len() as f64) > MAX_BAND_PASSES {
+        return Vec::new();
+    }
     // Clean once, for every band's clip.
     let rr = crate::boolean::normalize(&rr, rule);
-    let reach = (rhi.x - rlo.x).max(rhi.y - rlo.y) + total;
     let mut per_color: Vec<([u8; 3], Vec<Polyline>)> = Vec::new();
     let mut push = |color: [u8; 3], rows: Vec<Polyline>| {
         if rows.is_empty() {
@@ -351,8 +368,12 @@ pub fn tartan(
     for horizontal in [true, false] {
         let start = if horizontal { rlo.y } else { rlo.x };
         let first = ((start / total).floor()) * total;
-        let mut k = 0.0;
-        while first + k <= start + reach {
+        let repeats = ((start + reach - first) / total).floor().max(0.0);
+        if !repeats.is_finite() || (repeats + 1.0) * (bands.len() as f64) > MAX_BAND_PASSES {
+            return Vec::new();
+        }
+        for rep in 0..=(repeats as usize) {
+            let k = rep as f64 * total;
             for &(b0, b1, color) in &bands {
                 let (p0, p1) = (first + k + b0, first + k + b1);
                 // Past the shape's side: nothing of it in this band.
@@ -399,7 +420,6 @@ pub fn tartan(
                     .collect();
                 push(color, rows);
             }
-            k += total;
         }
     }
     per_color
@@ -491,5 +511,34 @@ mod tests {
         let red: usize = out[0].1.iter().map(|r| r.len()).sum();
         let green: usize = out[1].1.iter().map(|r| r.len()).sum();
         assert!(red > green, "wider stripes sew more: {red} vs {green}");
+    }
+
+    /// A sett far finer than thread (written by hand, or by an agent) is
+    /// sewn as the narrowest the panel allows, not clipped out of the
+    /// shape a hundred thousand times over.
+    #[test]
+    fn a_sett_finer_than_thread_is_sewn_as_the_narrowest() {
+        let rings = sq(300.0);
+        let stripes = |w: f64| {
+            vec![Stripe { color: [200, 0, 0], width: w }, Stripe { color: [0, 80, 0], width: w }]
+        };
+        let t = std::time::Instant::now();
+        let fine = tartan(&rings, FillRule::NonZero, &stripes(0.001), 4.0, 30.0, 0.0, 0.0);
+        assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+        let floor = tartan(&rings, FillRule::NonZero, &stripes(5.0), 4.0, 30.0, 0.0, 0.0);
+        assert_eq!(fine, floor);
+    }
+
+    #[test]
+    fn tartan_rejects_huge_or_non_finite_shapes_without_hanging() {
+        let sett = vec![Stripe { color: [200, 0, 0], width: 5.0 }];
+        assert!(tartan(&sq(1e6), FillRule::NonZero, &sett, 4.0, 30.0, 0.0, 0.0).is_empty());
+        let inf = vec![vec![
+            P::new(-1e308, 0.0),
+            P::new(1e308, 0.0),
+            P::new(1e308, 100.0),
+            P::new(-1e308, 100.0),
+        ]];
+        assert!(tartan(&inf, FillRule::NonZero, &sett, 4.0, 30.0, 0.0, 0.0).is_empty());
     }
 }

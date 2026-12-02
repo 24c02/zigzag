@@ -1,6 +1,6 @@
 //! Studio app state and panels.
 
-use crate::canvas::{self, DrawOptions, View, color32};
+use crate::canvas::{self, DrawOptions, View};
 use crate::widgets::*;
 use eframe::egui::{self, Color32, Key, Pos2, Rect, Sense, Stroke, Vec2};
 use std::path::{Path, PathBuf};
@@ -48,11 +48,13 @@ pub const SPM: f64 = 400.0;
 
 /// A way the thread goes from one object to the next: the object it
 /// leads to (its uid), the way (from where the thread was to where that
-/// object begins), whether it's a route kept with the object (or one the
-/// planner made), and whether it's sewn in the open.
+/// object begins), the one it comes from (its uid), whether it's a route
+/// kept with the object (or one the planner made), and whether it's sewn
+/// in the open.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Connection {
     pub uid: usize,
+    pub from: Option<usize>,
     pub way: Vec<P>,
     pub kept: bool,
     pub open: bool,
@@ -118,6 +120,15 @@ pub enum Tool {
     Eyedropper,
     /// Not a mode: opens the Add Text window.
     Text,
+    /// Type on a Path: click a path to put text along it.
+    TypeOnPath,
+}
+
+impl Tool {
+    /// Whether it types text on the canvas.
+    pub fn types(self) -> bool {
+        matches!(self, Tool::Text | Tool::TypeOnPath)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -147,10 +158,17 @@ pub struct Studio {
     /// A point of a thread route being dragged on the canvas.
     pub(crate) route_drag: Option<RouteDrag>,
     /// The connection in hand (the uid of the object it leads to): shown
-    /// in yellow with its points, till something else is clicked.
+    /// in yellow with its points, till something else on the canvas is
+    /// clicked or something else is selected (the panels can be used).
     pub(crate) route_active: Option<usize>,
+    /// What was selected (uids, sorted) when it was taken in hand.
+    route_with: Vec<usize>,
+    /// The objects the connection lit on the canvas (in hand, or under
+    /// the pointer) goes from and to (their uids): marked in the Layers
+    /// and Sequence lists too.
+    pub(crate) route_ends: Option<(Option<usize>, usize)>,
     /// The connection under the pointer on the canvas (the uid of the
-    /// object it leads to): lit in the Layers and Sequence lists too.
+    /// object it leads to).
     pub(crate) route_hover: Option<usize>,
     /// What `review_design` found other settings would come to, for the
     /// design as it stood (document, revision, trims): see `trim_what_ifs`.
@@ -244,6 +262,8 @@ pub struct Studio {
     pub(crate) menu_synced: f64,
     /// The stitches, tessellated (see `canvas::draw_design_cached`).
     pub(crate) stitch_mesh: std::cell::RefCell<Option<canvas::StitchMesh>>,
+    /// The Shapes view's drawings (see `shapes_view`).
+    pub(crate) shape_meshes: std::cell::RefCell<crate::shapes_view::ShapeMeshes>,
     /// The stitches drawn by the GPU (None: by the painter, as in tests).
     pub(crate) gpu: Option<std::cell::RefCell<crate::gpu::StitchGpu>>,
     /// Comparing the renderers (`ZIGZAG_BENCH`, see `render_bench`).
@@ -432,6 +452,8 @@ impl Studio {
         }
         crate::ui_scale::install(&cc.egui_ctx, s.prefs.ui_size);
         s.apply_prefs();
+        s.dock.without_agent = !s.ai();
+        s.dock_saved = s.dock.clone();
         s.apply_agent_log();
         // (Not while a script is taking pictures.)
         // (Nor where updates come from elsewhere: see `platform`.)
@@ -446,6 +468,8 @@ impl Studio {
             match std::env::var("ZIGZAG_CAPTURE_SHOW").as_deref() {
                 // The Stitch Lines view.
                 Ok("lines") => s.view_tools.stitch_view = crate::canvas::StitchView::Lines,
+                // The Shapes view.
+                Ok("shapes") => s.view_tools.stitch_view = crate::canvas::StitchView::Shapes,
                 Ok("settings") => s.open_settings(Section::Machines),
                 Ok("settings-general") => s.open_settings(Section::General),
                 Ok("settings-agent") => s.open_settings(Section::Agent),
@@ -880,31 +904,8 @@ impl Studio {
             Err(e) => s.status = tr!("Menu bar unavailable: {error}", error = e),
         }
         s.mcp_ui.port = mcp_port;
-        if let Some(port) = mcp_port {
-            let ctx = cc.egui_ctx.clone();
-            // (Where to connect, and who has, is under the MCP chip in the
-            // status bar.)
-            match crate::mcp::start(
-                port,
-                crate::tools::tool_specs(),
-                crate::tools::INSTRUCTIONS.into(),
-                move || ctx.request_repaint(),
-            ) {
-                Ok(server) => s.mcp = Some(server),
-                Err(e) => {
-                    s.status = format!(
-                        "{} · {}",
-                        s.status,
-                        tr!(
-                            "MCP server couldn't start on port {port}: {error}",
-                            port = port,
-                            error = e
-                        )
-                    );
-                    s.mcp_ui.start_error = Some(e.to_string());
-                }
-            }
-        }
+        s.mcp_ui.from_settings = mcp_port.is_some() && mcp_port == s.prefs.agent_port();
+        s.start_mcp(&cc.egui_ctx);
         s
     }
 
@@ -920,6 +921,8 @@ impl Studio {
             route_edit: None,
             route_drag: None,
             route_active: None,
+            route_with: Vec::new(),
+            route_ends: None,
             route_hover: None,
             what_ifs: Default::default(),
             agent_set: Default::default(),
@@ -971,6 +974,7 @@ impl Studio {
             mcp_waiting: None,
             menu_synced: f64::NEG_INFINITY,
             stitch_mesh: Default::default(),
+            shape_meshes: Default::default(),
             gpu: None,
             render_bench: None,
             renderer: crate::gpu::Renderer::OpenGl,
@@ -1096,8 +1100,13 @@ impl Studio {
         self.images.cancel_import_for(self.session.rec);
         self.dock_ui.image_drag = None;
         self.hoop_custom = false;
-        // (A point drag was on the document this replaces.)
+        self.let_go_of_route();
+        self.forget_planned_after();
+        self.images.strength = None;
+        // (A point or path-text bracket drag was on the document this replaces.)
         self.path_edit.drag = None;
+        self.lettering.bracket = None;
+        self.lettering.bracket_hot = None;
         self.doc = doc;
         self.stable = self.doc.clone();
         self.selected = None;
@@ -1121,6 +1130,19 @@ impl Studio {
         self.dirty = true;
         self.fit_pending = true;
         self.modified = false;
+        // A design with a lot to plan is planned on the worker from the
+        // start: the window stays live, showing the artwork, instead of
+        // standing still for as long as the first plan takes. (What's on
+        // screen till then mustn't be the last document's stitches.)
+        self.planner.superseded();
+        self.design = Design::default();
+        self.issues.clear();
+        self.replans += 1;
+        if self.heavy_to_plan() {
+            self.planner.expect_slow();
+        } else {
+            self.planner.entered(false);
+        }
         // A document opened into this tab: its own chats are looked for
         // (unless a conversation is already under way here).
         if self.agent.log.is_empty() && !self.agent.running() {
@@ -1128,6 +1150,32 @@ impl Studio {
         }
         // Lettering in fonts that aren't here: downloaded, or said so.
         self.check_document_fonts();
+    }
+
+    /// Whether the document is one whose plan may well take longer than a
+    /// frame, going by what's in it (it hasn't been planned yet to know):
+    /// any lettering (its letters are split the first time, which can
+    /// take seconds), or more artwork than a few plain shapes.
+    pub(crate) fn heavy_to_plan(&self) -> bool {
+        const SHAPES: usize = 20;
+        const POINTS: usize = 400;
+        let shapes = &self.doc.shapes;
+        if shapes.len() >= SHAPES || (0..shapes.len()).any(|i| self.doc.is_lettering(i)) {
+            return true;
+        }
+        let mut points = 0;
+        for s in shapes {
+            points += match &s.geometry {
+                zigzag::svg::Geometry::Fill { rings, .. } => rings.iter().map(Vec::len).sum::<usize>(),
+                zigzag::svg::Geometry::Stroke { lines, .. } => {
+                    lines.iter().map(|(l, _)| l.len()).sum::<usize>()
+                }
+            };
+            if points >= POINTS {
+                return true;
+            }
+        }
+        false
     }
 
     /// The plan shown is of the document as it is now.
@@ -1156,8 +1204,11 @@ impl Studio {
                 self.design = design;
                 self.issues = issues;
                 self.follow_plan(was);
+                // (Whatever the worker's last one came to.)
+                self.planner.failed = false;
             }
             Err(e) => {
+                self.planner.failed = true;
                 self.status = tr!(
                     "Couldn't update the stitches ({error}); showing the last plan.",
                     error = crate::planner::panic_text(&e)
@@ -1363,9 +1414,10 @@ impl Studio {
         &mut self,
         f: impl FnOnce(&mut Document) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        // (An edit made under a corner drag ends the drag: the undo step
-        // keeps the shapes as they are in the file, not as the drag shows.)
+        // (An edit made under a corner or bracket drag ends the drag: the undo
+        // step keeps the shapes as they are in the file, not as the drag shows.)
         self.cancel_point_drag();
+        self.call_off_bracket();
         let before = self.doc.clone();
         match f(&mut self.doc) {
             Ok(()) => {
@@ -1388,9 +1440,10 @@ impl Studio {
     }
 
     pub fn apply_history(&mut self, h: History) -> bool {
-        // (A corner being rounded shows in the shapes; the document kept
-        // for the way back is the one without that.)
+        // (A corner or bracket being dragged shows in the shapes; the document
+        // kept for the way back is the one without that.)
         self.cancel_point_drag();
+        self.call_off_bracket();
         let from = match h {
             History::Undo => &mut self.undo,
             History::Redo => &mut self.redo,
@@ -1638,9 +1691,14 @@ impl Studio {
     pub fn set_kind_selected(&mut self, kind: Kind) {
         // (Not an outline selected along with its shape: its stitch type is
         // its own.)
-        let idx: Vec<usize> = self
-            .subjects()
-            .into_iter()
+        self.set_kind_of(&self.subjects(), kind);
+    }
+
+    /// Make those of the objects `of` that can be sewn as `kind` so.
+    pub(crate) fn set_kind_of(&mut self, of: &[usize], kind: Kind) {
+        let idx: Vec<usize> = of
+            .iter()
+            .copied()
             .filter(|&i| {
                 let s = &self.doc.shapes[i];
                 s.params.kind != Some(kind) && allowed_kinds(s).contains(&kind)
@@ -1658,6 +1716,18 @@ impl Studio {
             }
             Ok(())
         });
+    }
+
+    /// The other selected objects with object `i`'s stitch type: what's
+    /// changed of how `i` is stitched is changed for them too. (Not those of
+    /// another type: the same setting means something else there. A fill's
+    /// spacing is between its rows, a blanket stitch's between its prongs.)
+    pub(crate) fn sewn_alike(&self, i: usize) -> Vec<usize> {
+        let kind = |j: usize| self.doc.shapes[j].params.kind.unwrap_or(Kind::Fill);
+        self.subjects()
+            .into_iter()
+            .filter(|&j| j != i && kind(j) == kind(i))
+            .collect()
     }
 
     /// Edit › Paste Stitch Settings: the copied object's stitch type and
@@ -2124,6 +2194,10 @@ impl Studio {
         if self.mcp.is_none() {
             return true;
         }
+        // (An agent's call doesn't wait out a pause in editing.)
+        if self.mcp.as_ref().is_some_and(|s| s.has_pending()) {
+            self.hurry_plan();
+        }
         if self.mcp_waiting.is_some() || self.planner.pending {
             // (The worker wakes the window when it's done.)
             self.take_plan();
@@ -2150,6 +2224,17 @@ impl Studio {
             // Its client gave up waiting (a dialog was open): it was told
             // the call failed, so running it now would surprise it.
             if at > call.deadline {
+                continue;
+            }
+            // The panel's agent was stopped (Stop, Send Now, its time up)
+            // while this call of its waited here, for a drag or a plan:
+            // it's not run after all, on whatever document is in front, or
+            // as part of the next turn.
+            if call.panel
+                && (self.agent_tab().is_none()
+                    || crate::agent::run_ended_at().is_some_and(|ended| call.sent() <= ended))
+            {
+                let _ = call.reply.send(crate::mcp::ToolResult::error("That turn has ended."));
                 continue;
             }
             if let Some(ctx) = ctx
@@ -2252,6 +2337,7 @@ impl Studio {
             || self.file_dialog_open()
             || self.drag.is_some()
             || self.path_edit.drag.is_some()
+            || self.lettering.bracket.is_some()
             || self.tabs.asking
     }
 
@@ -2412,6 +2498,7 @@ impl Studio {
         if self.dirty && !self.fonts_hold_plan() {
             self.plan_changes(&ctx);
         }
+        self.tick_held_plan(&ctx);
         crate::profile::mark("plan");
         self.tick_player(&ctx);
         self.agent_tick(&ctx);
@@ -2493,7 +2580,7 @@ impl Studio {
                 let start = if compact { 240.0 } else { 340.0 };
                 panel.default_size(start).min_size(240.0).max_size(560.0)
             } else if compact {
-                // (Starts at its narrowest, its panels stacked to fit: see
+                // (Starts at its narrowest, its panels fitted to it: see
                 // `theme::narrow`.)
                 panel
                     .default_size(RIGHT_DOCK_NARROWEST)
@@ -2503,7 +2590,10 @@ impl Studio {
                 // (The stitch types in one row, those that don't fit
                 // under its "…"; wider, there's room for them all and for
                 // the Transform panel's rows side by side.)
-                panel.default_size(RIGHT_DOCK_START).min_size(270.0).max_size(460.0)
+                panel
+                    .default_size(RIGHT_DOCK_START)
+                    .min_size(RIGHT_DOCK_NARROWEST)
+                    .max_size(460.0)
             };
             // A wider band to take hold of the edge in (a finger's, on a
             // touch screen) than egui's few points; the contents keep theirs.
@@ -2696,9 +2786,13 @@ impl Studio {
         self.action_shortcuts(ctx);
         self.layout_shortcuts(ctx);
         if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(Key::Escape)) {
-            // A point or corner being dragged: Escape calls it off.
+            // A point, corner or path-text bracket being dragged: Escape calls it off.
             if self.path_edit.drag.is_some() {
                 self.cancel_point_drag();
+                return;
+            }
+            if self.lettering.bracket.is_some() {
+                self.call_off_bracket();
                 return;
             }
             if self.tool == Tool::Select && self.exit_group() {
@@ -2714,6 +2808,8 @@ impl Studio {
         if self.playing {
             self.playing = false;
         } else {
+            // (From the Shapes view, it's of the design as it is now.)
+            self.hurry_plan();
             let total = self.design.stitch_count();
             if self.player.is_none_or(|p| p >= total) {
                 self.player = Some(0);
@@ -2819,8 +2915,9 @@ impl Studio {
     /// The thread's connections between objects, to see and reshape like
     /// a path, with the Selection or Direct Selection tool. One under the
     /// pointer lights up yellow; a click on it takes it in hand, and it
-    /// stays yellow with its points until something else is clicked (or
-    /// Escape). So does the route of an object that's selected. In hand:
+    /// stays yellow with its points until something else on the canvas is
+    /// clicked or something else is selected (or Escape): the panels can
+    /// be used meanwhile, to find it in Layers. So does the route of an object that's selected. In hand:
     /// drag a point to move it, drag the small dot in the middle of a
     /// stretch to add a point there, double-click a point (or right-click
     /// it) to take it out. The design changes only when the way does (one
@@ -2840,16 +2937,23 @@ impl Studio {
             self.route_active = None;
             return;
         }
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
+        if ui.input(|i| i.key_pressed(Key::Escape))
+            || (self.route_active.is_some() && self.route_with != self.selected_uids())
+        {
             self.route_active = None;
             self.route_drag = None;
         }
-        // (Whether the pointer is on any of it: a press anywhere else
-        // lets go of the one in hand.)
+        // (Whether the pointer is on any of it: a press anywhere else on
+        // the canvas lets go of the one in hand.)
         let mut on_it = false;
         // (What's to be done, once they've been gone through.)
         let mut set: Option<(usize, Vec<(f64, f64)>)> = None;
         let ways = self.connections();
+        // (The one in hand may have been taken away since, as by a cut
+        // asked for in Layers.)
+        if self.route_active.is_some_and(|uid| ways.iter().all(|c| c.uid != uid)) {
+            self.let_go_of_route();
+        }
         // One under the pointer: lit, and a click takes it in hand.
         if self.route_drag.is_none()
             && let Some(at) = ui.ctx().pointer_hover_pos().filter(|p| rect.contains(*p))
@@ -2877,7 +2981,7 @@ impl Studio {
             });
             on_it |= resp.hovered();
             if resp.clicked() {
-                self.route_active = Some(c.uid);
+                self.take_route(c.uid);
             }
         }
         // The ones in hand: clicked, or their object selected.
@@ -3014,14 +3118,59 @@ impl Studio {
         }
         if self.route_drag.is_some() {
             ui.ctx().request_repaint();
-        } else if !on_it && ui.input(|i| i.pointer.primary_pressed()) {
-            // A press on anything else: it's let go.
+        } else if !on_it
+            && ui.input(|i| i.pointer.primary_pressed())
+            && let Some(at) = ui.input(|i| i.pointer.interact_pos())
+            && rect.contains(at)
+            && ui.ctx().layer_id_at(at).is_none_or(|l| l == ui.layer_id())
+        {
+            // A press on anything else on the canvas (not in a panel, a
+            // menu or a bar, over it or beside it): it's let go.
             self.route_active = None;
         }
         if let Some((uid, via)) = set {
             self.route_drag = None;
-            self.route_active = Some(uid);
+            self.take_route(uid);
             self.set_route(uid, via);
+        }
+    }
+
+    /// Take the connection to object `uid` in hand.
+    fn take_route(&mut self, uid: usize) {
+        self.route_active = Some(uid);
+        self.route_with = self.selected_uids();
+    }
+
+    /// Let go of the connection in hand, and of any point of it. (Its
+    /// objects are known by their uids, which another document has too.)
+    pub(crate) fn let_go_of_route(&mut self) {
+        self.route_drag = None;
+        self.route_active = None;
+        self.route_hover = None;
+        self.route_ends = None;
+    }
+
+    /// What's selected, by uid, in no order.
+    fn selected_uids(&self) -> Vec<usize> {
+        let mut uids: Vec<usize> = self
+            .sel_indices()
+            .iter()
+            .filter_map(|&i| self.doc.shapes.get(i).map(|s| s.uid))
+            .collect();
+        uids.sort_unstable();
+        uids
+    }
+
+    /// Which objects the connection lit on the canvas goes between, for
+    /// the lists. While a plan is behind the document, as they were.
+    fn light_route_ends(&mut self) {
+        match self.route_hover.or(self.route_active) {
+            None => self.route_ends = None,
+            Some(uid) if self.plan_is_current() => {
+                let ways = self.connections();
+                self.route_ends = ways.iter().find(|c| c.uid == uid).map(|c| (c.from, uid));
+            }
+            Some(_) => {}
         }
     }
 
@@ -3037,6 +3186,21 @@ impl Studio {
         }
         use zigzag::design::TravelHow;
         let d = &self.design;
+        // What's sewn just before each object a route leads to begins.
+        let mut before: std::collections::HashMap<usize, Option<usize>> =
+            std::collections::HashMap::new();
+        if !d.routes.is_empty() {
+            for block in &d.stitch_shapes {
+                let mut last = None;
+                for &(_, i) in block.iter().flatten() {
+                    if last != Some(i) {
+                        before.entry(i).or_insert(last);
+                        last = Some(i);
+                    }
+                }
+            }
+        }
+        let uid_of = |i: usize| self.doc.shapes.get(i).map(|s| s.uid);
         let mut seen = std::collections::HashSet::with_capacity(d.routes.len() + d.travels.len());
         let mut out: Vec<Connection> = d
             .routes
@@ -3048,6 +3212,7 @@ impl Studio {
                     seen.insert(s.uid);
                     Connection {
                         uid: s.uid,
+                        from: before.get(si).copied().flatten().and_then(uid_of),
                         way: way.clone(),
                         kept: true,
                         open: true,
@@ -3080,7 +3245,8 @@ impl Studio {
                     .and_then(|spans| spans.iter().rev().find(|s| s.0 <= k))
                     .map(|s| s.1)
             };
-            if whose(from) == Some(t.shape) {
+            let leaves = whose(from);
+            if leaves == Some(t.shape) {
                 continue;
             }
             let Some(shape) = self.doc.shapes.get(t.shape) else {
@@ -3091,6 +3257,7 @@ impl Studio {
             }
             out.push(Connection {
                 uid: shape.uid,
+                from: leaves.and_then(uid_of),
                 way: pts[from..=to].to_vec(),
                 kept: false,
                 open: matches!(t.how, TravelHow::Open | TravelHow::Blend),
@@ -3146,7 +3313,9 @@ impl Studio {
             })
             .is_ok()
         {
-            self.replan_soon();
+            // (Planned with the next frame, on the worker if this design's
+            // plans are slow: not here, holding the drag up.)
+            self.names = self.doc.object_names();
         }
     }
 
@@ -3346,7 +3515,13 @@ impl Studio {
 
         let (hw, hh) = self.hoop_dims();
         if self.fit_pending && rect.width() > 10.0 {
-            let b = self.design_bounds();
+            let mut b = self.design_bounds();
+            // (Not planned yet, its first plan still with the worker: fitted
+            // to the artwork, which is where its stitches will be.)
+            if b.is_empty() && !self.doc.shapes.is_empty() {
+                let all: Vec<usize> = (0..self.doc.shapes.len()).collect();
+                b = self.art_bounds(&all);
+            }
             if b.is_empty() {
                 self.view.fit(rect, P::default(), hw, hh);
             } else {
@@ -3446,7 +3621,9 @@ impl Studio {
             }
         }
 
-        if self.tool == Tool::Direct && !space {
+        // Text on a path's brackets take the pointer before anything else.
+        let bracket_busy = !space && self.path_text_canvas(&ctx, &resp, rect);
+        if self.tool == Tool::Direct && !space && !bracket_busy {
             let mods = crate::layout::DragMods {
                 shift,
                 alt,
@@ -3467,7 +3644,8 @@ impl Studio {
         if matches!(self.tool, Tool::AddAnchor | Tool::DeleteAnchor) && !space {
             self.point_tool_canvas(&ctx, &resp, rect, tol, alt);
         }
-        let marker_busy = !space && self.markers_canvas(&ctx, &resp, rect);
+        let marker_busy =
+            bracket_busy || (!space && self.markers_canvas(&ctx, &resp, rect));
         if self.tool == Tool::Rotate && !space && !marker_busy {
             let mods = crate::layout::DragMods {
                 shift,
@@ -3682,7 +3860,17 @@ impl Studio {
             )));
             if resp.drag_started_by(egui::PointerButton::Primary) {
                 if self.selected_fill().is_none() {
-                    self.select_index(self.hovered);
+                    // (One of the selection comes first in it; any other is
+                    // selected alone, so the drag turns nothing else.)
+                    let mut sel = self.sel_indices();
+                    match self.hovered {
+                        Some(h) if sel.contains(&h) => {
+                            sel.retain(|&j| j != h);
+                            sel.insert(0, h);
+                        }
+                        h => sel = h.into_iter().collect(),
+                    }
+                    self.set_selection(&sel);
                 }
                 self.angle_drag = resp.interact_pointer_pos();
             }
@@ -3701,6 +3889,9 @@ impl Studio {
                         deg.round()
                     };
                     self.doc.shapes[i].params.angle = Some(deg);
+                    for j in self.sewn_alike(i) {
+                        self.doc.shapes[j].params.angle = Some(deg);
+                    }
                     let accent = Color32::from_rgb(255, 200, 60);
                     painter.arrow(a, d, Stroke::new(2.0, accent));
                     painter.text(
@@ -3749,7 +3940,7 @@ impl Studio {
             hh,
             &self.hoop_label_shown(),
             over,
-            color32(self.doc.settings.cloth),
+            crate::cloth_view::Ground::of(&self.doc.settings),
         );
         if self.view_tools.grid {
             crate::view_tools::draw_grid(&painter, rect, &self.view);
@@ -3759,7 +3950,7 @@ impl Studio {
             show_jumps: self.prefs.show_jumps && self.drag.is_none() && !self.plan_cut,
             limit: self.player.unwrap_or(usize::MAX),
             thread_mm: 0.4,
-            view: self.view_tools.stitch_view,
+            view: self.view_tools.stitch_view.of_stitches(),
             background: self.doc.settings.cloth,
             hidden: self.hidden_text(),
             // (Text being typed needs nothing special: its block's mesh is
@@ -3800,6 +3991,10 @@ impl Studio {
                 ..opts.clone()
             };
             self.paint_stitches(&painter, rect, d, &sewn_opts, 1, generation)
+        } else if self.shows_shapes() {
+            self.backing = None;
+            self.draw_shapes(&painter, rect);
+            None
         } else {
             // (Under the stitches: the color of what a moved object was over.)
             self.draw_backing(&painter, rect);
@@ -3839,6 +4034,7 @@ impl Studio {
         } else {
             self.route_hover = None;
         }
+        self.light_route_ends();
         self.draw_isolation(&painter, rect);
         if self.view_tools.density {
             self.density_map().draw(&painter, rect, &self.view);
@@ -3934,11 +4130,13 @@ impl Studio {
             }
         }
         crate::profile::mark("c:selected");
-        self.draw_agent_work(&painter, rect);
-        if let Some(n) = &notes {
-            self.annotate_canvas(&ctx, n, &painter, rect);
+        if self.ai() {
+            self.draw_agent_work(&painter, rect);
+            if let Some(n) = &notes {
+                self.annotate_canvas(&ctx, n, &painter, rect);
+            }
+            self.draw_notes(&painter, rect, pointer);
         }
-        self.draw_notes(&painter, rect, pointer);
         if matches!(
             self.tool,
             Tool::Direct | Tool::Lasso | Tool::Anchor | Tool::AddAnchor | Tool::DeleteAnchor
@@ -3987,6 +4185,7 @@ impl Studio {
             crate::view_tools::draw_grid_labels(&painter, rect, &self.view);
         }
         self.view_tools_canvas(ui, &resp, &painter, rect);
+        self.draw_path_brackets(&painter, rect);
         self.draw_markers(&painter, rect);
         self.draw_snap(&painter, rect);
         self.isolation_bar(&ctx, ui.make_persistent_id("isolation-bar"), rect);
@@ -4115,15 +4314,338 @@ pub(crate) fn give_settings(shape: &mut Shape, src: &Params) {
     };
 }
 
+/// A setting of how an object is stitched, as the Stitch panel has it:
+/// what's one there can be kept in more than one field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Setting {
+    Angle,
+    Spacing,
+    Len,
+    Pull,
+    Repeats,
+    ShortStitches,
+    Split,
+    Lean,
+    Even,
+    Spiral,
+    Style,
+    Colors,
+    Sett,
+    Cell,
+    Fade,
+    Underlay,
+    Border,
+    Overlap,
+    Corners,
+    Width,
+    Motif,
+    Tile,
+    Layout,
+}
+
+impl Setting {
+    pub(crate) const ALL: [Setting; 23] = [
+        Setting::Angle,
+        Setting::Spacing,
+        Setting::Len,
+        Setting::Pull,
+        Setting::Repeats,
+        Setting::ShortStitches,
+        Setting::Split,
+        Setting::Lean,
+        Setting::Even,
+        Setting::Spiral,
+        Setting::Style,
+        Setting::Colors,
+        Setting::Sett,
+        Setting::Cell,
+        Setting::Fade,
+        Setting::Underlay,
+        Setting::Border,
+        Setting::Overlap,
+        Setting::Corners,
+        Setting::Width,
+        Setting::Motif,
+        Setting::Tile,
+        Setting::Layout,
+    ];
+
+    /// Whether `a` and `b`, of one stitch type, are sewn with different
+    /// values of it: one that's said and the same one by default aren't,
+    /// nor is one that either hasn't got.
+    pub(crate) fn differs(self, a: &Shape, b: &Shape, f: &zigzag::params::Fabric) -> bool {
+        use zigzag::params::defaults;
+        let (p, q) = (&a.params, &b.params);
+        let kind = p.kind.unwrap_or(Kind::Fill);
+        let filled = |s: &Shape| matches!(s.geometry, Geometry::Fill { .. });
+        let both = |has: &dyn Fn(&Shape) -> bool| has(a) && has(b);
+        // (A satin's spacing unless it's said goes by how wide it is.)
+        let spacing = match kind {
+            Kind::Fill | Kind::Tartan => Some(f.fill_spacing),
+            Kind::Contour => Some(defaults::CONTOUR_SPACING),
+            Kind::Blanket => Some(defaults::BLANKET_SPACING),
+            Kind::Meander => Some(defaults::MEANDER_SPACING),
+            Kind::Ripple => Some(defaults::RIPPLE_SPACING),
+            _ => None,
+        };
+        let width = |s: &Shape| {
+            s.params.width.unwrap_or(match kind {
+                Kind::Blanket => defaults::BLANKET_WIDTH,
+                Kind::Applique => defaults::APPLIQUE_WIDTH,
+                _ => design::default_satin_width(s),
+            })
+        };
+        let (len, pull) = match kind {
+            Kind::Fill => (f.fill_len, f.fill_pull),
+            _ => (f.run_len, f.satin_pull),
+        };
+        // (As it's set: the fabric's and the same passes picked are two
+        // settings, but off is off, however it's said.)
+        let underlay = |p: &Params| match kind {
+            _ if !p.underlay_on() => Some(0),
+            Kind::Satin => p.satin_underlay,
+            Kind::Fill => p.fill_underlay,
+            _ => None,
+        };
+        match self {
+            Setting::Angle => p.fill_angle() != q.fill_angle(),
+            Setting::Spacing => p.spacing.or(spacing) != q.spacing.or(spacing),
+            Setting::Len => p.len.unwrap_or(len) != q.len.unwrap_or(len),
+            Setting::Pull => p.pull.unwrap_or(pull) != q.pull.unwrap_or(pull),
+            Setting::Repeats => p.run_repeats() != q.run_repeats(),
+            Setting::ShortStitches => p.short_stitches_on() != q.short_stitches_on(),
+            Setting::Split => p.satin_split() != q.satin_split(),
+            Setting::Lean => p.satin_lean() != q.satin_lean(),
+            Setting::Even => p.satin_even() != q.satin_even(),
+            Setting::Spiral => (p.spiral == Some(true)) != (q.spiral == Some(true)),
+            Setting::Style => p.satin_style() != q.satin_style(),
+            Setting::Colors => p.colors != q.colors,
+            Setting::Sett => {
+                kind == Kind::Tartan && p.tartan_sett(a.color) != q.tartan_sett(b.color)
+            }
+            Setting::Cell => {
+                let cell = defaults::CROSS_CELL;
+                p.cell.unwrap_or(cell) != q.cell.unwrap_or(cell)
+            }
+            Setting::Fade => p.fill_fade() != q.fill_fade(),
+            Setting::Underlay => underlay(p) != underlay(q),
+            Setting::Border => both(&filled) && p.is_border() != q.is_border(),
+            Setting::Overlap => both(&filled) && p.satin_overlap() != q.satin_overlap(),
+            Setting::Corners => {
+                let cut = |p: &Params| (p.satin_cut(), p.satin_mitred());
+                both(&|s| filled(s) && !s.params.is_border() && !s.params.satin_overlap())
+                    && cut(p) != cut(q)
+            }
+            // (A filled satin's columns are as wide as the shape.)
+            Setting::Width => {
+                both(&|s| kind != Kind::Satin || !filled(s) || s.params.is_border())
+                    && width(a) != width(b)
+            }
+            Setting::Motif => p.motif != q.motif,
+            Setting::Tile => both(&|s| s.params.motif.is_some()) && p.tile != q.tile,
+            Setting::Layout => {
+                both(&|s| s.params.motif.is_some())
+                    && p.layout.unwrap_or_default() != q.layout.unwrap_or_default()
+            }
+        }
+    }
+}
+
+/// The settings that several objects of one stitch type have different
+/// values of, and the one of those that's being set.
+#[derive(Default)]
+pub(crate) struct Mixed {
+    settings: Vec<Setting>,
+    set: std::cell::Cell<Option<Setting>>,
+    tile_w_mixed: bool,
+    tile_h_mixed: bool,
+    tile_axis: std::cell::Cell<Option<u8>>,
+}
+
+impl Mixed {
+    /// Of `first` and `rest`. (Each is settled by the first that differs.)
+    pub(crate) fn of(first: &Shape, rest: &[&Shape], f: &zigzag::params::Fabric) -> Mixed {
+        let settings = Setting::ALL
+            .into_iter()
+            .filter(|s| rest.iter().any(|other| s.differs(first, other, f)))
+            .collect();
+        let has_motif = first.params.motif.is_some();
+        let tile_w_mixed = has_motif
+            && rest.iter().any(|o| {
+                o.params.motif.is_some()
+                    && first.params.tile.map(|t| t.0) != o.params.tile.map(|t| t.0)
+            });
+        let tile_h_mixed = has_motif
+            && rest.iter().any(|o| {
+                o.params.motif.is_some()
+                    && first.params.tile.map(|t| t.1) != o.params.tile.map(|t| t.1)
+            });
+        Mixed {
+            settings,
+            set: Default::default(),
+            tile_w_mixed,
+            tile_h_mixed,
+            tile_axis: Default::default(),
+        }
+    }
+
+    pub(crate) fn has(&self, s: Setting) -> bool {
+        self.settings.contains(&s)
+    }
+
+    pub(crate) fn tile_w_mixed(&self) -> bool {
+        self.tile_w_mixed
+    }
+
+    pub(crate) fn tile_h_mixed(&self) -> bool {
+        self.tile_h_mixed
+    }
+
+    pub(crate) fn set_tile_axis(&self, axis: u8) {
+        self.tile_axis.set(Some(axis));
+        self.set(Setting::Tile, true);
+    }
+
+    pub(crate) fn tile_axis(&self) -> Option<u8> {
+        self.tile_axis.get()
+    }
+
+    /// It's been set, where `it` says: for all of them, the first too
+    /// having had that value or not.
+    pub(crate) fn set(&self, s: Setting, it: bool) {
+        if it && self.has(s) {
+            self.set.set(Some(s));
+        }
+    }
+
+    pub(crate) fn was_set(&self) -> Option<Setting> {
+        self.set.get()
+    }
+}
+
+/// What changed of how an object is stitched, from `was` to `now`, and
+/// what was `set` whether or not it changed, made of `shape` too: an
+/// object of the same stitch type, whose other settings stay its own. Only
+/// settings it has: see the Stitch panel's rows.
+#[cfg(test)]
+pub(crate) fn share_changes(
+    shape: &mut Shape,
+    was: &Params,
+    now: &Params,
+    set: Option<Setting>,
+) {
+    share_changes_with(shape, was, now, set, None);
+}
+
+/// Like [`share_changes`], optionally limiting a `Tile` edit to a single
+/// axis (`Some(0)` = width, `Some(1)` = height) so the other axis on each
+/// selected object stays its own.
+pub(crate) fn share_changes_with(
+    shape: &mut Shape,
+    was: &Params,
+    now: &Params,
+    set: Option<Setting>,
+    tile_axis: Option<u8>,
+) {
+    let filled = matches!(shape.geometry, Geometry::Fill { .. });
+    let satin = shape.params.kind == Some(Kind::Satin);
+    let p = &mut shape.params;
+    macro_rules! share {
+        ($($field:ident: $setting:ident),+) => {
+            $(if now.$field != was.$field || set == Some(Setting::$setting) {
+                p.$field = now.$field.clone();
+            })+
+        };
+    }
+    share!(
+        angle: Angle, spacing: Spacing, len: Len, pull: Pull, repeats: Repeats,
+        short_stitches: ShortStitches, split: Split, lean: Lean, even: Even, spiral: Spiral,
+        style: Style, colors: Colors, sett: Sett, cell: Cell, fade: Fade
+    );
+    // Settings kept in more than one field go together: half of one would
+    // say something else beside the other half it has.
+    // (And only its own stitch type's: what it has for the others stays.)
+    let passes = |p: &Params| (p.underlay, p.satin_underlay, p.fill_underlay);
+    if passes(now) != passes(was) || set == Some(Setting::Underlay) {
+        p.underlay = now.underlay;
+        match p.kind.unwrap_or(Kind::Fill) {
+            Kind::Satin => p.satin_underlay = now.satin_underlay,
+            Kind::Fill => p.fill_underlay = now.fill_underlay,
+            _ => {}
+        }
+    }
+    if filled {
+        share!(border: Border, overlap: Overlap);
+        if !p.is_border()
+            && !p.satin_overlap()
+            && ((now.cut, now.mitred) != (was.cut, was.mitred) || set == Some(Setting::Corners))
+        {
+            p.cut = now.cut;
+            p.mitred = now.mitred;
+        }
+    }
+    // (A filled satin's columns are as wide as the shape.)
+    if !satin || !filled || p.is_border() {
+        share!(width: Width);
+    }
+    if now.motif.is_none() && (was.motif.is_some() || set == Some(Setting::Motif)) {
+        p.motif = None;
+        p.tile = None;
+        p.layout = None;
+    } else if now.motif != was.motif {
+        // Sized, its lines and tile with it: the same motif is, and
+        // another's own lines are left as they were drawn.
+        if p.motif == was.motif {
+            share!(motif: Motif, tile: Tile);
+        }
+    } else if p.motif.is_some() {
+        if let (Some(axis), Some((nw, nh))) = (tile_axis, now.tile) {
+            let (cw, ch) = p
+                .tile
+                .or_else(|| design::shape_motif(p).map(|m| (m.w / 10.0, m.h / 10.0)))
+                .unwrap_or((nw, nh));
+            p.tile = Some(if axis == 0 { (nw, ch) } else { (cw, nh) });
+            share!(layout: Layout);
+        } else {
+            share!(tile: Tile, layout: Layout);
+        }
+    }
+}
+
+/// How `shape` is stitched, back to its stitch type's defaults. What else
+/// is kept with that stays: its thread, its place in the order, whether
+/// it's locked or hidden, a satin's rails, and what its thread does.
+pub(crate) fn reset_settings(shape: &mut Shape) {
+    let own = shape.params.clone();
+    shape.params = Params {
+        kind: own.kind,
+        thread: own.thread,
+        order: own.order,
+        rails: own.rails,
+        start: own.start,
+        end: own.end,
+        via: own.via,
+        trim: own.trim,
+        join: own.join,
+        agent_set: own.agent_set,
+        letters: own.letters,
+        trim_before: own.trim_before,
+        hide: own.hide,
+        lock: own.lock,
+        stop: own.stop,
+        keep: own.keep,
+        ..Params::default()
+    };
+}
+
 /// How wide the right dock starts (until its edge is dragged: then it's as
 /// it was left): just wide enough for eight stitch types in the Stitch
 /// panel's row and its "…" (nine 30 point buttons 4 apart, within the
 /// panel's margins), with no more room after the "…" than before the first.
 pub const RIGHT_DOCK_START: f32 = 329.0;
 
-/// The right dock at its narrowest in the Compact layout: two rows of five
-/// stitch types, its panels' settings stacked under their names (see
-/// `theme::narrow`).
+/// The right dock at its narrowest, and where it starts in the Compact
+/// layout: its panels fitted to it (see `theme::narrow`).
 pub const RIGHT_DOCK_NARROWEST: f32 = 190.0;
 
 /// Whether any of a shape is inside the box from `lo` to `hi`: a stretch of
@@ -4369,6 +4891,70 @@ impl Studio {
         let Some(chat) = self.agent_tab().filter(|_| panel) else {
             return self.run_mcp_call(name, args);
         };
+        let (mut result, looked) = self.answer_panel(chat, name, args);
+        // (Its chat's tab may have moved along, if it opened another.)
+        if let Some(i) = self.agent_tab()
+            && let Some(note) = self.turn_note(i, name, args, &result, looked)
+        {
+            result.content.push(crate::mcp::Content::Text(note));
+        }
+        result
+    }
+
+    /// What there is to tell the panel's agent, whose chat is tab `i`'s,
+    /// with the answer to this call: that it can't solve what it's on, or
+    /// is taking too long (see `agent_turn`).
+    fn turn_note(
+        &mut self,
+        i: usize,
+        name: &str,
+        args: &serde_json::Value,
+        result: &crate::mcp::ToolResult,
+        looked: Option<crate::agent_turn::Checked>,
+    ) -> Option<String> {
+        let (turn, elapsed) = if i == self.tabs.active {
+            let elapsed = self.agent.elapsed();
+            (&mut self.agent.turn, elapsed)
+        } else {
+            self.tabs.list[i].chat.turn()
+        };
+        // (A batch that failed may have made its first changes, unless
+        // it's all or nothing, as it is when it doesn't say.)
+        let kept_part = name == "batch" && args["atomic"].as_bool() == Some(false);
+        if crate::agent_turn::changes(name, args) && (!result.is_error || kept_part) {
+            turn.changed();
+        }
+        let stuck = looked.and_then(|c| turn.checked(c));
+        let notes: Vec<String> = stuck.into_iter().chain(turn.time_note(elapsed)).collect();
+        (!notes.is_empty()).then(|| format!("Note from ZigZag: {}", notes.join("\n")))
+    }
+
+    /// Run a call of the panel's agent in the document in front, and note
+    /// the problems it was told of, if it asked.
+    fn run_panel_call(
+        &mut self,
+        name: &str,
+        args: &serde_json::Value,
+    ) -> (crate::mcp::ToolResult, Option<crate::agent_turn::Checked>) {
+        let result = self.run_mcp_call(name, args);
+        let looked = crate::agent_turn::checks(name, args)
+            .filter(|_| !result.is_error)
+            .map(|review| crate::agent_turn::Checked {
+                rec: self.session.rec,
+                problems: self.problems(),
+                review,
+                version: self.review.turns.iter().any(|t| t.collecting && t.tab == self.session.rec),
+            });
+        (result, looked)
+    }
+
+    /// Answer a call of the panel's agent, whose chat is tab `chat`'s.
+    fn answer_panel(
+        &mut self,
+        chat: usize,
+        name: &str,
+        args: &serde_json::Value,
+    ) -> (crate::mcp::ToolResult, Option<crate::agent_turn::Checked>) {
         let target = self
             .agent
             .follow
@@ -4376,18 +4962,19 @@ impl Studio {
             .unwrap_or(chat);
         let moves = changes_tabs(name, args);
         if target != self.tabs.active && moves {
-            return crate::mcp::ToolResult::error(
+            let no = crate::mcp::ToolResult::error(
                 "The person is looking at another document while you work on this one: open, switch or make documents when they're back on it.",
             );
+            return (no, None);
         }
         if !moves {
-            return self.visit(target, |s| s.run_mcp_call(name, args));
+            return self.visit(target, |s| s.run_panel_call(name, args));
         }
         // It opens, makes or switches documents itself: the one that
         // comes forward is the one it's working on from here (its chat
         // stays with the document it was asked in).
         let (before, asked_in) = (self.session.rec, self.tab_infos()[chat].name.clone());
-        let r = self.run_mcp_call(name, args);
+        let r = self.run_panel_call(name, args);
         if self.session.rec != before {
             self.agent.follow = Some(self.session.rec);
             if !self.agent.running() {
@@ -4499,6 +5086,224 @@ mod tests {
         h.run_steps(2);
         assert_eq!(h.state().route_active, None);
         assert!(h.query_by_label("Thread route point 1").is_none());
+    }
+
+    /// A design with a route from an object in the closed group "pair"
+    /// (the last row in Layers) to "right", and a group of more layers
+    /// than the list has room for (open, if `long`); the route clicked on
+    /// the canvas, which leaves the list as it was, as selecting a layer
+    /// there does.
+    #[cfg(test)]
+    fn with_a_route_in_hand(
+        float: bool,
+        front: crate::dock::PanelId,
+        long: bool,
+    ) -> (egui_kittest::Harness<'static, Studio>, usize, usize) {
+        use crate::dock::{PanelId, Place};
+        use egui_kittest::kittest::Queryable;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(Vec2::new(1400.0, 900.0))
+            .build_ui_state(
+                |ui, s: &mut Studio| s.frame(ui),
+                Studio::with_file(None, None),
+            );
+        let others: String = (0..40)
+            .map(|k| {
+                let (x, y) = (k % 10 * 8, 40 + k / 10 * 8);
+                format!(r##"<rect id="other{k}" x="{x}" y="{y}" width="5" height="5" fill="#0000aa"/>"##)
+            })
+            .collect();
+        let svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="80mm" viewBox="0 0 80 80">
+            <g id="pair"><rect id="mate" x="0" y="14" width="10" height="10" fill="#aa0000"/>
+            <rect id="left_keep=1" x="0" y="0" width="10" height="10" fill="#aa0000"/></g>
+            <rect id="right_keep=1_via=0:-20" x="60" y="0" width="10" height="10" fill="#aa0000"/>
+            <g id="rest">{others}</g></svg>"##
+        );
+        let s = h.state_mut();
+        s.set_document(zigzag::document::Document::from_svg(&svg, "route", None).unwrap());
+        s.layout.expanded.clear();
+        if long {
+            s.layout.expanded.insert("rest".into());
+        }
+        s.dock.reveal(PanelId::Objects);
+        s.dock.active[PanelId::Objects.index()] = Some(front);
+        if float {
+            s.dock.move_panel(PanelId::Objects, Place::Float, None);
+        }
+        s.set_tool(Tool::Select);
+        for _ in 0..200 {
+            h.run_steps(1);
+            if h.state().plan_is_current() && !h.state().design.routes.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        h.run_steps(4);
+        // (Sequence's color blocks closed, as the group is in Layers.)
+        h.state_mut().sequence_fold(true);
+        h.run_steps(2);
+        let way = h.state().design.routes[0].1.clone();
+        let at = h
+            .state()
+            .view
+            .to_screen(h.state().canvas_rect, way[1].lerp(way[2], 0.3));
+        h.hover_at(at);
+        h.run_steps(2);
+        let (from, to) = h.state().route_ends.expect("lit under the pointer");
+        let from = from.expect("and where it comes from");
+        let name = |h: &egui_kittest::Harness<'_, Studio>, uid| {
+            let s = h.state();
+            let i = s.doc.shapes.iter().position(|x| x.uid == uid).unwrap();
+            s.names[i].clone()
+        };
+        assert_eq!(name(&h, to), "right");
+        assert!(["left", "mate"].contains(&name(&h, from).as_str()));
+        let before = rows_in_view(&h);
+        assert!(!before.is_empty());
+        h.get_by_label("Reshape this connection").click();
+        h.run_steps(20);
+        assert_eq!(h.state().route_active, Some(to));
+        assert_eq!(rows_in_view(&h), before, "nothing opened or scrolled");
+        (h, from, to)
+    }
+
+    /// Press and let go at `at`.
+    #[cfg(test)]
+    fn press(h: &mut egui_kittest::Harness<'_, Studio>, at: Pos2) {
+        h.hover_at(at);
+        h.run_steps(1);
+        h.drag_at(at);
+        h.run_steps(1);
+        h.drop_at(at);
+        h.run_steps(3);
+    }
+
+    /// The rows in view in Layers or Sequence, and where each is.
+    #[cfg(test)]
+    fn rows_in_view(h: &egui_kittest::Harness<'_, Studio>) -> Vec<(Option<String>, Rect)> {
+        use egui_kittest::kittest::{By, NodeT, Queryable};
+        h.query_all(By::new().role(egui::accesskit::Role::ListItem))
+            .map(|n| (n.accesskit_node().label(), n.rect()))
+            .collect()
+    }
+
+    /// The row in Layers of the object `uid`, if it's in view.
+    #[cfg(test)]
+    fn row_of(h: &egui_kittest::Harness<'_, Studio>, uid: usize) -> Option<Rect> {
+        use egui_kittest::kittest::Queryable;
+        let s = h.state();
+        let i = s.doc.shapes.iter().position(|x| x.uid == uid)?;
+        h.query_all_by_role_and_label(egui::accesskit::Role::ListItem, &s.names[i])
+            .map(|n| n.rect())
+            .next()
+    }
+
+    #[test]
+    fn a_connection_in_hand_stays_while_the_panels_are_used() {
+        use crate::dock::PanelId;
+        // (The panel over the canvas too, where a press is within it.)
+        for float in [false, true] {
+            let (mut h, from, to) = with_a_route_in_hand(float, PanelId::Objects, false);
+            assert!(row_of(&h, from).is_none(), "in a closed group");
+            // Its group opened by its arrow, to look for it.
+            let group = egui_kittest::kittest::Queryable::query_all_by_role_and_label(
+                &h,
+                egui::accesskit::Role::ListItem,
+                "pair",
+            )
+            .map(|n| n.rect())
+            .next()
+            .expect("the group's row");
+            let arrow = crate::dock::group_arrow(&h.ctx, group);
+            assert_eq!(h.state().canvas_rect.contains(arrow), float);
+            press(&mut h, arrow);
+            assert_eq!(h.state().route_active, Some(to), "float: {float}");
+            assert_eq!(h.state().route_ends, Some((Some(from), to)));
+            assert!(h.state().run_open("pair", 0), "the press was the arrow's");
+            let row = row_of(&h, from).expect("its row");
+            assert!(row.top() > group.top());
+            // Another layer selected: let go.
+            let other = h.state().names.iter().position(|n| n == "other3").unwrap();
+            h.state_mut().set_selection(&[other]);
+            h.run_steps(2);
+            assert_eq!(h.state().route_active, None);
+            assert_eq!(h.state().route_ends, None);
+        }
+    }
+
+    #[test]
+    fn a_connection_clicked_leaves_the_lists_as_they_are() {
+        use crate::dock::PanelId;
+        use egui_kittest::kittest::Queryable;
+        // Sequence in front, its color blocks closed: they stay so (see
+        // `with_a_route_in_hand`).
+        let (mut h, from, to) = with_a_route_in_hand(false, PanelId::Sequence, true);
+        assert!(row_of(&h, from).is_none() && row_of(&h, to).is_none());
+        // Then to Layers, by its tab: still in hand, and the list is at
+        // its top, its group closed.
+        let tab = h.get_by_label("Layers tab").rect().center();
+        press(&mut h, tab);
+        h.run_steps(20);
+        assert_eq!(
+            h.state().dock.active[PanelId::Objects.index()],
+            Some(PanelId::Objects)
+        );
+        assert_eq!(h.state().route_active, Some(to));
+        assert!(!h.state().run_open("pair", 0));
+        let top = h.state().names.iter().position(|n| n == "other39").unwrap();
+        let top = h.state().doc.shapes[top].uid;
+        assert!(row_of(&h, top).is_some(), "not scrolled");
+        assert!(row_of(&h, to).is_none(), "further down");
+        // Layers in front when it's clicked: the same.
+        let (mut h, _, to) = with_a_route_in_hand(false, PanelId::Objects, true);
+        assert!(row_of(&h, to).is_none());
+        // A press elsewhere on the canvas lets it go, and the marks.
+        let away = h.state().canvas_rect.left_top() + Vec2::new(30.0, 30.0);
+        press(&mut h, away);
+        assert_eq!(h.state().route_active, None);
+        assert_eq!(h.state().route_ends, None);
+    }
+
+    #[test]
+    fn a_connection_in_hand_is_let_go_with_its_document_and_when_its_gone() {
+        use crate::dock::PanelId;
+        // Another tab, whose objects have the same uids.
+        let (mut h, _, _) = with_a_route_in_hand(false, PanelId::Objects, false);
+        h.state_mut().new_tab();
+        assert_eq!(h.state().route_active, None);
+        assert_eq!(h.state().route_ends, None);
+        // Another document in this one.
+        let (mut h, _, _) = with_a_route_in_hand(false, PanelId::Objects, false);
+        let doc = h.state().blank_document();
+        h.state_mut().set_document(doc);
+        assert_eq!(h.state().route_active, None);
+        // Cut, as from its row in Layers: there's no connection to have.
+        let (mut h, from, _) = with_a_route_in_hand(false, PanelId::Objects, false);
+        let i = h
+            .state()
+            .doc
+            .shapes
+            .iter()
+            .position(|s| s.uid == from)
+            .unwrap();
+        h.state_mut()
+            .structural(|d| {
+                d.shapes[i].params.trim = Some(true);
+                Ok(())
+            })
+            .unwrap();
+        for _ in 0..200 {
+            h.run_steps(1);
+            if h.state().plan_is_current() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        h.run_steps(3);
+        assert!(h.state().plan_is_current());
+        assert_eq!(h.state().route_active, None);
+        assert_eq!(h.state().route_ends, None);
     }
 
     #[test]
@@ -4733,8 +5538,45 @@ mod tests {
             h.state()
                 .issues
                 .iter()
-                .any(|x| x.shape == Some(sun) && x.message.contains("filled instead"))
+                .any(|x| x.shape == Some(sun)
+                    && x.level == Level::Warning
+                    && x.message.starts_with(zigzag::checks::SAID_FILLED))
         );
+        // And the panel says so under the stitch types.
+        h.get_by_label_contains(zigzag::checks::SAID_FILLED);
+    }
+
+    #[test]
+    fn a_text_too_wide_for_satin_says_its_filled_once() {
+        // Big bold letters, several of them too wide for satin: one warning
+        // under the stitch types, which opens to what's said of each.
+        use zigzag::checks::SAID_FILLED;
+        let mut h = studio(None);
+        let _ = h.state_mut().run_tool(
+            "add_text",
+            &serde_json::json!({ "text": "CAMP", "size_mm": 60.0, "bold": true }),
+        );
+        let text = h.state().doc.shapes.len() - 1;
+        h.state_mut().set_selection(&[text]);
+        h.state_mut().set_kind_selected(Kind::Satin);
+        h.run_steps(6);
+        let said: std::collections::BTreeSet<String> = h
+            .state()
+            .issues
+            .iter()
+            .filter(|x| x.shape == Some(text) && x.message.starts_with(SAID_FILLED))
+            .map(|x| x.message.clone())
+            .collect();
+        assert!(said.len() > 1, "{said:?}");
+        h.get_by_label(SAID_FILLED).click();
+        h.run_steps(4);
+        let all = said.iter().map(String::as_str).collect::<Vec<_>>();
+        assert!(h.query_by_label(SAID_FILLED).is_none(), "it's open");
+        let open = h.query_all_by_label_contains(all[0]);
+        assert_eq!(open.count(), 1);
+        for s in all {
+            h.get_by_label_contains(s);
+        }
     }
 
     #[test]
@@ -5180,6 +6022,359 @@ mod tests {
         h.key_press_modifiers(egui::Modifiers::COMMAND, Key::Z);
         h.run_steps(3);
         assert!(h.state().doc.settings.remove_overlaps);
+    }
+
+    /// Three fills, a blanket stitch and an open line, with nothing selected.
+    fn mixed_studio() -> Harness<'static, Studio> {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="90mm" height="60mm" viewBox="0 0 90 60">
+            <rect id="a_fill_angle=10" x="5" y="5" width="15" height="15" fill="#c00000"/>
+            <rect id="b_fill_angle=20_spacing=0.6" x="25" y="5" width="15" height="15" fill="#c00000"/>
+            <rect id="c_fill" x="45" y="5" width="15" height="15" fill="#0000c0"/>
+            <rect id="d_blanket_spacing=3" x="65" y="5" width="15" height="15" fill="#0000c0"/>
+            <path id="e_run" d="M5 40 L60 40" fill="none" stroke="#00c000" stroke-width="0.5"/>
+        </svg>"##;
+        let doc = Document::from_svg(svg, "t", None).unwrap();
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(1400.0, 1500.0))
+            .build_ui_state(
+                |ui, s: &mut Studio| s.frame(ui),
+                Studio::with_file(None, None),
+            );
+        h.state_mut().set_document(doc);
+        h.run_steps(4);
+        h
+    }
+
+    /// Drag the Stitch panel's `label` slider part of the way along.
+    fn drag_slider(h: &mut Harness<'_, Studio>, label: &str, to: f32) {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::NodeT;
+        let r = h
+            .query_all_by_label(label)
+            .find(|n| {
+                let n = n.accesskit_node();
+                n.role() == Role::Slider
+            })
+            .unwrap_or_else(|| panic!("no {label} slider"))
+            .rect();
+        let at = |t: f32| Pos2::new(r.left() + r.width() * t, r.center().y);
+        h.hover_at(at(0.5));
+        h.run_steps(1);
+        h.drag_at(at(0.5));
+        h.run_steps(1);
+        for k in 1..=4 {
+            h.hover_at(at(0.5 + (to - 0.5) * k as f32 / 4.0));
+            h.run_steps(1);
+        }
+        h.drop_at(at(to));
+        h.run_steps(3);
+    }
+
+    #[test]
+    fn a_setting_changes_for_every_selected_object_of_its_type() {
+        let mut h = mixed_studio();
+        let all: Vec<Params> = h.state().doc.shapes.iter().map(|s| s.params.clone()).collect();
+        h.state_mut().set_selection(&[0, 1]);
+        h.run_steps(3);
+        assert!(h.state().undo.is_empty(), "showing them changes nothing");
+        drag_slider(&mut h, "Angle", 0.8);
+        let now = |h: &Harness<'_, Studio>, i: usize| h.state().doc.shapes[i].params.clone();
+        let angle = now(&h, 0).angle;
+        assert_ne!(angle, all[0].angle);
+        assert_eq!(now(&h, 1).angle, angle);
+        // Only that: its spacing is still its own.
+        assert_eq!(now(&h, 1).spacing, Some(0.6));
+        assert_eq!(now(&h, 2), all[2], "not selected");
+        assert_eq!(now(&h, 3), all[3], "not selected");
+        assert_eq!(now(&h, 4), all[4], "not selected");
+        assert_eq!(h.state().undo.len(), 1, "one drag = one undo step");
+
+        // (Nor a blanket stitch's, which isn't between rows.)
+        drag_slider(&mut h, "Spacing", 0.9);
+        let spacing = now(&h, 0).spacing;
+        assert!(spacing.is_some() && spacing != Some(0.6));
+        assert_eq!(now(&h, 1).spacing, spacing);
+        assert_eq!(now(&h, 3).spacing, Some(3.0));
+
+        for _ in 0..2 {
+            h.key_press_modifiers(egui::Modifiers::COMMAND, Key::Z);
+            h.run_steps(3);
+        }
+        for (i, was) in all.iter().enumerate() {
+            assert_eq!(&now(&h, i), was, "undone");
+        }
+    }
+
+    /// A slider of a mixed setting goes on being dragged once it's set by
+    /// the first of it.
+    #[test]
+    fn a_mixed_slider_is_dragged_in_one_go() {
+        let mut h = mixed_studio();
+        // (The same spacing, but for the second.)
+        h.state_mut().set_selection(&[0, 1]);
+        h.run_steps(3);
+        let angles = |h: &Harness<'_, Studio>| {
+            let s = &h.state().doc.shapes;
+            (s[0].params.angle, s[1].params.angle)
+        };
+        assert_eq!(angles(&h), (Some(10.0), Some(20.0)));
+        drag_slider(&mut h, "Angle", 0.95);
+        let (a, b) = angles(&h);
+        assert!(a == b && a.unwrap() > 60.0, "all the way: {a:?} {b:?}");
+        assert_eq!(h.state().undo.len(), 1);
+    }
+
+    #[test]
+    fn a_shapes_settings_arent_its_own_outlines() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">
+            <rect id="patch" x="5" y="5" width="20" height="15" fill="#c00000" stroke="#000000" stroke-width="1"/>
+            <rect id="other_fill" x="30" y="5" width="20" height="15" fill="#c00000"/>
+        </svg>"##;
+        let mut h = mixed_studio();
+        h.state_mut()
+            .set_document(Document::from_svg(svg, "t", None).unwrap());
+        h.run_steps(4);
+        let part = |h: &Harness<'_, Studio>, want: zigzag::svg::Part| {
+            let shapes = &h.state().doc.shapes;
+            shapes.iter().position(|s| s.id == "patch" && s.part == want).unwrap()
+        };
+        let fill = part(&h, zigzag::svg::Part::Fill);
+        let outline = part(&h, zigzag::svg::Part::Stroke);
+        let other = index_of(&h, "other");
+        // (Even sewn the same way, as a list of objects goes.)
+        h.state_mut().set_selection(&[fill, outline, other]);
+        h.run_steps(2);
+        let was = h.state().doc.shapes[outline].params.clone();
+        assert_eq!(h.state().sewn_alike(fill), [other]);
+        drag_slider(&mut h, "Angle", 0.8);
+        let s = &h.state().doc.shapes;
+        assert_eq!(s[other].params.angle, s[fill].params.angle);
+        assert!(s[fill].params.angle.is_some());
+        assert_eq!(s[outline].params, was);
+    }
+
+    #[test]
+    fn reset_puts_back_how_the_selection_is_stitched_and_no_more() {
+        let mut h = mixed_studio();
+        for i in [0, 1] {
+            let p = &mut h.state_mut().doc.shapes[i].params;
+            p.lock = Some(true);
+            p.thread = Some([1, 2, 3]);
+            p.trim = Some(true);
+            p.keep = Some(true);
+        }
+        h.state_mut().set_selection(&[0, 1]);
+        h.run_steps(3);
+        h.get_by_label("Reset to Defaults").scroll_to_me();
+        h.run_steps(6);
+        let undo = h.state().undo.len();
+        h.get_by_label("Reset to Defaults").click();
+        h.run_steps(3);
+        assert_eq!(h.state().undo.len(), undo + 1, "one undo step");
+        let s = &h.state().doc.shapes;
+        for i in [0, 1] {
+            let p = &s[i].params;
+            assert_eq!((p.kind, p.angle, p.spacing), (Some(Kind::Fill), None, None));
+            assert_eq!((p.lock, p.keep), (Some(true), Some(true)));
+            assert_eq!(p.thread, Some([1, 2, 3]));
+        }
+        // (No Sewing rows are shown for several: those stay.)
+        assert_eq!(s[0].params.trim, Some(true));
+        assert_eq!(s[1].params.trim, Some(true));
+        assert_eq!(s[3].params.spacing, Some(3.0), "not selected");
+    }
+
+    #[test]
+    fn the_angle_tool_turns_the_selected_fills_and_no_others() {
+        let mut h = mixed_studio();
+        let drag = |h: &mut Harness<'_, Studio>, i: usize| {
+            let c = shape_bounds(&h.state().doc.shapes[i]).center();
+            let a = h.state().view.to_screen(h.state().canvas_rect, c);
+            h.hover_at(a);
+            h.run_steps(2);
+            h.drag_at(a);
+            h.run_steps(1);
+            for d in [20.0, 60.0] {
+                h.hover_at(a + Vec2::splat(d));
+                h.run_steps(1);
+            }
+            h.drop_at(a + Vec2::splat(60.0));
+            h.run_steps(3);
+        };
+        let angles = |h: &Harness<'_, Studio>| -> Vec<Option<f64>> {
+            h.state().doc.shapes.iter().map(|s| s.params.angle).collect()
+        };
+        h.state_mut().set_selection(&[0, 1, 3]);
+        h.state_mut().tool = Tool::Angle;
+        h.run_steps(2);
+        drag(&mut h, 0);
+        assert_eq!(angles(&h), [Some(45.0), Some(45.0), None, None, None]);
+        assert_eq!(h.state().undo.len(), 1, "one drag = one undo step");
+
+        // Begun on a fill that isn't selected, with no fill shown: that one
+        // alone, not what was selected before.
+        h.key_press_modifiers(egui::Modifiers::COMMAND, Key::Z);
+        h.run_steps(3);
+        h.state_mut().set_selection(&[4, 0]);
+        h.state_mut().tool = Tool::Angle;
+        h.run_steps(2);
+        drag(&mut h, 2);
+        assert_eq!(angles(&h), [Some(10.0), Some(20.0), Some(45.0), None, None]);
+        assert_eq!(h.state().sel_indices(), [2]);
+    }
+
+    #[test]
+    fn only_what_changed_is_shared_and_only_where_it_means_something() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">
+            <rect id="f_satin" x="5" y="5" width="20" height="3" fill="#c00000"/>
+            <path id="l_satin" d="M5 20 L40 20" fill="none" stroke="#c00000" stroke-width="2"/>
+        </svg>"##;
+        let doc = Document::from_svg(svg, "t", None).unwrap();
+        let (filled, line) = (&doc.shapes[0], &doc.shapes[1]);
+        let with = |s: &Shape, own: &Params, was: &Params, now: &Params| {
+            let mut s = s.clone();
+            s.params = own.clone();
+            share_changes(&mut s, was, now, None);
+            s.params
+        };
+        let satin = Params {
+            kind: Some(Kind::Satin),
+            ..Params::default()
+        };
+        // A border is for a filled shape; a width, for a border or a line.
+        let border = Params { border: Some(true), ..satin.clone() };
+        assert!(with(filled, &satin, &satin, &border).is_border());
+        assert_eq!(with(line, &satin, &satin, &border), satin);
+        let wide = Params { width: Some(4.0), ..satin.clone() };
+        assert_eq!(with(filled, &satin, &satin, &wide), satin);
+        assert_eq!(with(filled, &border, &satin, &wide).width, Some(4.0));
+        assert_eq!(with(line, &satin, &satin, &wide).width, Some(4.0));
+        // Corners, from Auto to Cut: a mitred one is cut too.
+        let auto = Params { cut: Some(false), ..satin.clone() };
+        let mitred = Params { mitred: Some(true), ..auto.clone() };
+        assert!(mitred.satin_mitred());
+        assert!(with(filled, &mitred, &auto, &satin).satin_cut());
+        // Underlay turned on, where it was turned off whole.
+        let off = Params { underlay: Some(false), ..satin.clone() };
+        let center = Params { satin_underlay: Some(1), ..satin.clone() };
+        assert_eq!(with(filled, &off, &off, &center), center);
+        // One stitch type's passes, and not what it keeps for the other.
+        let own = Params { fill_underlay: Some(1), ..off.clone() };
+        let shared = with(filled, &own, &off, &Params { fill_underlay: Some(2), ..center.clone() });
+        assert_eq!((shared.satin_underlay, shared.fill_underlay), (Some(1), Some(1)));
+
+        // Motifs: sized where it's the same one, never drawn over another;
+        // taken off, all of them.
+        let motif = |x: f64| Params {
+            kind: Some(Kind::Fill),
+            motif: Some(vec![vec![(0.0, 0.0), (x, 2.0)]]),
+            ..Params::default()
+        };
+        let (small, big, other) = (motif(2.0), motif(4.0), motif(3.0));
+        assert_eq!(with(filled, &small, &small, &big), big);
+        assert_eq!(with(filled, &other, &small, &big), other);
+        let plain = Params { motif: None, ..small.clone() };
+        assert_eq!(with(filled, &other, &small, &plain), plain);
+        let tiled = Params { tile: Some((5.0, 5.0)), ..small.clone() };
+        assert_eq!(with(filled, &other, &small, &tiled).tile, Some((5.0, 5.0)));
+        assert_eq!(with(filled, &plain, &small, &tiled), plain);
+        // And what's its own stays so.
+        let own = Params { start: Some(0.5), lock: Some(true), ..Params::default() };
+        assert_eq!(with(filled, &Params::default(), &Params::default(), &own), Params::default());
+    }
+
+    /// Each setting that can be mixed: set, to the first object's own value,
+    /// it's the others' too, and nothing else of them changes.
+    #[test]
+    fn a_mixed_setting_is_set_for_all_and_alone() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">
+            <rect id="one" x="5" y="5" width="20" height="3" fill="#c00000"/>
+        </svg>"##;
+        let doc = Document::from_svg(svg, "t", None).unwrap();
+        let f = doc.settings.fabric();
+        let shape = |p: &Params| Shape { params: p.clone(), ..doc.shapes[0].clone() };
+        let of = |kind: Kind| Params { kind: Some(kind), ..Params::default() };
+        let line = Some(vec![vec![(0.0, 0.0), (2.0, 2.0)]]);
+        let motif = Params { motif: line.clone(), ..of(Kind::Fill) };
+        let (fill, satin) = (of(Kind::Fill), of(Kind::Satin));
+        let border = Params { border: Some(true), ..satin.clone() };
+        use Setting as S;
+        let cases = [
+            (S::Angle, &fill, Params { angle: Some(30.0), ..fill.clone() }),
+            (S::Spacing, &fill, Params { spacing: Some(0.7), ..fill.clone() }),
+            (S::Spacing, &satin, Params { spacing: Some(f.satin_spacing), ..satin.clone() }),
+            (S::Len, &fill, Params { len: Some(2.2), ..fill.clone() }),
+            (S::Pull, &fill, Params { pull: Some(0.55), ..fill.clone() }),
+            (S::Fade, &fill, Params { fade: Some(50.0), ..fill.clone() }),
+            (S::Underlay, &fill, Params { underlay: Some(false), ..fill.clone() }),
+            (S::Underlay, &fill, Params { fill_underlay: Some(1), ..fill.clone() }),
+            (S::Underlay, &fill, Params { fill_underlay: Some(0), ..fill.clone() }),
+            (S::Underlay, &satin, Params { satin_underlay: Some(1), ..satin.clone() }),
+            (S::Underlay, &satin, Params { underlay: Some(false), ..satin.clone() }),
+            (S::Motif, &fill, motif.clone()),
+            (S::Tile, &motif, Params { tile: Some((5.0, 5.0)), ..motif.clone() }),
+            (S::Border, &satin, border.clone()),
+            (S::Width, &border, Params { width: Some(5.5), ..border.clone() }),
+            (S::Overlap, &satin, Params { overlap: Some(true), ..satin.clone() }),
+            (S::Corners, &satin, Params { cut: Some(false), ..satin.clone() }),
+            (S::Split, &satin, Params { split: Some(0.0), ..satin.clone() }),
+            (S::Lean, &satin, Params { lean: Some(9.0), ..satin.clone() }),
+            (S::Even, &satin, Params { even: Some(!satin.satin_even()), ..satin.clone() }),
+            (
+                S::ShortStitches,
+                &satin,
+                Params { short_stitches: Some(!satin.short_stitches_on()), ..satin.clone() },
+            ),
+            (S::Colors, &satin, Params { colors: Some(vec![[1; 3], [2; 3]]), ..satin.clone() }),
+            (S::Spiral, &of(Kind::Contour), Params { spiral: Some(true), ..of(Kind::Contour) }),
+            (S::Repeats, &of(Kind::Run), Params { repeats: Some(3), ..of(Kind::Run) }),
+            (S::Cell, &of(Kind::Cross), Params { cell: Some(4.5), ..of(Kind::Cross) }),
+            (
+                S::Sett,
+                &of(Kind::Tartan),
+                Params { sett: Some(vec![([9; 3], 3.0)]), ..of(Kind::Tartan) },
+            ),
+        ];
+        for (s, p, q) in &cases {
+            for (first, other) in [(*p, q), (q, *p)] {
+                // (Another motif can't be set, only none: see its rows.)
+                if *s == S::Motif && first.motif.is_some() {
+                    continue;
+                }
+                // (With a lock and a trim of its own, to be left.)
+                let mut b = shape(other);
+                b.params.lock = Some(true);
+                b.params.trim = Some(true);
+                let a = shape(first);
+                let mixed = Mixed::of(&a, &[&a, &b], &f);
+                assert_eq!(mixed.settings, [*s], "{s:?}: that one, alone");
+                mixed.set(*s, false);
+                assert_eq!(mixed.was_set(), None);
+                mixed.set(*s, true);
+                assert_eq!(mixed.was_set(), Some(*s));
+                let untouched = b.params.clone();
+                share_changes(&mut b, first, first, None);
+                assert_eq!(b.params, untouched, "{s:?}: not until it's set");
+                share_changes(&mut b, first, first, mixed.was_set());
+                assert!(Mixed::of(&a, &[&b], &f).settings.is_empty(), "{s:?}: it's the same now");
+                assert_eq!((b.params.lock, b.params.trim), (Some(true), Some(true)));
+                // Matching, there's nothing to say was set.
+                let same = Mixed::of(&a, &[&b], &f);
+                same.set(*s, true);
+                assert_eq!(same.was_set(), None);
+            }
+        }
+        let off = Params { underlay: Some(false), ..fill.clone() };
+        // Said, and the same by default, aren't different.
+        for (p, q) in [
+            (&fill, Params { spacing: Some(f.fill_spacing), angle: Some(0.0), ..fill.clone() }),
+            (&fill, Params { pull: Some(f.fill_pull), len: Some(f.fill_len), ..fill.clone() }),
+            (&satin, Params { short_stitches: Some(satin.short_stitches_on()), ..satin.clone() }),
+            (&off, Params { underlay: None, fill_underlay: Some(0), ..off.clone() }),
+            (&of(Kind::Run), Params { repeats: Some(1), len: Some(f.run_len), ..of(Kind::Run) }),
+        ] {
+            assert!(Mixed::of(&shape(p), &[&shape(&q)], &f).settings.is_empty(), "{q:?}");
+        }
     }
 
     #[test]

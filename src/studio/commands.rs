@@ -127,6 +127,7 @@ pub enum Action {
     /// Type › Type on a Path: the selected text onto the selected path.
     TypeOnPath,
     CleanUp,
+    ToggleShapes,
     ToggleStitchLines,
     TogglePoints,
     ToggleJumps,
@@ -484,6 +485,7 @@ pub fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                 Item(Action::ZoomOut, "Zoom Out", cmd(Key::Minus)),
                 Item(Action::ZoomFit, "Zoom to Fit", cmd(Key::Num0)),
                 Sep,
+                Item(Action::ToggleShapes, "Shapes", None),
                 Item(Action::ToggleStitchLines, "Stitch Lines", cmd(Key::Y)),
                 Item(Action::ToggleGrid, "Grid", cmd(Key::Quote)),
                 Item(Action::ToggleSmartGuides, "Smart Guides", cmd(Key::U)),
@@ -564,6 +566,11 @@ pub fn menus() -> Vec<(&'static str, Vec<Entry>)> {
     all
 }
 
+/// Whether a command is one of the AI features' (see `ai`).
+pub fn of_ai(a: Action) -> bool {
+    matches!(a, Action::AskAgent | Action::Panel(PanelId::Agent))
+}
+
 /// Take out of a menu the commands `keep` says no to, and any rule left
 /// with nothing on one side of it.
 fn keep_only(entries: &mut Vec<Entry>, keep: impl Fn(Action) -> bool) {
@@ -582,7 +589,7 @@ fn keep_only(entries: &mut Vec<Entry>, keep: impl Fn(Action) -> bool) {
 /// itself, Quit and the crash logs where an app is quit.
 pub fn offered(a: Action) -> bool {
     match a {
-        Action::AskAgent | Action::Panel(PanelId::Agent) => crate::platform::PROGRAMS,
+        a if of_ai(a) => crate::platform::PROGRAMS,
         Action::CheckForUpdates => crate::platform::UPDATES,
         Action::Quit | Action::CrashLogs => crate::platform::QUITS,
         _ => true,
@@ -828,6 +835,9 @@ impl Studio {
     }
 
     pub fn action_enabled_with(&self, a: Action, ms: &MenuState) -> bool {
+        if of_ai(a) && !self.ai() {
+            return false;
+        }
         let has_sel = ms.has_sel;
         let has_objects = ms.has_objects;
         let has_design = ms.has_design;
@@ -908,6 +918,9 @@ impl Studio {
     }
 
     pub fn action_enabled(&self, a: Action) -> bool {
+        if of_ai(a) && !self.ai() {
+            return false;
+        }
         let has_sel = !self.sel_indices().is_empty();
         let has_objects = self.has_selection();
         let has_design = !self.design.blocks.is_empty();
@@ -1035,6 +1048,9 @@ impl Studio {
             }
             Action::ToggleTaskBar => self.dock.task_bar,
             Action::IconicPanels => self.dock.iconic[1],
+            Action::ToggleShapes => {
+                self.view_tools.stitch_view == crate::canvas::StitchView::Shapes
+            }
             Action::ToggleStitchLines => {
                 self.view_tools.stitch_view == crate::canvas::StitchView::Lines
             }
@@ -1250,11 +1266,18 @@ impl Studio {
             Action::RoundCorners => self.open_corner_dialog(),
             Action::ToggleStitchLines => {
                 use crate::canvas::StitchView;
-                self.view_tools.stitch_view = if self.view_tools.stitch_view == StitchView::Lines {
-                    StitchView::Thread
-                } else {
-                    StitchView::Lines
-                };
+                // (Off: back to the view it was turned on in.)
+                self.set_stitch_view(match self.view_tools.stitch_view {
+                    StitchView::Lines => self.view_tools.before_lines,
+                    _ => StitchView::Lines,
+                });
+            }
+            Action::ToggleShapes => {
+                use crate::canvas::StitchView;
+                self.set_stitch_view(match self.view_tools.stitch_view {
+                    StitchView::Shapes => StitchView::Thread,
+                    _ => StitchView::Shapes,
+                });
             }
             Action::TogglePoints => self.view_tools.points = !self.view_tools.points,
             Action::ToggleJumps => {
@@ -1329,7 +1352,7 @@ impl Studio {
         if t != self.tool {
             self.auto_hide_agent();
         }
-        if self.tool == Tool::Text && t != Tool::Text {
+        if self.tool.types() && t != self.tool {
             self.finish_typing();
         }
         // Another tool ends the path being drawn, keeping it (Illustrator).
@@ -1354,6 +1377,7 @@ impl Studio {
             self.path_edit.selected.clear();
         }
         self.cancel_point_drag();
+        self.call_off_bracket();
         self.path_edit.show_all = false;
     }
 
@@ -1478,6 +1502,18 @@ impl Studio {
         }
     }
 
+    /// The menus as they are here: without the agents' commands when the
+    /// AI features are off.
+    pub(crate) fn menus(&self) -> Vec<(&'static str, Vec<Entry>)> {
+        let mut all = menus();
+        if !self.ai() {
+            for (_, entries) in &mut all {
+                keep_only(entries, |a| !of_ai(a));
+            }
+        }
+        all
+    }
+
     /// In-window menus (Linux, Windows). macOS uses the real menu bar.
     pub fn menu_bar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
@@ -1485,7 +1521,7 @@ impl Studio {
         ui.scope(|ui| {
             ui.visuals_mut().button_frame = false;
             ui.spacing_mut().item_spacing.x = 12.0;
-            for (title, entries) in menus() {
+            for (title, entries) in self.menus() {
                 ui.menu_button(tr(title), |ui| self.menu_entries(ui, &ctx, &entries));
             }
         });

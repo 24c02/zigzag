@@ -109,7 +109,7 @@ impl Document {
         let mut to_delete: Vec<usize> = Vec::with_capacity(items.len());
         let mut made_ids: Vec<(String, [u8; 3])> = Vec::new();
         {
-            let doc = roxmltree::Document::parse(&self.xml).context("parsing document")?;
+            let doc = crate::svg::parse_xml(&self.xml).context("parsing document")?;
             let by_id = super::elements_by_id(&doc);
             let mut taken: std::collections::HashSet<String> =
                 by_id.keys().map(|s| (*s).to_string()).collect();

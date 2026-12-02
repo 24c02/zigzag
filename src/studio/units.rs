@@ -293,6 +293,31 @@ pub fn fmt_size(w: f64, h: f64) -> String {
 /// A field for a length kept in millimetres, shown and typed in the
 /// current unit (a typed unit or sum works too).
 pub fn drag_mm(value: &mut f64, range: RangeInclusive<f64>, speed: f64) -> egui::DragValue<'_> {
+    drag_mm_bare(value, range, speed).suffix(format!(" {}", current().suffix()))
+}
+
+/// `v` to so many decimals, as a field has it: never "-0.0", which a hair
+/// under nothing would be.
+fn plain(v: f64, decimals: usize) -> String {
+    let s = format!("{v:.decimals$}");
+    match s.strip_prefix('-') {
+        Some(rest) if rest.chars().all(|c| matches!(c, '0' | '.')) => rest.to_string(),
+        _ => s,
+    }
+}
+
+/// What a field for `mm` says, without its unit.
+pub fn field_text(mm: f64) -> String {
+    let u = current();
+    plain(mm / u.mm(), u.decimals())
+}
+
+/// [`drag_mm`] without its unit shown.
+pub fn drag_mm_bare(
+    value: &mut f64,
+    range: RangeInclusive<f64>,
+    speed: f64,
+) -> egui::DragValue<'_> {
     let u = current();
     let k = 1.0 / u.mm();
     egui::DragValue::from_get_set(move |set| {
@@ -304,8 +329,25 @@ pub fn drag_mm(value: &mut f64, range: RangeInclusive<f64>, speed: f64) -> egui:
     .range(range.start() * k..=range.end() * k)
     .speed(speed * k)
     .fixed_decimals(u.decimals())
-    .suffix(format!(" {}", u.suffix()))
+    // (Only as it's shown: what it's dragged from is all of it.)
+    .custom_formatter(move |v, _| plain(v, u.decimals()))
     .custom_parser(move |s| u.parse(s))
+}
+
+/// [`drag_mm`] in a panel: without its unit (it's the one the status bar
+/// says) where there's less room (see `theme::drops_units`).
+pub fn field_mm<'a>(
+    ui: &egui::Ui,
+    value: &'a mut f64,
+    range: RangeInclusive<f64>,
+    speed: f64,
+) -> egui::DragValue<'a> {
+    // (A suffix can't be taken off again: it's added to the one before.)
+    if crate::theme::drops_units(ui) {
+        drag_mm_bare(value, range, speed)
+    } else {
+        drag_mm(value, range, speed)
+    }
 }
 
 #[cfg(test)]
@@ -394,5 +436,27 @@ mod tests {
         assert_eq!(Unit::named("Pixels"), Some(Unit::Px));
         assert_eq!(Unit::named("pixel"), Some(Unit::Px));
         assert_eq!(Unit::named("ft"), None);
+    }
+}
+
+#[cfg(test)]
+mod field_tests {
+    use super::*;
+
+    #[test]
+    fn a_field_never_says_minus_nothing() {
+        for (v, decimals, want) in [
+            (-0.0, 1, "0.0"),
+            (-0.04, 1, "0.0"),
+            (-0.06, 1, "-0.1"),
+            (0.04, 1, "0.0"),
+            (-0.0004, 3, "0.000"),
+            (-0.4, 0, "0"),
+            (-10.0, 1, "-10.0"),
+            (-100.0, 0, "-100"),
+            (84.0, 1, "84.0"),
+        ] {
+            assert_eq!(plain(v, decimals), want, "{v}");
+        }
     }
 }

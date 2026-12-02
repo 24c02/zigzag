@@ -17,9 +17,35 @@ use btleplug::api::{
     Central, Characteristic, Manager as _, Peripheral as _, ScanFilter, WriteType,
 };
 use btleplug::platform::{Manager, Peripheral};
+use super::session::NoAnswer;
+use std::future::Future;
 use std::time::Duration;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 use uuid::Uuid;
+
+/// How long connecting can take besides looking for the machine: starting
+/// Bluetooth (a person may have to allow it), connecting and its first
+/// reply. The system itself never gives up on a connection (on a Mac).
+const CONNECT_FOR: Duration = Duration::from_secs(28);
+
+/// How long the machine has to answer once it's connected. (It answers in
+/// well under a second.)
+const REPLY_FOR: Duration = Duration::from_secs(10);
+
+/// How long letting go of it can take.
+const CLOSE_FOR: Duration = Duration::from_secs(3);
+
+/// What `f` comes to, or [`NoAnswer`] (to `what`) once it's `until`.
+async fn by<T, E: Into<anyhow::Error>>(
+    until: Instant,
+    what: &'static str,
+    f: impl Future<Output = Result<T, E>>,
+) -> Result<T> {
+    match timeout_at(until, f).await {
+        Ok(r) => r.map_err(Into::into).context(what),
+        Err(_) => Err(anyhow::Error::new(NoAnswer).context(what)),
+    }
+}
 
 pub struct Skitch {
     periph: Peripheral,
@@ -34,8 +60,13 @@ impl Skitch {
     /// Scan for a Skitch and connect. `name` filters by advertised name (substring).
     pub async fn connect(scan_for: Duration, name: Option<&str>) -> Result<Skitch> {
         let skitch = Self::connect_unchecked(scan_for, name).await?;
-        // Validate: an unpaired machine replies with nothing.
-        skitch.state().await.context(NOT_PAIRED)?;
+        // Validate: an unpaired machine replies with nothing. (It has as
+        // long to as it always does, however long connecting took.)
+        let until = Instant::now() + REPLY_FOR;
+        if let Err(e) = by(until, "waiting for the Skitch", skitch.state()).await {
+            let _ = timeout(CLOSE_FOR, skitch.disconnect()).await;
+            return Err(e.context(NOT_PAIRED));
+        }
         Ok(skitch)
     }
 
@@ -43,53 +74,75 @@ impl Skitch {
     ///
     /// [`Session`]: super::session::Session
     pub async fn connect_unchecked(scan_for: Duration, name: Option<&str>) -> Result<Skitch> {
+        let until = Instant::now() + scan_for + CONNECT_FOR;
+        Self::connect_by(until, scan_for, name).await
+    }
+
+    /// [`Skitch::connect_unchecked`], done or given up on by `until`.
+    async fn connect_by(until: Instant, scan_for: Duration, name: Option<&str>) -> Result<Skitch> {
         let service = Uuid::parse_str(protocol::SERVICE_UUID)?;
-        let manager = Manager::new().await.context("starting Bluetooth")?;
-        let adapter = manager
-            .adapters()
+        let manager = by(until, "starting Bluetooth", Manager::new()).await?;
+        let adapter = by(until, "starting Bluetooth", manager.adapters())
             .await?
             .into_iter()
             .next()
             .ok_or_else(|| anyhow!("no Bluetooth adapter found"))?;
-        adapter
-            .start_scan(ScanFilter {
-                services: vec![service],
-            })
-            .await?;
-
-        let deadline = tokio::time::Instant::now() + scan_for;
-        let periph = loop {
-            let mut found = None;
-            for p in adapter.peripherals().await? {
-                let Some(props) = p.properties().await? else {
-                    continue;
-                };
-                let has_service = props.services.contains(&service);
-                let name_ok = match (name, &props.local_name) {
-                    (Some(want), Some(n)) => n.to_lowercase().contains(&want.to_lowercase()),
-                    (Some(_), None) => false,
-                    (None, _) => true,
-                };
-                if has_service && name_ok {
-                    found = Some(p);
-                    break;
-                }
-            }
-            if let Some(p) = found {
-                break p;
-            }
-            if tokio::time::Instant::now() >= deadline {
-                let _ = adapter.stop_scan().await;
-                return Err(anyhow::Error::new(super::session::NotFound).context(
-                    "no Skitch found. Is it on, in range, and not connected to the Artspira app?",
-                ));
-            }
-            sleep(Duration::from_millis(300)).await;
+        let filter = ScanFilter {
+            services: vec![service],
         };
-        let _ = adapter.stop_scan().await;
+        by(until, "looking for the Skitch", adapter.start_scan(filter)).await?;
 
-        periph.connect().await.context("connecting to the Skitch")?;
-        periph.discover_services().await?;
+        let deadline = (Instant::now() + scan_for).min(until);
+        let found: Result<Peripheral> = async {
+            loop {
+                let mut found = None;
+                let peripherals =
+                    by(until, "looking for the Skitch", adapter.peripherals()).await?;
+                for p in peripherals {
+                    let Some(props) =
+                        by(until, "looking for the Skitch", p.properties()).await?
+                    else {
+                        continue;
+                    };
+                    let has_service = props.services.contains(&service);
+                    let name_ok = match (name, &props.local_name) {
+                        (Some(want), Some(n)) => n.to_lowercase().contains(&want.to_lowercase()),
+                        (Some(_), None) => false,
+                        (None, _) => true,
+                    };
+                    if has_service && name_ok {
+                        found = Some(p);
+                        break;
+                    }
+                }
+                if let Some(p) = found {
+                    return Ok(p);
+                }
+                if Instant::now() >= deadline {
+                    return Err(anyhow::Error::new(super::session::NotFound).context(
+                        "no Skitch found. Is it on, in range, and not connected to the Artspira app?",
+                    ));
+                }
+                sleep(Duration::from_millis(300)).await;
+            }
+        }
+        .await;
+        let _ = timeout(CLOSE_FOR, adapter.stop_scan()).await;
+        let periph = found?;
+
+        let r = Self::open(until, &periph).await;
+        if r.is_err() {
+            // (Let go of it: the system would go on trying, and the
+            // machine talks to one app at a time.)
+            let _ = timeout(CLOSE_FOR, periph.disconnect()).await;
+        }
+        r
+    }
+
+    /// Connect to the machine that was found.
+    async fn open(until: Instant, periph: &Peripheral) -> Result<Skitch> {
+        by(until, "connecting to the Skitch", periph.connect()).await?;
+        by(until, "asking the Skitch what it does", periph.discover_services()).await?;
         let find = |id: &str| -> Result<Characteristic> {
             let id = Uuid::parse_str(id)?;
             periph
@@ -101,7 +154,7 @@ impl Skitch {
         Ok(Skitch {
             write: find(protocol::WRITE_CHAR_UUID)?,
             read: find(protocol::READ_CHAR_UUID)?,
-            periph,
+            periph: periph.clone(),
         })
     }
 
@@ -241,6 +294,11 @@ impl Skitch {
 pub struct BleLink {
     rt: tokio::runtime::Runtime,
     skitch: Skitch,
+    /// When connecting has to be done by, until its first reply.
+    opening: Option<Instant>,
+    /// It didn't answer in time: it's as good as gone. (What it says next
+    /// could be the answer to something before.)
+    silent: bool,
 }
 
 impl BleLink {
@@ -251,31 +309,98 @@ impl BleLink {
             .enable_all()
             .build()
             .context("starting Bluetooth")?;
-        let skitch = rt.block_on(Skitch::connect_unchecked(scan_for, None))?;
-        Ok(BleLink { rt, skitch })
+        let until = Instant::now() + scan_for + CONNECT_FOR;
+        let skitch = rt.block_on(Skitch::connect_by(until, scan_for, None))?;
+        Ok(BleLink {
+            rt,
+            skitch,
+            // (Its first reply has as long as any, however much of the
+            // time connecting took: connected with a moment to spare, it
+            // would be given up on at once.)
+            opening: Some(until.max(Instant::now() + REPLY_FOR)),
+            silent: false,
+        })
     }
+}
+
+/// Wait for `f`, a reply of the machine's, as long as it has (see
+/// `BleLink`'s fields).
+fn reply<T>(
+    rt: &tokio::runtime::Runtime,
+    opening: &mut Option<Instant>,
+    silent: &mut bool,
+    f: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    const WHAT: &str = "waiting for the Skitch";
+    if *silent {
+        return Err(anyhow::Error::new(NoAnswer).context(WHAT));
+    }
+    let until = opening.unwrap_or_else(|| Instant::now() + REPLY_FOR);
+    let r = rt.block_on(by(until, WHAT, f));
+    match &r {
+        Ok(_) => *opening = None,
+        Err(e) => *silent = e.downcast_ref::<NoAnswer>().is_some(),
+    }
+    r
 }
 
 impl super::session::Transport for BleLink {
     fn request(&mut self, command: u16, payload: &[u8]) -> Result<Vec<u8>> {
-        self.rt.block_on(self.skitch.raw(command, payload))
+        let f = self.skitch.raw(command, payload);
+        reply(&self.rt, &mut self.opening, &mut self.silent, f)
     }
 
     fn send(&mut self, command: u16, payload: &[u8]) -> Result<()> {
-        self.rt.block_on(self.skitch.send(command, payload))
+        let f = self.skitch.send(command, payload);
+        reply(&self.rt, &mut self.opening, &mut self.silent, f)
     }
 
     fn read(&mut self) -> Result<Vec<u8>> {
-        self.rt.block_on(self.skitch.reread())
+        let f = self.skitch.reread();
+        reply(&self.rt, &mut self.opening, &mut self.silent, f)
     }
 
     fn connected(&mut self) -> bool {
-        self.rt
-            .block_on(self.skitch.periph.is_connected())
-            .unwrap_or(false)
+        let f = self.skitch.periph.is_connected();
+        !self.silent && self.rt.block_on(async { matches!(timeout(CLOSE_FOR, f).await, Ok(Ok(true))) })
     }
 
     fn close(&mut self) {
-        let _ = self.rt.block_on(self.skitch.disconnect());
+        let f = self.skitch.disconnect();
+        let _ = self.rt.block_on(async { timeout(CLOSE_FOR, f).await });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A machine (or the system's Bluetooth) that never answers is given
+    /// up on, and from then on isn't waited for again.
+    #[test]
+    fn what_never_answers_is_given_up_on() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let never = || std::future::pending::<Result<u8>>();
+        let soon = || Some(Instant::now() + Duration::from_millis(50));
+        let (mut opening, mut silent) = (soon(), false);
+        // It answers: connected, and each reply has its own time.
+        let r = reply(&rt, &mut opening, &mut silent, async { Ok(7) });
+        assert_eq!((r.unwrap(), opening, silent), (7, None, false));
+        // An error of its own isn't silence.
+        let r = reply(&rt, &mut opening, &mut silent, async { Err::<u8, _>(anyhow!("no")) });
+        assert!(r.unwrap_err().downcast_ref::<NoAnswer>().is_none() && !silent);
+        // Nothing, by the time connecting has.
+        let mut opening = soon();
+        let started = std::time::Instant::now();
+        let e = reply(&rt, &mut opening, &mut silent, never()).unwrap_err();
+        assert!(e.downcast_ref::<NoAnswer>().is_some() && silent, "{e:#}");
+        // (Not waited for, whatever the time it'd have now.)
+        let mut opening = None;
+        assert!(reply(&rt, &mut opening, &mut silent, never()).is_err());
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
     }
 }

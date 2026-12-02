@@ -181,9 +181,9 @@ impl Links {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(
+        let _ = zigzag::safe_write::write(
             path,
-            serde_json::to_string_pretty(&json!({ "links": links })).unwrap_or_default(),
+            serde_json::to_string_pretty(&json!({ "links": links })).unwrap_or_default().as_bytes(),
         );
     }
 
@@ -490,9 +490,9 @@ fn kept_view(dir: &Path) -> (bool, Sort, bool) {
 
 fn keep_view(dir: &Path, list: bool, sort: Sort, reversed: bool) {
     let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::write(
-        dir.join("view.json"),
-        json!({ "list": list, "sort": sort.key(), "reversed": reversed }).to_string(),
+    let _ = zigzag::safe_write::write(
+        &dir.join("view.json"),
+        json!({ "list": list, "sort": sort.key(), "reversed": reversed }).to_string().as_bytes(),
     );
 }
 
@@ -1025,7 +1025,7 @@ fn column_heading(
 
 /// The header's two view buttons: as a list (three lines) or as pictures
 /// (four squares, pictures side by side), the one in use filled.
-fn view_button(ui: &mut egui::Ui, list: bool, on: bool) -> egui::Response {
+pub(crate) fn view_button(ui: &mut egui::Ui, list: bool, on: bool) -> egui::Response {
     let p = crate::theme::pal_ui(ui);
     let label = if list { tr("As List") } else { tr("As Pictures") };
     let (rect, r) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
@@ -1540,25 +1540,37 @@ impl Studio {
             self.switch_tab(i);
         }
         // Build and validate everything before changing the original or its link.
+        let mut keep_mine = keep_mine;
         let incoming = (|| -> anyhow::Result<Option<String>> {
-            let xml = std::str::from_utf8(bytes)?;
-            let mut doc = zigzag::document::Document::from_svg(xml, &item.name, None)?;
+            // (Only a file with a picture in it has one to carry over:
+            // any other is theirs as it came, read once, when it's opened.)
             let local = if unsaved {
-                Some(self.doc.clone())
-            } else if path.exists() {
+                (!self.doc.references.is_empty()).then(|| self.doc.clone())
+            } else if std::fs::read(path)
+                .is_ok_and(|b| b.windows(5).any(|w| w.eq_ignore_ascii_case(b"image")))
+            {
                 Some(zigzag::document::Document::open(path)?)
+                    .filter(|d| !d.references.is_empty())
             } else {
                 None
             };
-            if let Some(local) = local.filter(|d| !d.references.is_empty()) {
-                doc.merge_references_from(&local)?;
-                let svg = doc.to_svg()?;
-                // Validate the merged file too, before it takes the original's place.
-                zigzag::document::Document::from_svg(&svg, &item.name, None)?;
-                Ok(Some(svg))
-            } else {
-                Ok(None)
+            let Some(local) = local else {
+                return Ok(None);
+            };
+            let xml = std::str::from_utf8(bytes)?;
+            let mut doc = zigzag::document::Document::from_svg(xml, &item.name, None)?;
+            if doc.merge_references_from(&local).is_err() {
+                // A picture that can't be put in theirs (one a pattern or a
+                // filter draws has no place of its own): yours is kept
+                // beside theirs, pictures and all, rather than this update
+                // never being taken.
+                keep_mine = true;
+                return Ok(None);
             }
+            let svg = doc.to_svg()?;
+            // Validate the merged file too, before it takes the original's place.
+            zigzag::document::Document::from_svg(&svg, &item.name, None)?;
+            Ok(Some(svg))
         })();
         let incoming = match incoming {
             Ok(svg) => svg,
